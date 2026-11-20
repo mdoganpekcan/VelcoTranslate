@@ -21,7 +21,11 @@ public class TranslationEngine : IDisposable
     private CancellationTokenSource? _cts;
     private Task? _workerTask;
     private bool _isRunning;
-    private long _lastSubtitleTimestamp;
+
+    // Subtitle Presence & Intelligent Synchronized Disappearance
+    private bool _hasActiveTranslation;
+    private long _minDisplayEndTimestamp;
+    private long _lastScreenPresenceTimestamp;
     private readonly object _lock = new();
 
     public nint TargetWindowHwnd { get; set; } = 0;
@@ -33,7 +37,7 @@ public class TranslationEngine : IDisposable
     public event Action<string, string, bool>? SubtitleTranslated; // (original, translated, isFromCache)
     public event Action<long, long, bool>? LatencyUpdated; // (ocrMs, translateMs, isFromCache)
     public event Action<bool>? StateChanged;
-    public event Action? SubtitleTimedOut; // When no subtitles are active for AutoHideSeconds
+    public event Action? SubtitleTimedOut; // Synchronized disappear trigger
 
     public bool IsRunning => _isRunning;
 
@@ -55,6 +59,11 @@ public class TranslationEngine : IDisposable
             _ttsService.IsEnabled = CurrentProfile.TtsEnabled;
             _ttsService.Volume = CurrentProfile.TtsVolume;
 
+            // Sync API keys to translation manager
+            _translationManager.GeminiProvider.ApiKey = CurrentProfile.GeminiApiKey;
+            _translationManager.GeminiProvider.ModelName = CurrentProfile.GeminiModel;
+            _translationManager.DeepLProvider.ApiKey = CurrentProfile.DeepLApiKey;
+
             // Sync Glossary
             _translationManager.Glossary.Clear();
             foreach (var kvp in CurrentProfile.GlossaryTerms)
@@ -64,7 +73,9 @@ public class TranslationEngine : IDisposable
 
             _diffDetector.Reset();
             _debouncer.Reset();
-            _lastSubtitleTimestamp = Stopwatch.GetTimestamp();
+            _hasActiveTranslation = false;
+            _minDisplayEndTimestamp = 0;
+            _lastScreenPresenceTimestamp = 0;
 
             _workerTask = Task.Run(() => ProcessingLoopAsync(_cts.Token));
             StateChanged?.Invoke(true);
@@ -104,8 +115,6 @@ public class TranslationEngine : IDisposable
 
     private async Task ProcessingLoopAsync(CancellationToken ct)
     {
-        bool wasSubtitleActive = false;
-
         while (!ct.IsCancellationRequested)
         {
             try
@@ -156,21 +165,53 @@ public class TranslationEngine : IDisposable
                     CurrentProfile.DetectYellowSubtitles
                 );
 
-                // 3. Masked Frame Diff: If subtitle region has NOT changed, skip OCR entirely! (CPU < 0.5%)
-                if (!_diffDetector.HasSignificantChange(_maskBuffer))
+                // Count active subtitle pixels on screen
+                int activePixels = 0;
+                for (int i = 0; i < pixelCount; i++)
                 {
-                    // Check Auto-Hide timeout
-                    if (wasSubtitleActive && CurrentProfile.AutoHideSeconds > 0)
+                    if (_maskBuffer[i] > 0) activePixels++;
+                }
+
+                // Subtitle is present if at least 0.25% of ROI pixels are subtitle color
+                bool isSubtitlePresentOnScreen = activePixels >= (pixelCount * 0.0025);
+                long now = Stopwatch.GetTimestamp();
+
+                if (isSubtitlePresentOnScreen)
+                {
+                    _lastScreenPresenceTimestamp = now;
+                }
+                else
+                {
+                    // Subtitle is NO LONGER on screen in the game!
+                    // Check if we should synchronize dismissal
+                    if (_hasActiveTranslation)
                     {
-                        double elapsedSeconds = (double)(Stopwatch.GetTimestamp() - _lastSubtitleTimestamp) / Stopwatch.Frequency;
-                        if (elapsedSeconds >= CurrentProfile.AutoHideSeconds)
+                        // Check if minimum reading duration based on word count has elapsed
+                        if (now >= _minDisplayEndTimestamp)
                         {
-                            wasSubtitleActive = false;
-                            SubtitleTimedOut?.Invoke();
+                            // And confirm the screen has been clear for at least 150 ms
+                            double clearDuration = (double)(now - _lastScreenPresenceTimestamp) / Stopwatch.Frequency;
+                            if (clearDuration >= 0.15)
+                            {
+                                _hasActiveTranslation = false;
+                                SubtitleTimedOut?.Invoke();
+                            }
                         }
                     }
+                }
 
-                    await Task.Delay(50, ct);
+                // 3. Masked Frame Diff: If subtitle region has NOT changed, skip OCR!
+                // As long as subtitle is static on screen, overlay STAYS VISIBLE (never disappears before the game's subtitle)!
+                if (!_diffDetector.HasSignificantChange(_maskBuffer))
+                {
+                    await Task.Delay(40, ct);
+                    continue;
+                }
+
+                // If pixels dropped to near zero, diff triggered because subtitle disappeared
+                if (!isSubtitlePresentOnScreen)
+                {
+                    await Task.Delay(40, ct);
                     continue;
                 }
 
@@ -181,17 +222,14 @@ public class TranslationEngine : IDisposable
 
                 if (string.IsNullOrWhiteSpace(recognizedText))
                 {
-                    await Task.Delay(50, ct);
+                    await Task.Delay(40, ct);
                     continue;
                 }
 
-                // 5. Debounce & Typewriter Filter (130-150 ms stability check)
+                // 5. Debounce & Typewriter Filter (130 ms stability check)
                 if (_debouncer.ProcessIncomingText(recognizedText, out string stabilizedText))
                 {
-                    _lastSubtitleTimestamp = Stopwatch.GetTimestamp();
-                    wasSubtitleActive = true;
-
-                    // 6. Translate via Local Dictionary, Cache or Provider (0.1 ms to 120 ms)
+                    // 6. Translate via Game Patch DB, Local Dictionary, Gemini, DeepL or Cache
                     var swTrans = Stopwatch.StartNew();
                     var result = await _translationManager.TranslateAsync(
                         stabilizedText,
@@ -203,6 +241,17 @@ public class TranslationEngine : IDisposable
 
                     if (result.IsSuccess)
                     {
+                        _hasActiveTranslation = true;
+
+                        // Calculate dynamic reading duration based on sentence length / word count
+                        int wordCount = result.TranslatedText.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+                        double minSeconds = Math.Max(
+                            CurrentProfile.MinDisplayTimeBaseMs / 1000.0,
+                            1.2 + (wordCount * (CurrentProfile.MinDisplayTimePerWordMs / 1000.0))
+                        );
+
+                        _minDisplayEndTimestamp = now + (long)(minSeconds * Stopwatch.Frequency);
+
                         SubtitleTranslated?.Invoke(result.OriginalText, result.TranslatedText, result.IsFromCache);
                         LatencyUpdated?.Invoke(swOcr.ElapsedMilliseconds, swTrans.ElapsedMilliseconds, result.IsFromCache);
 
@@ -214,7 +263,7 @@ public class TranslationEngine : IDisposable
                     }
                 }
 
-                await Task.Delay(35, ct);
+                await Task.Delay(25, ct);
             }
             catch (OperationCanceledException)
             {
@@ -222,7 +271,7 @@ public class TranslationEngine : IDisposable
             }
             catch
             {
-                await Task.Delay(150, ct);
+                await Task.Delay(120, ct);
             }
         }
     }

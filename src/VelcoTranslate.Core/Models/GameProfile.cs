@@ -22,10 +22,19 @@ public class GameProfile
     public bool DetectYellowSubtitles { get; set; } = true;
     public int StabilityDebounceMs { get; set; } = 130;
 
+    // Subtitle Presence & Reading Time Synchronization
+    public bool AutoSyncWithGameSubtitles { get; set; } = true;
+    public int MinDisplayTimeBaseMs { get; set; } = 1800; // Minimum 1.8 seconds
+    public int MinDisplayTimePerWordMs { get; set; } = 260; // 260ms per word
+
     // Translation Engine & Languages
     public string SourceLanguage { get; set; } = "en";
     public string TargetLanguage { get; set; } = "tr";
-    public string PreferredProvider { get; set; } = "Google Translate (Web)";
+    public string PreferredProvider { get; set; } = "Google Gemini (En İyi Çeviri Kalitesi)";
+    
+    // API Keys & Endpoints
+    public string GeminiApiKey { get; set; } = string.Empty;
+    public string GeminiModel { get; set; } = "gemini-2.5-flash";
     public string DeepLApiKey { get; set; } = string.Empty;
     public string OpenAiBaseUrl { get; set; } = "http://127.0.0.1:20128/v1";
     public string OpenAiModel { get; set; } = "gemini-3.8-flash";
@@ -44,9 +53,6 @@ public class GameProfile
     public string BackgroundColor { get; set; } = "#CC0B0E14";
     public double OverlayOpacity { get; set; } = 0.95;
     public double OverlayCornerRadius { get; set; } = 8.0;
-
-    // Auto-Hide Inactivity
-    public double AutoHideSeconds { get; set; } = 3.5;
 
     // Text-To-Speech (Seslendirme)
     public bool TtsEnabled { get; set; } = false;

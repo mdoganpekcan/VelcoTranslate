@@ -1,4 +1,5 @@
 ﻿using System.Collections.ObjectModel;
+using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -105,15 +106,6 @@ public partial class MainWindow : Window
             CmbProfiles.Items.Add(p.GameName);
         }
         CmbProfiles.SelectedIndex = 0;
-
-        CmbProviders.Items.Clear();
-        CmbProviders.Items.Add("Google Translate (Ücretsiz Web)");
-        CmbProviders.Items.Add("Yerel Çevrimdışı Sözlük (0.1 ms Offline)");
-        CmbProviders.Items.Add("DeepL API (Ücretsiz / Pro)");
-        CmbProviders.Items.Add("OpenAI / OmniRoute AI");
-        CmbProviders.Items.Add("Yerel CTranslate2 / MarianMT Sidecar");
-        CmbProviders.Items.Add("MyMemory (Fallback)");
-        CmbProviders.SelectedIndex = 0;
     }
 
     private void RefreshGameWindows()
@@ -216,6 +208,9 @@ public partial class MainWindow : Window
         NativeMethods.RegisterHotKey(hwnd, HOTKEY_ID_F8, NativeMethods.MOD_NONE, VK_F8);
         NativeMethods.RegisterHotKey(hwnd, HOTKEY_ID_F9, NativeMethods.MOD_NONE, VK_F9);
         NativeMethods.RegisterHotKey(hwnd, HOTKEY_ID_F10, NativeMethods.MOD_NONE, VK_F10);
+
+        ScanPatches();
+        UpdatePatchStats();
     }
 
     private nint HwndHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
@@ -326,16 +321,164 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnProviderSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void ScanPatches()
     {
-        string? selected = CmbProviders.SelectedItem?.ToString();
-        if (selected == null) return;
+        try
+        {
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string patchesDir = Path.Combine(baseDir, "patches");
+            if (Directory.Exists(patchesDir))
+            {
+                _engine.TranslationManager.PatchDatabase.LoadDirectory(patchesDir);
+            }
 
-        PanelDeepL.Visibility = selected.Contains("DeepL") ? Visibility.Visible : Visibility.Collapsed;
-        PanelOpenAi.Visibility = selected.Contains("OpenAI") ? Visibility.Visible : Visibility.Collapsed;
-        PanelSidecar.Visibility = selected.Contains("Sidecar") ? Visibility.Visible : Visibility.Collapsed;
+            string curDir = Directory.GetCurrentDirectory();
+            string curPatchesDir = Path.Combine(curDir, "patches");
+            if (Directory.Exists(curPatchesDir) && curPatchesDir != patchesDir)
+            {
+                _engine.TranslationManager.PatchDatabase.LoadDirectory(curPatchesDir);
+            }
+        }
+        catch
+        {
+            // Ignore scan errors
+        }
+    }
 
-        _engine.TranslationManager.SetPrimaryProviderByName(selected);
+    private void UpdatePatchStats()
+    {
+        if (TxtPatchStats != null)
+        {
+            TxtPatchStats.Text = $"(Toplam {_engine.TranslationManager.PatchDatabase.TotalReplicas:N0} replik hazır - 0ms)";
+        }
+    }
+
+    private void OnScanPatchesClicked(object sender, RoutedEventArgs e)
+    {
+        ScanPatches();
+        UpdatePatchStats();
+        MessageBox.Show($"Oyun yama paketleri tarandı!\nToplam {_engine.TranslationManager.PatchDatabase.TotalReplicas:N0} replik hazır ve 0 milisaniye tepki süresiyle aktif.", "VelcoTranslate Yamaları", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void OnLoadPatchFileClicked(object sender, RoutedEventArgs e)
+    {
+        var ofd = new OpenFileDialog
+        {
+            Title = "Oyun Yaması veya Altyazı Dosyası Seç (.json, .srt)",
+            Filter = "Oyun Yamaları (*.json;*.srt)|*.json;*.srt|Tüm Dosyalar (*.*)|*.*"
+        };
+
+        if (ofd.ShowDialog() == true)
+        {
+            string ext = Path.GetExtension(ofd.FileName).ToLowerInvariant();
+            int count = 0;
+            if (ext == ".json")
+            {
+                count = _engine.TranslationManager.PatchDatabase.LoadJsonPatchFile(ofd.FileName);
+            }
+            else if (ext == ".srt")
+            {
+                count = _engine.TranslationManager.PatchDatabase.LoadSrtFile(ofd.FileName);
+            }
+
+            UpdatePatchStats();
+            MessageBox.Show($"'{Path.GetFileName(ofd.FileName)}' dosyasından {count:N0} replik başarıyla yüklendi!\nToplam Hazır Replik: {_engine.TranslationManager.PatchDatabase.TotalReplicas:N0}", "Yama Yüklendi", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private void OnProviderRadioChecked(object sender, RoutedEventArgs e)
+    {
+        if (_engine == null) return;
+
+        if (RbProviderLocal?.IsChecked == true)
+        {
+            _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.LocalDictionary;
+            _engine.CurrentProfile.PreferredProvider = "LocalDictionary";
+        }
+        else if (RbProviderGemini?.IsChecked == true)
+        {
+            _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.GeminiProvider;
+            _engine.CurrentProfile.PreferredProvider = "Gemini";
+        }
+        else if (RbProviderDeepL?.IsChecked == true)
+        {
+            _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.DeepLProvider;
+            _engine.CurrentProfile.PreferredProvider = "DeepL";
+        }
+        else if (RbProviderGoogleWeb?.IsChecked == true)
+        {
+            _engine.TranslationManager.SetPrimaryProviderByName("Google");
+            _engine.CurrentProfile.PreferredProvider = "GoogleWeb";
+        }
+        else if (RbProviderCustomAi?.IsChecked == true)
+        {
+            _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.OpenAiProvider;
+            _engine.CurrentProfile.PreferredProvider = "CustomAi";
+        }
+    }
+
+    private void OnSaveGeminiKeyClicked(object sender, RoutedEventArgs e)
+    {
+        string key = TxtGeminiApiKey.Text.Trim();
+        string model = (CmbGeminiModel.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "gemini-2.5-flash";
+
+        _engine.CurrentProfile.GeminiApiKey = key;
+        _engine.CurrentProfile.GeminiModel = model;
+        _engine.TranslationManager.GeminiProvider.ApiKey = key;
+        _engine.TranslationManager.GeminiProvider.ModelName = model;
+
+        if (RbProviderGemini != null) RbProviderGemini.IsChecked = true;
+        _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.GeminiProvider;
+
+        MessageBox.Show("Google AI Studio Gemini API anahtarı ve modeli başarıyla kaydedildi ve aktif çeviri motoru yapıldı!", "Google Gemini", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void OnOpenAiStudioLinkClicked(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("https://aistudio.google.com/app/apikey") { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private void OnSaveDeepLKeyClicked(object sender, RoutedEventArgs e)
+    {
+        string key = TxtDeepLApiKey.Text.Trim();
+        _engine.CurrentProfile.DeepLApiKey = key;
+        _engine.TranslationManager.DeepLProvider.ApiKey = key;
+
+        if (RbProviderDeepL != null) RbProviderDeepL.IsChecked = true;
+        _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.DeepLProvider;
+
+        MessageBox.Show("DeepL API anahtarı başarıyla kaydedildi ve aktif çeviri motoru yapıldı!", "DeepL", MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void OnOpenDeepLLinkClicked(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("https://www.deepl.com/pro-api") { UseShellExecute = true });
+        }
+        catch { }
+    }
+
+    private void OnMinBaseMsChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (TxtMinBaseMsVal != null) TxtMinBaseMsVal.Text = $"{(int)e.NewValue} ms";
+        if (_engine?.CurrentProfile != null)
+        {
+            _engine.CurrentProfile.MinDisplayTimeBaseMs = (int)e.NewValue;
+        }
+    }
+
+    private void OnPerWordMsChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (TxtPerWordMsVal != null) TxtPerWordMsVal.Text = $"{(int)e.NewValue} ms";
+        if (_engine?.CurrentProfile != null)
+        {
+            _engine.CurrentProfile.MinDisplayTimePerWordMs = (int)e.NewValue;
+        }
     }
 
     private void SyncProfileFromUi()
@@ -363,19 +506,24 @@ public partial class MainWindow : Window
         _engine.CurrentProfile.DetectYellowSubtitles = ChkYellowSubtitles.IsChecked ?? true;
         _engine.CurrentProfile.MaskModeEnabled = ChkMaskMode.IsChecked ?? false;
         _engine.CurrentProfile.StabilityDebounceMs = (int)SliderDebounce.Value;
-        _engine.CurrentProfile.AutoHideSeconds = SliderAutoHide.Value;
         _engine.CurrentProfile.TrackWindowPosition = ChkTrackWindowPosition.IsChecked ?? true;
 
-        _engine.CurrentProfile.DeepLApiKey = TxtDeepLKey.Text.Trim();
+        _engine.CurrentProfile.AutoSyncWithGameSubtitles = ChkAutoSync.IsChecked ?? true;
+        _engine.CurrentProfile.MinDisplayTimeBaseMs = (int)SliderMinBaseMs.Value;
+        _engine.CurrentProfile.MinDisplayTimePerWordMs = (int)SliderPerWordMs.Value;
+
+        _engine.CurrentProfile.GeminiApiKey = TxtGeminiApiKey.Text.Trim();
+        _engine.CurrentProfile.GeminiModel = (CmbGeminiModel.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "gemini-2.5-flash";
+        _engine.TranslationManager.GeminiProvider.ApiKey = _engine.CurrentProfile.GeminiApiKey;
+        _engine.TranslationManager.GeminiProvider.ModelName = _engine.CurrentProfile.GeminiModel;
+
+        _engine.CurrentProfile.DeepLApiKey = TxtDeepLApiKey.Text.Trim();
         _engine.TranslationManager.DeepLProvider.ApiKey = _engine.CurrentProfile.DeepLApiKey;
 
         _engine.CurrentProfile.OpenAiBaseUrl = TxtOpenAiUrl.Text.Trim();
         _engine.CurrentProfile.OpenAiModel = TxtOpenAiModel.Text.Trim();
         _engine.TranslationManager.OpenAiProvider.BaseUrl = _engine.CurrentProfile.OpenAiBaseUrl;
         _engine.TranslationManager.OpenAiProvider.Model = _engine.CurrentProfile.OpenAiModel;
-
-        _engine.CurrentProfile.LocalSidecarUrl = TxtSidecarUrl.Text.Trim();
-        _engine.TranslationManager.SidecarProvider.EndpointUrl = _engine.CurrentProfile.LocalSidecarUrl;
 
         _engine.CurrentProfile.FontSize = SliderFontSize.Value;
         _engine.CurrentProfile.TextColor = TxtTextColor.Text.Trim();
@@ -413,13 +561,37 @@ public partial class MainWindow : Window
             ChkYellowSubtitles.IsChecked = p.DetectYellowSubtitles;
             ChkMaskMode.IsChecked = p.MaskModeEnabled;
             SliderDebounce.Value = p.StabilityDebounceMs;
-            SliderAutoHide.Value = p.AutoHideSeconds;
             ChkTrackWindowPosition.IsChecked = p.TrackWindowPosition;
 
-            TxtDeepLKey.Text = p.DeepLApiKey;
+            ChkAutoSync.IsChecked = p.AutoSyncWithGameSubtitles;
+            SliderMinBaseMs.Value = p.MinDisplayTimeBaseMs;
+            SliderPerWordMs.Value = p.MinDisplayTimePerWordMs;
+
+            TxtGeminiApiKey.Text = p.GeminiApiKey;
+            TxtDeepLApiKey.Text = p.DeepLApiKey;
             TxtOpenAiUrl.Text = p.OpenAiBaseUrl;
             TxtOpenAiModel.Text = p.OpenAiModel;
-            TxtSidecarUrl.Text = p.LocalSidecarUrl;
+
+            if (p.PreferredProvider.Contains("Local") || p.PreferredProvider.Contains("Yerel"))
+            {
+                if (RbProviderLocal != null) RbProviderLocal.IsChecked = true;
+            }
+            else if (p.PreferredProvider.Contains("DeepL"))
+            {
+                if (RbProviderDeepL != null) RbProviderDeepL.IsChecked = true;
+            }
+            else if (p.PreferredProvider.Contains("Google") || p.PreferredProvider.Contains("Web"))
+            {
+                if (RbProviderGoogleWeb != null) RbProviderGoogleWeb.IsChecked = true;
+            }
+            else if (p.PreferredProvider.Contains("Custom") || p.PreferredProvider.Contains("OpenAI"))
+            {
+                if (RbProviderCustomAi != null) RbProviderCustomAi.IsChecked = true;
+            }
+            else
+            {
+                if (RbProviderGemini != null) RbProviderGemini.IsChecked = true;
+            }
 
             SliderFontSize.Value = p.FontSize;
             TxtTextColor.Text = p.TextColor;
@@ -545,11 +717,6 @@ public partial class MainWindow : Window
     private void OnDebounceChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (TxtDebounceVal != null) TxtDebounceVal.Text = $"{(int)e.NewValue} ms";
-    }
-
-    private void OnAutoHideChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (TxtAutoHideVal != null) TxtAutoHideVal.Text = $"{e.NewValue:0.0} sn";
     }
 
     private void OnFontFamilyChanged(object sender, SelectionChangedEventArgs e)

@@ -13,4 +13,11 @@
     <ProjectReference Include="..\VelcoTranslate.Core\VelcoTranslate.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <None Include="..\..\patches\**\*.*">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>patches\%(RecursiveDir)%(FileName)%(Extension)</Link>
+    </None>
+  </ItemGroup>
+
 </Project>

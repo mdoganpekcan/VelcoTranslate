@@ -372,120 +372,248 @@
                 </ScrollViewer>
             </TabItem>
 
-            <!-- TAB 2: Filter & Vision Settings -->
-            <TabItem Header="🛡️ Filtre &amp; 3D Arka Plan">
-                <StackPanel Margin="0,15,0,0">
-                    <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Text="Parlaklık Eşiği (Luminance Threshold)" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,4"/>
-                            <TextBlock Text="Oyun içi 3D arka plan hareketlerini filtreler; yalnızca parlak altyazı harflerini izole eder. 180-210 arası önerilir."
-                                       FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,8"/>
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="60"/>
-                                </Grid.ColumnDefinitions>
-                                <Slider x:Name="SliderThreshold" Minimum="120" Maximum="245" Value="185" VerticalAlignment="Center" ValueChanged="OnThresholdChanged"/>
-                                <TextBlock Grid.Column="1" x:Name="TxtThresholdVal" Text="185" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                            </Grid>
+            <!-- TAB 2: Filter & Vision Settings & Subtitle Synchronization -->
+            <TabItem Header="🛡️ Filtre &amp; Senkron">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="0,15,0,15">
+                        
+                        <!-- 1. Akıllı Altyazı Senkronizasyonu & Okuma Süresi -->
+                        <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="⏱️ Akıllı Altyazı Senkronizasyonu (Oyunla Birebir Eşzamanlı)" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,4"/>
+                                <TextBlock Text="Altyazı ekranda durduğu sürece Türkçe çeviri asla erken silinmez. Oyunun altyazısı silindiğinde, cümlenin kelime uzunluğuna göre hesaplanan minimum okuma süresi dolunca zarifçe solar."
+                                           FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                
+                                <CheckBox x:Name="ChkAutoSync" Content="Gerçek Altyazı Kaybolana Kadar Bekle (Akıllı Senkron Kilidi)"
+                                          Foreground="#00E676" FontWeight="SemiBold" IsChecked="True" Margin="0,0,0,12"/>
 
-                            <CheckBox x:Name="ChkYellowSubtitles" Content="Sarı &amp; Amber Altyazı Algılama (Witcher 3, Cyberpunk vb.)"
-                                      Foreground="#ECEFF4" IsChecked="True" Margin="0,0,0,10"/>
-                            <CheckBox x:Name="ChkMaskMode" Content="Maskeleme Modu: Orijinal İngilizce altyazıyı tamamen siyah kutuyla ört"
-                                      Foreground="#ECEFF4" IsChecked="False" Margin="0,0,0,10"/>
-                        </StackPanel>
-                    </Border>
+                                <TextBlock Text="Minimum Ekranda Kalma Taban Süresi" FontSize="12" Foreground="#8F9BB3" Margin="0,0,0,4"/>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="80"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Slider x:Name="SliderMinBaseMs" Minimum="1000" Maximum="4000" Value="1800" VerticalAlignment="Center" ValueChanged="OnMinBaseMsChanged"/>
+                                    <TextBlock Grid.Column="1" x:Name="TxtMinBaseMsVal" Text="1800 ms" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
 
-                    <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1">
-                        <StackPanel>
-                            <TextBlock Text="Daktilo (Typewriter) Kararlılık Kilidi" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,4"/>
-                            <TextBlock Text="RPG oyunlarında harf harf akan altyazıların yarım yamalak çevrilmesini Levenshtein filtresiyle sönümler."
-                                       FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,8"/>
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="80"/>
-                                </Grid.ColumnDefinitions>
-                                <Slider x:Name="SliderDebounce" Minimum="80" Maximum="300" Value="130" VerticalAlignment="Center" ValueChanged="OnDebounceChanged"/>
-                                <TextBlock Grid.Column="1" x:Name="TxtDebounceVal" Text="130 ms" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                            </Grid>
+                                <TextBlock Text="Kelime Başına Ek Okuma Süresi (Dinamik Hız)" FontSize="12" Foreground="#8F9BB3" Margin="0,0,0,4"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="80"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Slider x:Name="SliderPerWordMs" Minimum="150" Maximum="500" Value="260" VerticalAlignment="Center" ValueChanged="OnPerWordMsChanged"/>
+                                    <TextBlock Grid.Column="1" x:Name="TxtPerWordMsVal" Text="260 ms" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
 
-                            <TextBlock Text="Altyazı Bittiğinde Otomatik Gizleme (Auto-Hide Timeout)" FontSize="13" FontWeight="SemiBold" Foreground="#ECEFF4" Margin="0,10,0,4"/>
-                            <Grid>
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="80"/>
-                                </Grid.ColumnDefinitions>
-                                <Slider x:Name="SliderAutoHide" Minimum="1.0" Maximum="10.0" Value="3.5" VerticalAlignment="Center" ValueChanged="OnAutoHideChanged"/>
-                                <TextBlock Grid.Column="1" x:Name="TxtAutoHideVal" Text="3.5 sn" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
+                        <!-- 2. Parlaklık Eşiği -->
+                        <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,14">
+                            <StackPanel>
+                                <TextBlock Text="Parlaklık Eşiği (Luminance Threshold)" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,4"/>
+                                <TextBlock Text="Oyun içi 3D arka plan hareketlerini filtreler; yalnızca parlak altyazı harflerini izole eder. 180-210 arası önerilir."
+                                           FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,8"/>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="60"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Slider x:Name="SliderThreshold" Minimum="120" Maximum="245" Value="185" VerticalAlignment="Center" ValueChanged="OnThresholdChanged"/>
+                                    <TextBlock Grid.Column="1" x:Name="TxtThresholdVal" Text="185" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
+
+                                <CheckBox x:Name="ChkYellowSubtitles" Content="Sarı &amp; Amber Altyazı Algılama (Witcher 3, Cyberpunk vb.)"
+                                          Foreground="#ECEFF4" IsChecked="True" Margin="0,0,0,10"/>
+                                <CheckBox x:Name="ChkMaskMode" Content="Maskeleme Modu: Orijinal İngilizce altyazıyı tamamen siyah kutuyla ört"
+                                          Foreground="#ECEFF4" IsChecked="False" Margin="0,0,0,4"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 3. Daktilo Debounce -->
+                        <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1">
+                            <StackPanel>
+                                <TextBlock Text="Daktilo (Typewriter) Kararlılık Kilidi" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,4"/>
+                                <TextBlock Text="RPG oyunlarında harf harf akan altyazıların yarım yamalak çevrilmesini Levenshtein filtresiyle sönümler."
+                                           FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,8"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="80"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Slider x:Name="SliderDebounce" Minimum="80" Maximum="300" Value="130" VerticalAlignment="Center" ValueChanged="OnDebounceChanged"/>
+                                    <TextBlock Grid.Column="1" x:Name="TxtDebounceVal" Text="130 ms" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
             </TabItem>
 
-            <!-- TAB 3: Translation Engines & Offline Local -->
+            <!-- TAB 3: Translation Engines & Community Game Patches -->
             <TabItem Header="🌐 Çeviri Motorları">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="0,15,0,15">
-                        <Grid Margin="0,0,0,14">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="*"/>
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Margin="0,0,10,0">
-                                <TextBlock Text="Kaynak Dil (Oyun Altyazı Dili)" FontSize="12" Foreground="#8F9BB3" Margin="0,0,0,4"/>
-                                <ComboBox x:Name="CmbSourceLang" SelectedIndex="0">
-                                    <ComboBoxItem Content="İngilizce (en)"/>
-                                    <ComboBoxItem Content="Japonca (ja)"/>
-                                    <ComboBoxItem Content="Almanca (de)"/>
-                                    <ComboBoxItem Content="Fransızca (fr)"/>
-                                    <ComboBoxItem Content="Rusça (ru)"/>
-                                </ComboBox>
-                            </StackPanel>
-                            <StackPanel Grid.Column="1" Margin="10,0,0,0">
-                                <TextBlock Text="Hedef Dil (Çeviri)" FontSize="12" Foreground="#8F9BB3" Margin="0,0,0,4"/>
-                                <ComboBox x:Name="CmbTargetLang" SelectedIndex="0">
-                                    <ComboBoxItem Content="Türkçe (tr)"/>
-                                    <ComboBoxItem Content="İngilizce (en)"/>
-                                </ComboBox>
-                            </StackPanel>
-                        </Grid>
-
-                        <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,14">
+                        
+                        <!-- Top Green Community Patch Database Card (GameTranslator style) -->
+                        <Border Background="#0C1520" BorderBrush="#00E676" BorderThickness="1.5" CornerRadius="8" Padding="16" Margin="0,0,0,16">
                             <StackPanel>
-                                <TextBlock Text="Aktif Çeviri Sağlayıcısı" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,6"/>
-                                <ComboBox x:Name="CmbProviders" SelectionChanged="OnProviderSelectionChanged" Margin="0,0,0,12"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Vertical">
+                                        <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                            <TextBlock Text="☑ " FontSize="14" Foreground="#00E676" FontWeight="Bold"/>
+                                            <TextBlock Text="Desteklenen Oyunlar: Assassin's Creed, Call of Duty, Death Stranding 2, Elden Ring, GTA V, The Witcher 3, Cyberpunk 2077, Baldur's Gate 3 vb."
+                                                       FontSize="13" FontWeight="SemiBold" Foreground="#ECEFF4" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="TxtPatchStats" Text="(Toplam 1.250 replik hazır - 0ms)" FontSize="13" FontWeight="Bold" Foreground="#00E676" Margin="20,0,0,0"/>
+                                    </StackPanel>
+                                </Grid>
 
-                                <!-- DeepL Key Box -->
-                                <StackPanel x:Name="PanelDeepL" Visibility="Collapsed" Margin="0,0,0,10">
-                                    <TextBlock Text="DeepL API Anahtarı (Auth Key)" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="TxtDeepLKey" Text=""/>
-                                </StackPanel>
+                                <Grid Margin="0,6,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Button x:Name="BtnScanPatches" Content="📦 Paketleri Tara ve Güncelle"
+                                            Background="#00B0FF" Foreground="#0A0E17" FontWeight="Bold"
+                                            Padding="18,8" BorderThickness="0" Margin="0,0,10,0" Cursor="Hand" Click="OnScanPatchesClicked">
+                                        <Button.Resources>
+                                            <Style TargetType="Border">
+                                                <Setter Property="CornerRadius" Value="6"/>
+                                            </Style>
+                                        </Button.Resources>
+                                    </Button>
+                                    <Button Grid.Column="1" x:Name="BtnLoadPatchFile" Content="📂 Yama Yükle (.json, .srt)"
+                                            Background="#1C2738" Foreground="#00E5FF" FontWeight="Bold"
+                                            Padding="18,8" BorderThickness="0" Cursor="Hand" Click="OnLoadPatchFileClicked">
+                                        <Button.Resources>
+                                            <Style TargetType="Border">
+                                                <Setter Property="CornerRadius" Value="6"/>
+                                            </Style>
+                                        </Button.Resources>
+                                    </Button>
+                                </Grid>
 
-                                <!-- OpenAI / OmniRoute Box -->
-                                <StackPanel x:Name="PanelOpenAi" Visibility="Collapsed" Margin="0,0,0,10">
-                                    <TextBlock Text="AI Endpoint URL (OmniRoute / Ollama / Local AI)" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="TxtOpenAiUrl" Text="http://127.0.0.1:20128/v1" Margin="0,0,0,8"/>
-                                    <TextBlock Text="Model İsmi" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="TxtOpenAiModel" Text="gemini-3.8-flash"/>
-                                </StackPanel>
-
-                                <!-- Local Sidecar Box -->
-                                <StackPanel x:Name="PanelSidecar" Visibility="Collapsed" Margin="0,0,0,10">
-                                    <TextBlock Text="CTranslate2 / MarianMT Local HTTP Endpoint" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="TxtSidecarUrl" Text="http://127.0.0.1:5000/translate"/>
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1">
-                            <StackPanel>
-                                <TextBlock Text="⚡ 0.1 ms Çevrimdışı Yerel Sözlük &amp; Bellek Önbelleği" FontSize="14" FontWeight="Bold" Foreground="#00E676" Margin="0,0,0,4"/>
-                                <TextBlock Text="Oyun içi yüksek frekanslı diyaloglar ('Follow me', 'Quest Complete', 'Wait', 'Yes/No' vb.) ve daha önce görülen tüm cümleler ağa hiç gitmeden 0.1 ms içinde anında ekrana gelir."
+                                <TextBlock Text="Yamada kayıtlı olan replikler oyun esnasında otomatik tanınır ve 0 milisaniyede ekranınıza yansıtılır. Yamada olmayan yan diyaloglar seçtiğiniz yapay zeka motoruyla tamamlanır."
                                            FontSize="11" Foreground="#8F9BB3" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>
+
+                        <!-- Heading: Yapay Zeka & Çeviri Motoru Seçimi -->
+                        <TextBlock Text="Yapay Zeka &amp; Çeviri Motoru Seçimi" FontSize="16" FontWeight="Bold" Foreground="#00E5FF" Margin="0,4,0,2"/>
+                        <TextBlock Text="Yamada yer almayan replikler için kullanılacak çeviri motorunu belirleyin." FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,12"/>
+
+                        <!-- Option 1: DirectML / Yerel Çevrimdışı Sözlük -->
+                        <Border Background="#101520" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <RadioButton x:Name="RbProviderLocal" GroupName="ProviderGroup" Content="⚡ Donanım Hızlandırmalı Yerel Motor &amp; Sözlük (DirectML / Çevrimdışı)"
+                                             FontSize="13" FontWeight="Bold" Foreground="#ECEFF4" Checked="OnProviderRadioChecked"/>
+                                <Border Grid.Column="1" Background="#1C2738" CornerRadius="10" Padding="8,2">
+                                    <TextBlock Text="• 0.1 ms Çevrimdışı" FontSize="11" FontWeight="Bold" Foreground="#00E676"/>
+                                </Border>
+                                <TextBlock Grid.Row="1" Text="Bilgisayarınızın ekran kartını ve CPU donanımını kullanarak tamamen çevrimdışı, sıfır gecikmeli çeviri yapar. Kota ve internet gerektirmez."
+                                           FontSize="11" Foreground="#8F9BB3" Margin="24,6,0,0" TextWrapping="Wrap"/>
+                            </Grid>
+                        </Border>
+
+                        <!-- Option 2: Google Gemini (Google AI Studio) -->
+                        <Border Background="#101520" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,10">
+                            <StackPanel>
+                                <RadioButton x:Name="RbProviderGemini" GroupName="ProviderGroup" Content="✨ Google Gemini (En İyi Çeviri Kalitesi — Google AI Studio)"
+                                             FontSize="13" FontWeight="Bold" Foreground="#00E5FF" IsChecked="True" Checked="OnProviderRadioChecked"/>
+                                <TextBlock Text="Oyun jargonu, sokak ağzı ve diyaloglarda insan düzeyinde en akıcı Türkçe altyazı deneyimini sunar."
+                                           FontSize="11" Foreground="#8F9BB3" Margin="24,4,0,8" TextWrapping="Wrap"/>
+                                <Grid Margin="24,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="150"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="TxtGeminiApiKey" Text="" ToolTip="Google AI Studio Gemini API Key"/>
+                                    <ComboBox Grid.Column="1" x:Name="CmbGeminiModel" Margin="8,0,0,0" SelectedIndex="0">
+                                        <ComboBoxItem Content="gemini-2.5-flash"/>
+                                        <ComboBoxItem Content="gemini-1.5-flash"/>
+                                    </ComboBox>
+                                    <Button Grid.Column="2" x:Name="BtnSaveGeminiKey" Content="💾 Kaydet ve Aktif Et" Margin="8,0,0,0"
+                                            Background="#1C2738" Foreground="#00E5FF" FontWeight="Bold" Padding="14,6" BorderThickness="0"
+                                            Cursor="Hand" Click="OnSaveGeminiKeyClicked"/>
+                                </Grid>
+                                <Button Content="🔗 Ücretsiz Google AI Studio Gemini API Anahtarı Alın (aistudio.google.com)"
+                                        Background="Transparent" Foreground="#00B0FF" BorderThickness="0" HorizontalAlignment="Left"
+                                        FontSize="11" Margin="24,0,0,0" Cursor="Hand" Click="OnOpenAiStudioLinkClicked"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Option 3: DeepL API -->
+                        <Border Background="#101520" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,10">
+                            <StackPanel>
+                                <RadioButton x:Name="RbProviderDeepL" GroupName="ProviderGroup" Content="🌍 DeepL API (Resmi Servis)"
+                                             FontSize="13" FontWeight="Bold" Foreground="#ECEFF4" Checked="OnProviderRadioChecked"/>
+                                <TextBlock Text="Resmi DeepL REST API hesabınız ile profesyonel altyazı çevirisi."
+                                           FontSize="11" Foreground="#8F9BB3" Margin="24,4,0,8"/>
+                                <Grid Margin="24,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBox x:Name="TxtDeepLApiKey" Text="" ToolTip="DeepL Auth Key"/>
+                                    <Button Grid.Column="1" x:Name="BtnSaveDeepLKey" Content="💾 Kaydet ve Aktif Et" Margin="8,0,0,0"
+                                            Background="#1C2738" Foreground="#00E5FF" FontWeight="Bold" Padding="14,6" BorderThickness="0"
+                                            Cursor="Hand" Click="OnSaveDeepLKeyClicked"/>
+                                </Grid>
+                                <Button Content="🔗 Ücretsiz DeepL API Anahtarı Alın"
+                                        Background="Transparent" Foreground="#00B0FF" BorderThickness="0" HorizontalAlignment="Left"
+                                        FontSize="11" Margin="24,0,0,0" Cursor="Hand" Click="OnOpenDeepLLinkClicked"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Option 4: Google Translate (Web Fallback) -->
+                        <Border Background="#101520" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="8" Padding="14" Margin="0,0,0,10">
+                            <StackPanel>
+                                <RadioButton x:Name="RbProviderGoogleWeb" GroupName="ProviderGroup" Content="🌐 Google Translate (Ücretsiz Web Fallback)"
+                                             FontSize="13" FontWeight="Bold" Foreground="#ECEFF4" Checked="OnProviderRadioChecked"/>
+                                <TextBlock Text="API anahtarı ve kota gerektirmeyen kesintisiz ücretsiz web çevirisi."
+                                           FontSize="11" Foreground="#8F9BB3" Margin="24,4,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Option 5: OpenAI / OmniRoute / Local AI -->
+                        <Border Background="#101520" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="8" Padding="14">
+                            <StackPanel>
+                                <RadioButton x:Name="RbProviderCustomAi" GroupName="ProviderGroup" Content="🤖 Özel Yerel LLM / OmniRoute / Ollama Endpoint"
+                                             FontSize="13" FontWeight="Bold" Foreground="#ECEFF4" Checked="OnProviderRadioChecked"/>
+                                <TextBlock Text="Yerel Ollama, LM Studio veya OpenAI-uyumlu yerel sunucu bağlantısı."
+                                           FontSize="11" Foreground="#8F9BB3" Margin="24,4,0,8"/>
+                                <Grid Margin="24,0,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,8,0">
+                                        <TextBlock Text="Endpoint URL" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,3"/>
+                                        <TextBox x:Name="TxtOpenAiUrl" Text="http://127.0.0.1:20128/v1"/>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                        <TextBlock Text="Model İsmi" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,3"/>
+                                        <TextBox x:Name="TxtOpenAiModel" Text="gemini-3.8-flash"/>
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
