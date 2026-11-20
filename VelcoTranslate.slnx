@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/VelcoTranslate.App/VelcoTranslate.App.csproj" />
+    <Project Path="src/VelcoTranslate.Core/VelcoTranslate.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/VelcoTranslate.Tests/VelcoTranslate.Tests.csproj" />
+  </Folder>
+</Solution>
