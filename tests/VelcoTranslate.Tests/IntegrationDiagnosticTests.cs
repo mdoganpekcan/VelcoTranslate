@@ -1113,4 +1113,147 @@ public class IntegrationDiagnosticTests
 
         _output.WriteLine("[NativeMethods Constants Test] SetWindowPos and Virtual Screen constants verified.");
     }
+
+    // =========================================================================
+    // 11. OCR QUALITY SCORER, DUAL-PASS PREPROCESSOR & CURSOR TESTS (#50)
+    // =========================================================================
+
+    [Fact]
+    public void OcrQualityScorer_ScoreReadability_And_IsGibberish_DiscriminatesAccurately()
+    {
+        // 1. Natural game dialogues (including the exact reported dialogue line)
+        string naturalLine1 = "and grab a bottle of Salty Squid for me?";
+        double score1 = OcrQualityScorer.ScoreReadability(naturalLine1);
+        Assert.True(score1 >= 0.75, $"Expected score >= 0.75 for natural line, got {score1}");
+        Assert.False(OcrQualityScorer.IsGibberish(naturalLine1));
+
+        string naturalLine2 = "Wind's howling.";
+        Assert.False(OcrQualityScorer.IsGibberish(naturalLine2));
+
+        string naturalLine3 = "Wake up, Samurai. We have a city to burn.";
+        Assert.False(OcrQualityScorer.IsGibberish(naturalLine3));
+
+        // 2. Real garbled OCR artifact from user's bug report ("ancigish abot me2")
+        string reportedGarble = "ancigish abot me2";
+        double scoreGarble = OcrQualityScorer.ScoreReadability(reportedGarble);
+        _output.WriteLine($"[OcrQualityScorer] Reported garble '{reportedGarble}' score: {scoreGarble:F3}");
+        Assert.True(scoreGarble < OcrQualityScorer.DefaultGibberishThreshold);
+        Assert.True(OcrQualityScorer.IsGibberish(reportedGarble));
+
+        // 3. Various OCR garbage artifacts
+        Assert.True(OcrQualityScorer.IsGibberish("xzkfj qwrty"));
+        Assert.True(OcrQualityScorer.IsGibberish("12ab34cd"));
+        Assert.True(OcrQualityScorer.IsGibberish("@@##$$"));
+        Assert.True(OcrQualityScorer.IsGibberish(null));
+        Assert.True(OcrQualityScorer.IsGibberish("   "));
+
+        _output.WriteLine("[OcrQualityScorer Test] Natural dialogue rewarded, OCR garble ('ancigish abot me2') cleanly rejected.");
+    }
+
+    [Fact]
+    public void OcrImagePreprocessor_Upscale2xWithPadding_CorrectDimensionsAndPadding()
+    {
+        int srcW = 100;
+        int srcH = 50; // < 320 -> should trigger 2x upscale
+        byte[] src = new byte[srcW * srcH * 4];
+
+        // Fill with white test pattern
+        for (int i = 0; i < src.Length; i += 4)
+        {
+            src[i] = 255;
+            src[i + 1] = 255;
+            src[i + 2] = 255;
+            src[i + 3] = 255;
+        }
+
+        byte[] dst = OcrImagePreprocessor.Upscale2xWithPadding(
+            src, srcW, srcH,
+            out int dstW, out int dstH,
+            out double scale, out int pad
+        );
+
+        Assert.Equal(2.0, scale);
+        Assert.Equal(16, pad);
+        Assert.Equal(100 * 2 + (16 * 2), dstW); // 232
+        Assert.Equal(50 * 2 + (16 * 2), dstH);  // 132
+        Assert.Equal(dstW * dstH * 4, dst.Length);
+
+        // Verify top-left padding pixel is dark neutral (22, 18, 16, 255)
+        Assert.Equal(22, dst[0]);
+        Assert.Equal(18, dst[1]);
+        Assert.Equal(16, dst[2]);
+        Assert.Equal(255, dst[3]);
+
+        _output.WriteLine($"[Upscale2xWithPadding] Source {srcW}x{srcH} -> Padded 2x {dstW}x{dstH} ({dst.Length} bytes).");
+    }
+
+    [Fact]
+    public void OcrImagePreprocessor_CreateOutlinedTextDarkOnWhite2x_GeneratesWhitePaddedOutput()
+    {
+        int srcW = 80;
+        int srcH = 40;
+        byte[] src = new byte[srcW * srcH * 4];
+
+        byte[] dst = OcrImagePreprocessor.CreateOutlinedTextDarkOnWhite2x(
+            src, srcW, srcH,
+            out int dstW, out int dstH,
+            out double scale, out int pad
+        );
+
+        Assert.Equal(2.0, scale);
+        Assert.Equal(16, pad);
+        Assert.Equal(80 * 2 + 32, dstW);
+        Assert.Equal(40 * 2 + 32, dstH);
+
+        // Outer padding must be pure white (255, 255, 255, 255) for dark-on-white WinRT OCR
+        Assert.Equal(255, dst[0]);
+        Assert.Equal(255, dst[1]);
+        Assert.Equal(255, dst[2]);
+        Assert.Equal(255, dst[3]);
+
+        _output.WriteLine($"[CreateOutlinedTextDarkOnWhite2x] Output {dstW}x{dstH} white-padded buffer verified.");
+    }
+
+    [Fact]
+    public void OcrImagePreprocessor_MapBoundsBackToOriginalRoi_MapsAccurately()
+    {
+        int pad = 16;
+        double scale = 2.0;
+        int origW = 600;
+        int origH = 120;
+
+        // Bounding box detected in padded 2x space: X = 52, Y = 62, W = 200, H = 80
+        // Expected orig: X = (52 - 16) / 2 = 18, Y = (62 - 16) / 2 = 23, W = 200 / 2 = 100, H = 80 / 2 = 40
+        var preprocessed = new OcrBounds(52, 62, 200, 80);
+        var mapped = OcrImagePreprocessor.MapBoundsBackToOriginalRoi(preprocessed, scale, pad, origW, origH);
+
+        Assert.NotNull(mapped);
+        Assert.Equal(18.0, mapped.X);
+        Assert.Equal(23.0, mapped.Y);
+        Assert.Equal(100.0, mapped.Width);
+        Assert.Equal(40.0, mapped.Height);
+
+        // Out of bounds safety test
+        var hugeBounds = new OcrBounds(10, 10, 5000, 5000);
+        var clampedMapped = OcrImagePreprocessor.MapBoundsBackToOriginalRoi(hugeBounds, scale, pad, origW, origH);
+        Assert.NotNull(clampedMapped);
+        Assert.True(clampedMapped.X + clampedMapped.Width <= origW);
+        Assert.True(clampedMapped.Y + clampedMapped.Height <= origH);
+
+        _output.WriteLine($"[MapBoundsBackToOriginalRoi] Padded (52,62,200,80) mapped to ({mapped.X},{mapped.Y},{mapped.Width},{mapped.Height}).");
+    }
+
+    [Fact]
+    public void NativeMethods_GetCursorPos_And_PointStruct_LayoutVerified()
+    {
+        // 1. Verify exact 8-byte layout of Win32 POINT struct (4 bytes X, 4 bytes Y)
+        Assert.Equal(8, System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.POINT>());
+        var pt = new NativeMethods.POINT { X = 1920, Y = 1080 };
+        Assert.Equal(1920, pt.X);
+        Assert.Equal(1080, pt.Y);
+
+        // 2. Execute Win32 GetCursorPos to verify P/Invoke entry point signature executes without EntryPointNotFoundException
+        bool success = NativeMethods.GetCursorPos(out var readPt);
+        _output.WriteLine($"[GetCursorPos Test] P/Invoke executed: returned {success}, cursor at X={readPt.X}, Y={readPt.Y}.");
+    }
 }

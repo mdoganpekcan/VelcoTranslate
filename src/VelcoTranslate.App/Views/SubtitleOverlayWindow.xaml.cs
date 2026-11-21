@@ -24,6 +24,7 @@ public partial class SubtitleOverlayWindow : Window
     public SubtitleOverlayWindow()
     {
         InitializeComponent();
+        Opacity = 0.0; // Stay invisible until a real subtitle, test subtitle, or interactive drag arrives
         Loaded += OnLoaded;
     }
 
@@ -242,7 +243,8 @@ public partial class SubtitleOverlayWindow : Window
     private void ApplyPlacementLayout(double fontSize, double dpiX, double dpiY)
     {
         bool isCoverMask = _profile.MaskModeEnabled && _profile.PlacementMode == SubtitlePlacement.Cover;
-        bool shouldShow = _profile.OverlayVisible && (_hasReceivedSubtitle || !_isClickThrough || !isCoverMask);
+        // Never show the window before a real subtitle arrives unless interactive drag mode is active
+        bool shouldShow = _profile.OverlayVisible && (_hasReceivedSubtitle || !_isClickThrough);
 
         // Background & Opacity
         if (_profile.MaskModeEnabled)
@@ -357,10 +359,10 @@ public partial class SubtitleOverlayWindow : Window
         OverlayBorder.Width = double.NaN;
         OverlayBorder.Height = double.NaN;
 
-        if (!_hasReceivedSubtitle && Opacity < 1.0 && _profile.OverlayVisible)
+        if (!_hasReceivedSubtitle && _isClickThrough)
         {
             BeginAnimation(OpacityProperty, null);
-            Opacity = 1.0;
+            Opacity = 0.0;
         }
     }
 

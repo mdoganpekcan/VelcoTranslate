@@ -73,67 +73,107 @@ public class WinRtOcrEngine : IOcrEngine
 
         try
         {
-            IBuffer buffer = bgraPixels.AsBuffer();
-            using var softwareBitmap = SoftwareBitmap.CreateCopyFromBuffer(
-                buffer,
-                BitmapPixelFormat.Bgra8,
-                width,
-                height,
-                BitmapAlphaMode.Premultiplied
-            );
+            // Pass 1: 2x bilinear upscale with 16px clean border padding & mild contrast boost
+            byte[] pass1Pixels = OcrImagePreprocessor.Upscale2xWithPadding(
+                bgraPixels, width, height,
+                out int p1W, out int p1H, out double p1Scale, out int p1Pad);
 
-            OcrResult result = await _engine.RecognizeAsync(softwareBitmap).AsTask(ct);
-            if (result == null || result.Lines.Count == 0)
+            var pass1 = await RecognizeSinglePassAsync(pass1Pixels, p1W, p1H, p1Scale, p1Pad, width, height, ct);
+            double pass1Score = OcrQualityScorer.ScoreReadability(pass1.Text);
+
+            if (!string.IsNullOrWhiteSpace(pass1.Text) && pass1Score >= OcrQualityScorer.HighConfidenceThreshold)
             {
-                return new OcrRecognitionResult(string.Empty, null);
+                return pass1;
             }
 
-            double minX = double.MaxValue;
-            double minY = double.MaxValue;
-            double maxX = double.MinValue;
-            double maxY = double.MinValue;
-            bool hasWord = false;
-            var keptLines = new List<string>(result.Lines.Count);
+            // Pass 2: Outlined-subtitle isolation (dark ink on white 2x) for bright gravel/sand/snow backgrounds
+            byte[] pass2Pixels = OcrImagePreprocessor.CreateOutlinedTextDarkOnWhite2x(
+                bgraPixels, width, height,
+                out int p2W, out int p2H, out double p2Scale, out int p2Pad);
 
-            foreach (var line in result.Lines)
-            {
-                string lineText = line.Text?.Trim() ?? string.Empty;
-                // Filter HUD/button prompts line-by-line so they never contaminate dialogue or stretch OcrBounds
-                if (OcrNoiseFilter.IsHudNoise(lineText))
-                {
-                    continue;
-                }
+            var pass2 = await RecognizeSinglePassAsync(pass2Pixels, p2W, p2H, p2Scale, p2Pad, width, height, ct);
+            double pass2Score = OcrQualityScorer.ScoreReadability(pass2.Text);
 
-                keptLines.Add(lineText);
-
-                foreach (var word in line.Words)
-                {
-                    var r = word.BoundingRect;
-                    if (r.Width <= 0 || r.Height <= 0) continue;
-
-                    if (r.X < minX) minX = r.X;
-                    if (r.Y < minY) minY = r.Y;
-                    if (r.X + r.Width > maxX) maxX = r.X + r.Width;
-                    if (r.Y + r.Height > maxY) maxY = r.Y + r.Height;
-                    hasWord = true;
-                }
-            }
-
-            if (keptLines.Count == 0)
-            {
-                return new OcrRecognitionResult(string.Empty, null);
-            }
-
-            OcrBounds? bounds = hasWord && maxX > minX && maxY > minY
-                ? new OcrBounds(minX, minY, maxX - minX, maxY - minY)
-                : null;
-
-            string text = string.Join(" ", keptLines).Trim();
-            return new OcrRecognitionResult(text, bounds);
+            return pass2Score > pass1Score ? pass2 : pass1;
         }
         catch
         {
             return new OcrRecognitionResult(string.Empty, null);
         }
+    }
+
+    private async Task<OcrRecognitionResult> RecognizeSinglePassAsync(
+        byte[] bgraPixels,
+        int width,
+        int height,
+        double scaleFactor,
+        int padPx,
+        int origW,
+        int origH,
+        CancellationToken ct)
+    {
+        if (_engine == null || width <= 0 || height <= 0 || bgraPixels.Length == 0)
+        {
+            return new OcrRecognitionResult(string.Empty, null);
+        }
+
+        IBuffer buffer = bgraPixels.AsBuffer();
+        using var softwareBitmap = SoftwareBitmap.CreateCopyFromBuffer(
+            buffer,
+            BitmapPixelFormat.Bgra8,
+            width,
+            height,
+            BitmapAlphaMode.Premultiplied
+        );
+
+        OcrResult result = await _engine.RecognizeAsync(softwareBitmap).AsTask(ct);
+        if (result == null || result.Lines.Count == 0)
+        {
+            return new OcrRecognitionResult(string.Empty, null);
+        }
+
+        double minX = double.MaxValue;
+        double minY = double.MaxValue;
+        double maxX = double.MinValue;
+        double maxY = double.MinValue;
+        bool hasWord = false;
+        var keptLines = new List<string>(result.Lines.Count);
+
+        foreach (var line in result.Lines)
+        {
+            string lineText = line.Text?.Trim() ?? string.Empty;
+            // Filter HUD/button prompts line-by-line so they never contaminate dialogue or stretch OcrBounds
+            if (OcrNoiseFilter.IsHudNoise(lineText))
+            {
+                continue;
+            }
+
+            keptLines.Add(lineText);
+
+            foreach (var word in line.Words)
+            {
+                var r = word.BoundingRect;
+                if (r.Width <= 0 || r.Height <= 0) continue;
+
+                if (r.X < minX) minX = r.X;
+                if (r.Y < minY) minY = r.Y;
+                if (r.X + r.Width > maxX) maxX = r.X + r.Width;
+                if (r.Y + r.Height > maxY) maxY = r.Y + r.Height;
+                hasWord = true;
+            }
+        }
+
+        if (keptLines.Count == 0)
+        {
+            return new OcrRecognitionResult(string.Empty, null);
+        }
+
+        OcrBounds? rawBounds = hasWord && maxX > minX && maxY > minY
+            ? new OcrBounds(minX, minY, maxX - minX, maxY - minY)
+            : null;
+
+        OcrBounds? mappedBounds = OcrImagePreprocessor.MapBoundsBackToOriginalRoi(rawBounds, scaleFactor, padPx, origW, origH);
+        string text = string.Join(" ", keptLines).Trim();
+        return new OcrRecognitionResult(text, mappedBounds);
     }
 }

@@ -607,66 +607,97 @@ public partial class MainWindow : Window
 
     private void OnSelectRoiClicked(object sender, RoutedEventArgs e)
     {
-        var selector = new RoiSelectorWindow();
-        selector.RegionSelected += absoluteRegion =>
+        var absoluteRegion = RoiSelectorWindow.ShowMultiMonitorSelector();
+        if (absoluteRegion == null) return;
+
+        bool isWindowTracked = _engine.TargetWindowHwnd != 0 && _engine.CurrentProfile.TrackWindowPosition;
+
+        // When targeting monitors directly, auto-detect which monitor contains the drawn ROI center
+        if (_engine.TargetWindowHwnd == 0 && _monitors.Count > 0)
         {
-            Dispatcher.Invoke(() =>
+            int centerX = absoluteRegion.X + (absoluteRegion.Width / 2);
+            int centerY = absoluteRegion.Y + (absoluteRegion.Height / 2);
+
+            for (int i = 0; i < _monitors.Count; i++)
             {
-                bool isWindowTracked = _engine.TargetWindowHwnd != 0 && _engine.CurrentProfile.TrackWindowPosition;
-                var bounds = GetTargetScreenBounds();
-
-                // Convert absolute virtual-screen physical ROI to window-relative when tracking a window (zero double-offset!)
-                var storedRegion = VirtualScreenMapper.ToStoredRegion(
-                    absoluteRegion,
-                    isWindowTracked,
-                    bounds.X,
-                    bounds.Y,
-                    bounds.Width,
-                    bounds.Height
-                );
-
-                TxtRoiX.Text = storedRegion.X.ToString();
-                TxtRoiY.Text = storedRegion.Y.ToString();
-                TxtRoiW.Text = storedRegion.Width.ToString();
-                TxtRoiH.Text = storedRegion.Height.ToString();
-
-                _engine.CurrentProfile.Region = storedRegion;
-                _engine.CurrentProfile.ActivePreset = RoiPreset.Custom;
-
-                // Sync normalized percentages from drawn absolute region relative to active target bounds
-                if (bounds.Width > 0 && bounds.Height > 0)
+                var m = _monitors[i];
+                if (centerX >= m.Left && centerX < m.Left + m.Width &&
+                    centerY >= m.Top && centerY < m.Top + m.Height)
                 {
-                    _isUpdatingUi = true;
-                    try
+                    if (_engine.CurrentProfile.SelectedMonitorIndex != i)
                     {
-                        double relLeft = Math.Clamp((double)(absoluteRegion.X - bounds.X) / bounds.Width * 100.0, 0.0, 95.0);
-                        double relTop = Math.Clamp((double)(absoluteRegion.Y - bounds.Y) / bounds.Height * 100.0, 0.0, 95.0);
-                        double relRight = Math.Clamp(relLeft + ((double)absoluteRegion.Width / bounds.Width * 100.0), relLeft + 5.0, 100.0);
-                        double relBottom = Math.Clamp(relTop + ((double)absoluteRegion.Height / bounds.Height * 100.0), relTop + 3.0, 100.0);
-
-                        _engine.CurrentProfile.RoiLeftPercent = relLeft;
-                        _engine.CurrentProfile.RoiTopPercent = relTop;
-                        _engine.CurrentProfile.RoiRightPercent = relRight;
-                        _engine.CurrentProfile.RoiBottomPercent = relBottom;
-
-                        if (SliderRoiLeft != null) SliderRoiLeft.Value = relLeft;
-                        if (SliderRoiTop != null) SliderRoiTop.Value = relTop;
-                        if (SliderRoiRight != null) SliderRoiRight.Value = relRight;
-                        if (SliderRoiBottom != null) SliderRoiBottom.Value = relBottom;
-                        UpdateRoiPercentLabels();
+                        _isUpdatingUi = true;
+                        try
+                        {
+                            _engine.CurrentProfile.SelectedMonitorIndex = i;
+                            _engine.CurrentProfile.TargetWindowTitle = m.DisplayLabel;
+                            if (CmbGameWindows != null && i < CmbGameWindows.Items.Count)
+                            {
+                                CmbGameWindows.SelectedIndex = i;
+                            }
+                        }
+                        finally
+                        {
+                            _isUpdatingUi = false;
+                        }
+                        CaptureLivePreview();
                     }
-                    finally
-                    {
-                        _isUpdatingUi = false;
-                    }
+                    break;
                 }
+            }
+        }
 
-                HighlightPresetButton(RoiPreset.Custom);
-                UpdatePreviewRoiBox();
-                ApplyProfileToOverlay();
-            });
-        };
-        selector.ShowDialog();
+        var bounds = GetTargetScreenBounds();
+
+        // Convert absolute virtual-screen physical ROI to window-relative when tracking a window (zero double-offset!)
+        var storedRegion = VirtualScreenMapper.ToStoredRegion(
+            absoluteRegion,
+            isWindowTracked,
+            bounds.X,
+            bounds.Y,
+            bounds.Width,
+            bounds.Height
+        );
+
+        TxtRoiX.Text = storedRegion.X.ToString();
+        TxtRoiY.Text = storedRegion.Y.ToString();
+        TxtRoiW.Text = storedRegion.Width.ToString();
+        TxtRoiH.Text = storedRegion.Height.ToString();
+
+        _engine.CurrentProfile.Region = storedRegion;
+        _engine.CurrentProfile.ActivePreset = RoiPreset.Custom;
+
+        // Sync normalized percentages from drawn absolute region relative to active target bounds
+        if (bounds.Width > 0 && bounds.Height > 0)
+        {
+            _isUpdatingUi = true;
+            try
+            {
+                double relLeft = Math.Clamp((double)(absoluteRegion.X - bounds.X) / bounds.Width * 100.0, 0.0, 95.0);
+                double relTop = Math.Clamp((double)(absoluteRegion.Y - bounds.Y) / bounds.Height * 100.0, 0.0, 95.0);
+                double relRight = Math.Clamp(relLeft + ((double)absoluteRegion.Width / bounds.Width * 100.0), relLeft + 5.0, 100.0);
+                double relBottom = Math.Clamp(relTop + ((double)absoluteRegion.Height / bounds.Height * 100.0), relTop + 3.0, 100.0);
+
+                _engine.CurrentProfile.RoiLeftPercent = relLeft;
+                _engine.CurrentProfile.RoiTopPercent = relTop;
+                _engine.CurrentProfile.RoiRightPercent = relRight;
+                _engine.CurrentProfile.RoiBottomPercent = relBottom;
+
+                if (SliderRoiLeft != null) SliderRoiLeft.Value = relLeft;
+                if (SliderRoiTop != null) SliderRoiTop.Value = relTop;
+                if (SliderRoiRight != null) SliderRoiRight.Value = relRight;
+                if (SliderRoiBottom != null) SliderRoiBottom.Value = relBottom;
+                UpdateRoiPercentLabels();
+            }
+            finally
+            {
+                _isUpdatingUi = false;
+            }
+        }
+
+        HighlightPresetButton(RoiPreset.Custom);
+        UpdatePreviewRoiBox();
+        ApplyProfileToOverlay();
     }
 
     private void OnToggleInteractiveOverlayClicked(object sender, RoutedEventArgs e)

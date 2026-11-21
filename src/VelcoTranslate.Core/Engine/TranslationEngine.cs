@@ -283,6 +283,13 @@ public class TranslationEngine : IDisposable
                     continue;
                 }
 
+                // Gibberish Gate: never translate or display garbled OCR like "ancigish abot me2"
+                if (OcrQualityScorer.IsGibberish(cleaned))
+                {
+                    await Task.Delay(LoopDelayMs, ct);
+                    continue;
+                }
+
                 consecutiveEmptyOcr = 0;
 
                 // If identical to what we already emitted, extend display time and continue
