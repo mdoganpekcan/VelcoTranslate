@@ -14,7 +14,7 @@ public class TranslationEngine : IDisposable
     private readonly ScreenCaptureService _captureService = new();
     private readonly FrameDiffDetector _diffDetector = new();
     private readonly TextStabilityDebouncer _debouncer = new();
-    private readonly IOcrEngine _ocrEngine;
+    private IOcrEngine _ocrEngine;
     private readonly TranslationManager _translationManager;
     private readonly TextToSpeechService _ttsService = new();
 
@@ -86,6 +86,15 @@ public class TranslationEngine : IDisposable
     {
         _ocrEngine = ocrEngine ?? new WinRtOcrEngine();
         _translationManager = translationManager ?? new TranslationManager();
+    }
+
+    /// <summary>
+    /// Calisma aninda OCR motorunu degistirir (UI secimi sonrasi).
+    /// Yeni engine bir sonraki kareden itibaren etkili olur.
+    /// </summary>
+    public void SetOcrEngine(IOcrEngine engine)
+    {
+        _ocrEngine = engine ?? new WinRtOcrEngine();
     }
 
     public void Start()

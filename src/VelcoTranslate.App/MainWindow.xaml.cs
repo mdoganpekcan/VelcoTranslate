@@ -170,6 +170,34 @@ public partial class MainWindow : Window
                     default: if (RbProviderGemini != null) RbProviderGemini.IsChecked = true; break;
                 }
             }
+
+            // OCR motoru ve donanim tercihi ayarlarini yukle
+            if (!string.IsNullOrWhiteSpace(appSettings.OcrEngine))
+            {
+                if (appSettings.OcrEngine.Equals("RapidOcr", StringComparison.OrdinalIgnoreCase) && RbOcrRapid != null)
+                {
+                    RbOcrRapid.IsChecked = true;
+                    _engine.SetOcrEngine(new RapidOcrEngine());
+                }
+                else if (RbOcrWinRt != null)
+                {
+                    RbOcrWinRt.IsChecked = true;
+                    _engine.SetOcrEngine(new WinRtOcrEngine());
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(appSettings.HardwareDevice))
+            {
+                if (appSettings.HardwareDevice.Equals("DirectML_Gpu", StringComparison.OrdinalIgnoreCase) && RbHardwareGpu != null)
+                {
+                    RbHardwareGpu.IsChecked = true;
+                }
+                else if (RbHardwareCpu != null)
+                {
+                    RbHardwareCpu.IsChecked = true;
+                }
+            }
+
             if (!string.IsNullOrWhiteSpace(appSettings.LastSelectedProfileName))
             {
                 var idx = _profiles.FindIndex(p => p.GameName.Equals(appSettings.LastSelectedProfileName, StringComparison.OrdinalIgnoreCase));
@@ -966,6 +994,49 @@ public partial class MainWindow : Window
             _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.OpenAiProvider;
             _engine.CurrentProfile.PreferredProvider = "CustomAi";
         }
+    }
+
+    private void OnHardwareRadioChecked(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        if (RbHardwareGpu?.IsChecked == true)
+        {
+            _engine.CurrentProfile.HardwareDevice = "DirectML_Gpu";
+        }
+        else if (RbHardwareCpu?.IsChecked == true)
+        {
+            _engine.CurrentProfile.HardwareDevice = "Cpu";
+        }
+        SaveAppSettingsAsync();
+    }
+
+    private void OnOcrRadioChecked(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        if (RbOcrRapid?.IsChecked == true)
+        {
+            _engine.CurrentProfile.OcrEngine = "RapidOcr";
+            _engine.SetOcrEngine(new RapidOcrEngine());
+        }
+        else if (RbOcrWinRt?.IsChecked == true)
+        {
+            _engine.CurrentProfile.OcrEngine = "WinRt";
+            _engine.SetOcrEngine(new WinRtOcrEngine());
+        }
+        SaveAppSettingsAsync();
+    }
+
+    private async void SaveAppSettingsAsync()
+    {
+        try
+        {
+            var settings = await _appSettingsService.LoadAsync();
+            settings.OcrEngine = _engine.CurrentProfile.OcrEngine;
+            settings.HardwareDevice = _engine.CurrentProfile.HardwareDevice;
+            settings.LastSelectedProfileName = _engine.CurrentProfile.GameName;
+            await _appSettingsService.SaveAsync(settings);
+        }
+        catch { }
     }
 
     private string GetSelectedGeminiModelId()
@@ -1771,6 +1842,8 @@ public partial class MainWindow : Window
             OpenAiBaseUrl = _engine.CurrentProfile.OpenAiBaseUrl,
             OpenAiModel = _engine.CurrentProfile.OpenAiModel,
             PreferredProvider = _engine.CurrentProfile.PreferredProvider,
+            OcrEngine = _engine.CurrentProfile.OcrEngine,
+            HardwareDevice = _engine.CurrentProfile.HardwareDevice,
             LastSelectedProfileName = _engine.CurrentProfile.GameName
         });
 

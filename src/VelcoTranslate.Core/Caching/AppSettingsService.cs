@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.ML.OnnxRuntime;
 
 namespace VelcoTranslate.Core.Caching;
 
@@ -18,7 +19,31 @@ public class AppSettings
     public string OpenAiBaseUrl { get; set; } = string.Empty;
     public string OpenAiModel { get; set; } = string.Empty;
     public string PreferredProvider { get; set; } = "Gemini";
+    public string OcrEngine { get; set; } = "WinRt"; // "WinRt" veya "RapidOcr"
+    public string HardwareDevice { get; set; } = "Cpu"; // "Cpu" veya "DirectML_Gpu"
     public string LastSelectedProfileName { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// ONNX Runtime SessionOptions'i secilen donanima gore yapilandirir.
+/// DirectML_Gpu -> AppendExecutionProvider_DML(0), Cpu -> daraltilmis intra-op thread sayisi.
+/// </summary>
+public static class OnnxSessionOptions
+{
+    public static void Configure(SessionOptions options, string hardwareDevice)
+    {
+        if (options == null) throw new ArgumentNullException(nameof(options));
+
+        if (string.Equals(hardwareDevice, "DirectML_Gpu", StringComparison.OrdinalIgnoreCase))
+        {
+            options.AppendExecutionProvider_DML(0);
+        }
+        else
+        {
+            // CPU: fazla thread sayisi oyun FPS'ini dusurmez, dar bir havuz yeterlidir.
+            options.IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+        }
+    }
 }
 
 public class AppSettingsService
