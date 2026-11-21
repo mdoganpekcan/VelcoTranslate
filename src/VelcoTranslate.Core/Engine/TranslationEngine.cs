@@ -161,20 +161,18 @@ public class TranslationEngine : IDisposable
             {
                 SubtitleRegion effectiveRegion = CurrentProfile.Region;
 
-                // Window tracking: If a target game window is selected, translate ROI relative to window coordinates
+                // Window tracking: If a target game window is selected, translate window-relative ROI to absolute virtual-screen pixels
                 if (TargetWindowHwnd != 0 && CurrentProfile.TrackWindowPosition)
                 {
                     var rect = WindowHelper.GetActualWindowRect(TargetWindowHwnd);
-                    if (rect.Width > 100 && rect.Height > 100)
-                    {
-                        effectiveRegion = new SubtitleRegion(
-                            rect.Left + CurrentProfile.Region.X,
-                            rect.Top + CurrentProfile.Region.Y,
-                            CurrentProfile.Region.Width,
-                            CurrentProfile.Region.Height,
-                            CurrentProfile.Region.ScaleFactor
-                        );
-                    }
+                    effectiveRegion = VirtualScreenMapper.ToEffectiveAbsoluteRegion(
+                        CurrentProfile.Region,
+                        isWindowTracked: true,
+                        rect.Left,
+                        rect.Top,
+                        rect.Width,
+                        rect.Height
+                    );
                 }
 
                 if (!effectiveRegion.IsValid)

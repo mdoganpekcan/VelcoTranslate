@@ -1002,4 +1002,115 @@ public class IntegrationDiagnosticTests
 
         _output.WriteLine("[Live Preview Viewbox Test] Uniform stretch Viewbox and frame grid verified in XAML.");
     }
+
+    // =========================================================================
+    // 10. MULTI-MONITOR VIRTUAL SCREEN & ZERO DOUBLE-OFFSET VERIFICATION (#43)
+    // =========================================================================
+
+    [Fact]
+    public void VirtualScreenMapper_ToStoredRegion_And_ToEffectiveAbsoluteRegion_RoundTrip_ZeroDoubleOffset()
+    {
+        // 1. Monitor Mode (not window tracked) -> Stored is identical to absolute
+        var monitorAbs = new SubtitleRegion(1920 + 200, 750, 800, 120); // Right monitor
+        var monitorStored = VirtualScreenMapper.ToStoredRegion(monitorAbs, isWindowTracked: false, 0, 0, 0, 0);
+        Assert.Equal(monitorAbs.X, monitorStored.X);
+        Assert.Equal(monitorAbs.Y, monitorStored.Y);
+
+        var monitorEffective = VirtualScreenMapper.ToEffectiveAbsoluteRegion(monitorStored, isWindowTracked: false, 0, 0, 0, 0);
+        Assert.Equal(monitorAbs.X, monitorEffective.X);
+        Assert.Equal(monitorAbs.Y, monitorEffective.Y);
+
+        // 2. Window-Tracked Mode -> Stored is window-relative (relative to window top-left)
+        int winLeft = 400;
+        int winTop = 300;
+        int winW = 1280;
+        int winH = 720;
+        var drawnAbs = new SubtitleRegion(winLeft + 150, winTop + 500, 900, 100);
+
+        var windowStored = VirtualScreenMapper.ToStoredRegion(drawnAbs, isWindowTracked: true, winLeft, winTop, winW, winH);
+        Assert.Equal(150, windowStored.X);
+        Assert.Equal(500, windowStored.Y);
+        Assert.Equal(900, windowStored.Width);
+        Assert.Equal(100, windowStored.Height);
+
+        // Effective must add window top-left back EXACTLY ONCE (zero double-offset!)
+        var windowEffective = VirtualScreenMapper.ToEffectiveAbsoluteRegion(windowStored, isWindowTracked: true, winLeft, winTop, winW, winH);
+        Assert.Equal(drawnAbs.X, windowEffective.X);
+        Assert.Equal(drawnAbs.Y, windowEffective.Y);
+        Assert.Equal(drawnAbs.Width, windowEffective.Width);
+        Assert.Equal(drawnAbs.Height, windowEffective.Height);
+
+        _output.WriteLine("[VirtualScreenMapper Test] Window-relative roundtrip matches drawn absolute coordinates with ZERO double-offset.");
+    }
+
+    [Fact]
+    public void VirtualScreenMapper_MultiMonitor_NegativeCoordinates_LeftMonitor()
+    {
+        // Secondary monitor positioned to the LEFT of the primary monitor: X = -1920..0
+        int winLeft = -1600;
+        int winTop = 150;
+        int winW = 1280;
+        int winH = 720;
+
+        // User draws ROI inside Chrome/game on left monitor: absX = -1400, absY = 650
+        var drawnAbs = new SubtitleRegion(winLeft + 200, winTop + 500, 880, 110);
+        Assert.Equal(-1400, drawnAbs.X);
+
+        var stored = VirtualScreenMapper.ToStoredRegion(drawnAbs, isWindowTracked: true, winLeft, winTop, winW, winH);
+        Assert.Equal(200, stored.X); // Window-relative X is positive!
+        Assert.Equal(500, stored.Y);
+
+        var effective = VirtualScreenMapper.ToEffectiveAbsoluteRegion(stored, isWindowTracked: true, winLeft, winTop, winW, winH);
+        Assert.Equal(-1400, effective.X); // Restored to negative left-monitor physical coordinate!
+        Assert.Equal(650, effective.Y);
+
+        _output.WriteLine($"[Negative Coordinates Test] Left monitor ROI X={effective.X}, Y={effective.Y} correctly mapped.");
+    }
+
+    [Fact]
+    public void VirtualScreenMapper_ComputeFixedPlacementPhysicalBounds_MultiMonitorSupport()
+    {
+        // Fixed placement on left monitor (-1920..0)
+        var leftMonitor = new SubtitleRegion(-1920, 0, 1920, 1080);
+        var fixedLeft = VirtualScreenMapper.ComputeFixedPlacementPhysicalBounds(
+            leftMonitor,
+            bottomOffsetPercent: 10.0,
+            barWidthPercent: 80,
+            preferredWidthPx: 0,
+            preferredHeightPx: 120
+        );
+
+        // Bar width: 80% of 1920 = 1536
+        Assert.Equal(1536, fixedLeft.Width);
+        Assert.Equal(120, fixedLeft.Height);
+
+        // Center on left monitor: -1920 + (1920 - 1536)/2 = -1920 + 192 = -1728
+        Assert.Equal(-1728, fixedLeft.X);
+        Assert.True(fixedLeft.X >= leftMonitor.X, "Fixed placement X must reside on the left monitor!");
+        Assert.True(fixedLeft.X + fixedLeft.Width <= leftMonitor.X + leftMonitor.Width, "Fixed placement must not bleed to primary monitor!");
+
+        _output.WriteLine($"[Fixed Placement Multi-Monitor] Left monitor fixed box: X={fixedLeft.X}, W={fixedLeft.Width}, H={fixedLeft.Height}");
+    }
+
+    [Fact]
+    public void NativeMethods_VirtualScreenMetricsAndSetWindowPos_ConstantsVerified()
+    {
+        // 1. SetWindowPos HWND_TOPMOST
+        Assert.Equal((nint)(-1), NativeMethods.HWND_TOPMOST);
+
+        // 2. SetWindowPos flags
+        Assert.Equal(0x0001u, NativeMethods.SWP_NOSIZE);
+        Assert.Equal(0x0002u, NativeMethods.SWP_NOMOVE);
+        Assert.Equal(0x0004u, NativeMethods.SWP_NOZORDER);
+        Assert.Equal(0x0010u, NativeMethods.SWP_NOACTIVATE);
+        Assert.Equal(0x0040u, NativeMethods.SWP_SHOWWINDOW);
+
+        // 3. Virtual screen metrics
+        Assert.Equal(76, NativeMethods.SM_XVIRTUALSCREEN);
+        Assert.Equal(77, NativeMethods.SM_YVIRTUALSCREEN);
+        Assert.Equal(78, NativeMethods.SM_CXVIRTUALSCREEN);
+        Assert.Equal(79, NativeMethods.SM_CYVIRTUALSCREEN);
+
+        _output.WriteLine("[NativeMethods Constants Test] SetWindowPos and Virtual Screen constants verified.");
+    }
 }

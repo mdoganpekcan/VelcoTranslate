@@ -353,16 +353,14 @@ public partial class MainWindow : Window
         if (_engine.TargetWindowHwnd != 0 && _engine.CurrentProfile.TrackWindowPosition)
         {
             var rect = WindowHelper.GetActualWindowRect(_engine.TargetWindowHwnd);
-            if (rect.Width > 100 && rect.Height > 100)
-            {
-                return new SubtitleRegion(
-                    rect.Left + region.X,
-                    rect.Top + region.Y,
-                    region.Width,
-                    region.Height,
-                    region.ScaleFactor
-                );
-            }
+            return VirtualScreenMapper.ToEffectiveAbsoluteRegion(
+                region,
+                isWindowTracked: true,
+                rect.Left,
+                rect.Top,
+                rect.Width,
+                rect.Height
+            );
         }
         return region;
     }
@@ -435,22 +433,21 @@ public partial class MainWindow : Window
 
         var p = _engine.CurrentProfile;
         var bounds = GetTargetScreenBounds();
+        bool isWindowTracked = _engine.TargetWindowHwnd != 0 && p.TrackWindowPosition;
 
-        int relX = (int)Math.Round(bounds.Width * (p.RoiLeftPercent / 100.0));
-        int relY = (int)Math.Round(bounds.Height * (p.RoiTopPercent / 100.0));
-        int w = Math.Max(40, (int)Math.Round(bounds.Width * ((p.RoiRightPercent - p.RoiLeftPercent) / 100.0)));
-        int h = Math.Max(24, (int)Math.Round(bounds.Height * ((p.RoiBottomPercent - p.RoiTopPercent) / 100.0)));
+        p.Region = VirtualScreenMapper.ComputeNormalizedToStoredRegion(
+            p.RoiLeftPercent,
+            p.RoiTopPercent,
+            p.RoiRightPercent,
+            p.RoiBottomPercent,
+            bounds,
+            isWindowTracked
+        );
 
-        // When targeting a monitor directly (TargetWindowHwnd == 0), include monitor origin
-        int finalX = _engine.TargetWindowHwnd != 0 ? relX : bounds.X + relX;
-        int finalY = _engine.TargetWindowHwnd != 0 ? relY : bounds.Y + relY;
-
-        p.Region = new SubtitleRegion(finalX, finalY, w, h);
-
-        if (TxtRoiX != null) TxtRoiX.Text = finalX.ToString();
-        if (TxtRoiY != null) TxtRoiY.Text = finalY.ToString();
-        if (TxtRoiW != null) TxtRoiW.Text = w.ToString();
-        if (TxtRoiH != null) TxtRoiH.Text = h.ToString();
+        if (TxtRoiX != null) TxtRoiX.Text = p.Region.X.ToString();
+        if (TxtRoiY != null) TxtRoiY.Text = p.Region.Y.ToString();
+        if (TxtRoiW != null) TxtRoiW.Text = p.Region.Width.ToString();
+        if (TxtRoiH != null) TxtRoiH.Text = p.Region.Height.ToString();
 
         UpdatePreviewRoiBox();
         ApplyProfileToOverlay();
@@ -611,29 +608,41 @@ public partial class MainWindow : Window
     private void OnSelectRoiClicked(object sender, RoutedEventArgs e)
     {
         var selector = new RoiSelectorWindow();
-        selector.RegionSelected += region =>
+        selector.RegionSelected += absoluteRegion =>
         {
             Dispatcher.Invoke(() =>
             {
-                TxtRoiX.Text = region.X.ToString();
-                TxtRoiY.Text = region.Y.ToString();
-                TxtRoiW.Text = region.Width.ToString();
-                TxtRoiH.Text = region.Height.ToString();
+                bool isWindowTracked = _engine.TargetWindowHwnd != 0 && _engine.CurrentProfile.TrackWindowPosition;
+                var bounds = GetTargetScreenBounds();
 
-                _engine.CurrentProfile.Region = region;
+                // Convert absolute virtual-screen physical ROI to window-relative when tracking a window (zero double-offset!)
+                var storedRegion = VirtualScreenMapper.ToStoredRegion(
+                    absoluteRegion,
+                    isWindowTracked,
+                    bounds.X,
+                    bounds.Y,
+                    bounds.Width,
+                    bounds.Height
+                );
+
+                TxtRoiX.Text = storedRegion.X.ToString();
+                TxtRoiY.Text = storedRegion.Y.ToString();
+                TxtRoiW.Text = storedRegion.Width.ToString();
+                TxtRoiH.Text = storedRegion.Height.ToString();
+
+                _engine.CurrentProfile.Region = storedRegion;
                 _engine.CurrentProfile.ActivePreset = RoiPreset.Custom;
 
-                // Sync normalized percentages from drawn pixel region
-                var bounds = GetTargetScreenBounds();
+                // Sync normalized percentages from drawn absolute region relative to active target bounds
                 if (bounds.Width > 0 && bounds.Height > 0)
                 {
                     _isUpdatingUi = true;
                     try
                     {
-                        double relLeft = Math.Clamp((double)(region.X - bounds.X) / bounds.Width * 100.0, 0.0, 95.0);
-                        double relTop = Math.Clamp((double)(region.Y - bounds.Y) / bounds.Height * 100.0, 0.0, 95.0);
-                        double relRight = Math.Clamp(relLeft + ((double)region.Width / bounds.Width * 100.0), relLeft + 5.0, 100.0);
-                        double relBottom = Math.Clamp(relTop + ((double)region.Height / bounds.Height * 100.0), relTop + 3.0, 100.0);
+                        double relLeft = Math.Clamp((double)(absoluteRegion.X - bounds.X) / bounds.Width * 100.0, 0.0, 95.0);
+                        double relTop = Math.Clamp((double)(absoluteRegion.Y - bounds.Y) / bounds.Height * 100.0, 0.0, 95.0);
+                        double relRight = Math.Clamp(relLeft + ((double)absoluteRegion.Width / bounds.Width * 100.0), relLeft + 5.0, 100.0);
+                        double relBottom = Math.Clamp(relTop + ((double)absoluteRegion.Height / bounds.Height * 100.0), relTop + 3.0, 100.0);
 
                         _engine.CurrentProfile.RoiLeftPercent = relLeft;
                         _engine.CurrentProfile.RoiTopPercent = relTop;

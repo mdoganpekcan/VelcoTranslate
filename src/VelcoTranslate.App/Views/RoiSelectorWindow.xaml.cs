@@ -1,7 +1,9 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
+using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
 
 namespace VelcoTranslate.App.Views;
@@ -16,6 +18,47 @@ public partial class RoiSelectorWindow : Window
     public RoiSelectorWindow()
     {
         InitializeComponent();
+        Loaded += OnLoaded;
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        SpanAllMonitors();
+    }
+
+    private void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        SpanAllMonitors();
+    }
+
+    private void SpanAllMonitors()
+    {
+        nint hwnd = new WindowInteropHelper(this).Handle;
+        if (hwnd == 0) return;
+
+        int virtX = NativeMethods.GetSystemMetrics(NativeMethods.SM_XVIRTUALSCREEN);
+        int virtY = NativeMethods.GetSystemMetrics(NativeMethods.SM_YVIRTUALSCREEN);
+        int virtW = NativeMethods.GetSystemMetrics(NativeMethods.SM_CXVIRTUALSCREEN);
+        int virtH = NativeMethods.GetSystemMetrics(NativeMethods.SM_CYVIRTUALSCREEN);
+
+        if (virtW <= 0 || virtH <= 0)
+        {
+            virtX = 0;
+            virtY = 0;
+            virtW = 1920;
+            virtH = 1080;
+        }
+
+        NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_TOPMOST,
+            virtX,
+            virtY,
+            virtW,
+            virtH,
+            NativeMethods.SWP_SHOWWINDOW
+        );
     }
 
     private void OnMouseDown(object sender, MouseButtonEventArgs e)
@@ -68,17 +111,18 @@ public partial class RoiSelectorWindow : Window
                 double left = Math.Min(_startPoint.X, current.X);
                 double top = Math.Min(_startPoint.Y, current.Y);
 
-                // Convert WPF logical pixels to physical screen pixels using current DPI
-                var source = PresentationSource.FromVisual(this);
-                double dpiX = source?.CompositionTarget?.TransformToDevice.M11 ?? 1.0;
-                double dpiY = source?.CompositionTarget?.TransformToDevice.M22 ?? 1.0;
+                // PointToScreen converts WPF logical coordinates directly to exact physical virtual-desktop pixels
+                // (automatically handles negative left-monitor coordinates and mixed PerMonitorV2 DPIs!)
+                Point topLeftScreen = OverlayCanvas.PointToScreen(new Point(left, top));
+                Point bottomRightScreen = OverlayCanvas.PointToScreen(new Point(left + w, top + h));
 
-                int physX = (int)Math.Round(left * dpiX);
-                int physY = (int)Math.Round(top * dpiY);
-                int physW = (int)Math.Round(w * dpiX);
-                int physH = (int)Math.Round(h * dpiY);
+                int physX = (int)Math.Round(topLeftScreen.X);
+                int physY = (int)Math.Round(topLeftScreen.Y);
+                int physW = Math.Max(24, (int)Math.Round(bottomRightScreen.X - topLeftScreen.X));
+                int physH = Math.Max(16, (int)Math.Round(bottomRightScreen.Y - topLeftScreen.Y));
 
-                var region = new SubtitleRegion(physX, physY, physW, physH, dpiX);
+                double dpiScale = w > 0 ? physW / w : 1.0;
+                var region = new SubtitleRegion(physX, physY, physW, physH, dpiScale);
                 RegionSelected?.Invoke(region);
             }
 

@@ -89,8 +89,53 @@ public partial class SubtitleOverlayWindow : Window
         }
     }
 
+    private nint EnsureWindowHandle()
+    {
+        if (_hwnd == 0)
+        {
+            _hwnd = new WindowInteropHelper(this).EnsureHandle();
+            ApplyWindowStyles();
+        }
+        return _hwnd;
+    }
+
+    private void PositionWindowPhysical(int physX, int physY, int physW, int physH, bool showWindow)
+    {
+        nint hwnd = EnsureWindowHandle();
+        if (hwnd == 0) return;
+
+        int safeW = Math.Max(40, physW);
+        int safeH = Math.Max(32, physH);
+
+        uint flags = NativeMethods.SWP_NOACTIVATE | (showWindow ? NativeMethods.SWP_SHOWWINDOW : 0u);
+        NativeMethods.SetWindowPos(hwnd, NativeMethods.HWND_TOPMOST, physX, physY, safeW, safeH, flags);
+    }
+
+    private void AssertTopMost()
+    {
+        nint hwnd = EnsureWindowHandle();
+        if (hwnd == 0) return;
+
+        NativeMethods.SetWindowPos(
+            hwnd,
+            NativeMethods.HWND_TOPMOST,
+            0, 0, 0, 0,
+            NativeMethods.SWP_NOMOVE | NativeMethods.SWP_NOSIZE | NativeMethods.SWP_NOACTIVATE | NativeMethods.SWP_SHOWWINDOW
+        );
+    }
+
     private (double DpiX, double DpiY) GetDpiScales()
     {
+        if (_hwnd != 0)
+        {
+            uint dpiVal = NativeMethods.GetDpiForWindow(_hwnd);
+            if (dpiVal >= 72)
+            {
+                double scale = dpiVal / 96.0;
+                return (scale, scale);
+            }
+        }
+
         var dpi = VisualTreeHelper.GetDpi(this);
         return (dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0, dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0);
     }
@@ -197,15 +242,7 @@ public partial class SubtitleOverlayWindow : Window
     private void ApplyPlacementLayout(double fontSize, double dpiX, double dpiY)
     {
         bool isCoverMask = _profile.MaskModeEnabled && _profile.PlacementMode == SubtitlePlacement.Cover;
-        double roiLeftDip = _effectiveRoi.X / dpiX;
-        double roiTopDip = _effectiveRoi.Y / dpiY;
-        double roiWidthDip = Math.Max(_effectiveRoi.Width / dpiX, 40.0);
-        double roiHeightDip = Math.Max(_effectiveRoi.Height / dpiY, 32.0);
-
-        double screenLeftDip = _targetScreenBounds.X / dpiX;
-        double screenTopDip = _targetScreenBounds.Y / dpiY;
-        double screenWidthDip = Math.Max(_targetScreenBounds.Width / dpiX, 320.0);
-        double screenHeightDip = Math.Max(_targetScreenBounds.Height / dpiY, 240.0);
+        bool shouldShow = _profile.OverlayVisible && (_hasReceivedSubtitle || !_isClickThrough || !isCoverMask);
 
         // Background & Opacity
         if (_profile.MaskModeEnabled)
@@ -219,21 +256,23 @@ public partial class SubtitleOverlayWindow : Window
             OverlayBorder.Opacity = _profile.OverlayOpacity;
         }
 
-        // Manual bar width percentage (0 = Auto)
-        double manualBarWidthDip = _profile.BarWidthPercent >= 20
-            ? Math.Clamp(screenWidthDip * (_profile.BarWidthPercent / 100.0), 120.0, screenWidthDip)
-            : 0.0;
-
         if (isCoverMask)
         {
-            Left = roiLeftDip;
-            Top = roiTopDip;
-            Width = roiWidthDip;
-            Height = roiHeightDip;
+            // Place window at exact physical virtual-desktop ROI coordinates across all monitors
+            PositionWindowPhysical(_effectiveRoi.X, _effectiveRoi.Y, _effectiveRoi.Width, _effectiveRoi.Height, shouldShow);
+
+            // Re-read DPI of destination monitor after SetWindowPos
+            var (destDpiX, destDpiY) = GetDpiScales();
+            double roiWidthDip = Math.Max(_effectiveRoi.Width / destDpiX, 40.0);
+            double roiHeightDip = Math.Max(_effectiveRoi.Height / destDpiY, 32.0);
+            double screenWidthDip = Math.Max(_targetScreenBounds.Width / destDpiX, 320.0);
+            double manualBarWidthDip = _profile.BarWidthPercent >= 20
+                ? Math.Clamp(screenWidthDip * (_profile.BarWidthPercent / 100.0), 120.0, screenWidthDip)
+                : 0.0;
 
             if (_hasReceivedSubtitle)
             {
-                ApplyTightMaskLayout(fontSize, dpiX, dpiY, manualBarWidthDip);
+                ApplyTightMaskLayout(fontSize, destDpiX, destDpiY, roiWidthDip, roiHeightDip, manualBarWidthDip);
             }
             else
             {
@@ -257,64 +296,66 @@ public partial class SubtitleOverlayWindow : Window
         }
 
         // Above / Below / Fixed / Normal Cover-without-Mask
-        OverlayBorder.HorizontalAlignment = HorizontalAlignment.Center;
-        OverlayBorder.VerticalAlignment = VerticalAlignment.Center;
-        OverlayBorder.Margin = new Thickness(0);
-        OverlayBorder.MinWidth = manualBarWidthDip;
-        OverlayBorder.MinHeight = 0;
-        OverlayBorder.MaxWidth = manualBarWidthDip > 0 ? manualBarWidthDip : double.PositiveInfinity;
-        OverlayBorder.MaxHeight = double.PositiveInfinity;
-        OverlayBorder.Width = double.NaN;
-        OverlayBorder.Height = double.NaN;
-
         if (_profile.PlacementMode == SubtitlePlacement.Above || _profile.PlacementMode == SubtitlePlacement.Below)
         {
-            var tight = SubtitleMaskSizer.ComputeTightMaskBounds(
-                _lastOcrBounds,
-                _lastOriginalText,
-                _lastTranslatedText,
-                roiWidthDip,
-                roiHeightDip,
-                fontSize,
-                dpiX,
-                dpiY
+            int ocrTopPhys = _effectiveRoi.Y + (_lastOcrBounds != null && _lastOcrBounds.IsValid ? (int)Math.Round(_lastOcrBounds.Y) : 0);
+            int ocrBottomPhys = _effectiveRoi.Y + (_lastOcrBounds != null && _lastOcrBounds.IsValid ? (int)Math.Round(_lastOcrBounds.Y + _lastOcrBounds.Height) : _effectiveRoi.Height);
+
+            int boxW = _profile.BarWidthPercent >= 20
+                ? Math.Clamp((int)Math.Round(_targetScreenBounds.Width * (_profile.BarWidthPercent / 100.0)), 160, _targetScreenBounds.Width)
+                : Math.Max(_effectiveRoi.Width, 240);
+            int boxH = Math.Max(_effectiveRoi.Height, 96);
+
+            int x = Math.Clamp(
+                _effectiveRoi.X + (_effectiveRoi.Width - boxW) / 2,
+                _targetScreenBounds.X,
+                _targetScreenBounds.X + Math.Max(0, _targetScreenBounds.Width - boxW)
             );
+            int y = _profile.PlacementMode == SubtitlePlacement.Above
+                ? Math.Max(_targetScreenBounds.Y, ocrTopPhys - boxH - 8)
+                : Math.Min(_targetScreenBounds.Y + Math.Max(0, _targetScreenBounds.Height - boxH), ocrBottomPhys + 8);
 
-            double boxW = Math.Max(manualBarWidthDip > 0 ? manualBarWidthDip : roiWidthDip, tight.Width);
-            double boxH = Math.Max(tight.Height + 24.0, 64.0);
-            double ocrTopScreenDip = roiTopDip + (_lastOcrBounds != null && _lastOcrBounds.IsValid ? _lastOcrBounds.Y / dpiY : 0.0);
-            double ocrBottomScreenDip = roiTopDip + (_lastOcrBounds != null && _lastOcrBounds.IsValid ? (_lastOcrBounds.Y + _lastOcrBounds.Height) / dpiY : roiHeightDip);
-
-            Left = Math.Clamp(roiLeftDip + (roiWidthDip - boxW) / 2.0, screenLeftDip, screenLeftDip + Math.Max(0, screenWidthDip - boxW));
-            Width = boxW;
-            Height = boxH;
-            Top = _profile.PlacementMode == SubtitlePlacement.Above
-                ? Math.Max(screenTopDip, ocrTopScreenDip - boxH - 6.0)
-                : Math.Min(screenTopDip + Math.Max(0, screenHeightDip - boxH), ocrBottomScreenDip + 6.0);
+            PositionWindowPhysical(x, y, boxW, boxH, shouldShow);
         }
         else if (_profile.PlacementMode == SubtitlePlacement.Fixed)
         {
-            double boxW = manualBarWidthDip > 0
-                ? manualBarWidthDip
-                : (_profile.OverlayWidth > 0 ? _profile.OverlayWidth : Math.Min(screenWidthDip * 0.8, 1200.0));
-            double boxH = Math.Max(_profile.OverlayHeight > 0 ? _profile.OverlayHeight : 140.0, 80.0);
-            double bottomMarginDip = screenHeightDip * (Math.Clamp(_profile.FixedBottomOffsetPercent, 0.0, 80.0) / 100.0);
-
-            Width = boxW;
-            Height = boxH;
-            Left = screenLeftDip + Math.Max(0, (screenWidthDip - boxW) / 2.0);
-            Top = Math.Clamp(screenTopDip + screenHeightDip - bottomMarginDip - boxH, screenTopDip, screenTopDip + Math.Max(0, screenHeightDip - boxH));
+            var fixedPhys = VirtualScreenMapper.ComputeFixedPlacementPhysicalBounds(
+                _targetScreenBounds,
+                _profile.FixedBottomOffsetPercent,
+                _profile.BarWidthPercent,
+                _profile.OverlayWidth,
+                _profile.OverlayHeight
+            );
+            PositionWindowPhysical(fixedPhys.X, fixedPhys.Y, fixedPhys.Width, fixedPhys.Height, shouldShow);
         }
         else
         {
-            // Cover placement with MaskMode disabled -> standard overlay position/size
-            Left = _profile.OverlayX > 0 ? _profile.OverlayX : roiLeftDip;
-            Top = _profile.OverlayY > 0 ? _profile.OverlayY : roiTopDip;
-            Width = manualBarWidthDip > 0
-                ? manualBarWidthDip
-                : (_profile.OverlayWidth > 0 ? _profile.OverlayWidth : roiWidthDip);
-            Height = Math.Max(_profile.OverlayHeight > 0 ? _profile.OverlayHeight : roiHeightDip, 80.0);
+            // Cover placement with MaskMode disabled -> place directly over active ROI on any monitor
+            int boxW = _profile.BarWidthPercent >= 20
+                ? Math.Clamp((int)Math.Round(_targetScreenBounds.Width * (_profile.BarWidthPercent / 100.0)), 160, _targetScreenBounds.Width)
+                : Math.Max(_effectiveRoi.Width, 240);
+            int boxH = Math.Max(_effectiveRoi.Height, 96);
+            int x = _effectiveRoi.X + (_effectiveRoi.Width - boxW) / 2;
+            int y = _effectiveRoi.Y;
+
+            PositionWindowPhysical(x, y, boxW, boxH, shouldShow);
         }
+
+        var (finalDpiX, _) = GetDpiScales();
+        double finalScreenWidthDip = Math.Max(_targetScreenBounds.Width / finalDpiX, 320.0);
+        double finalManualWidthDip = _profile.BarWidthPercent >= 20
+            ? Math.Clamp(finalScreenWidthDip * (_profile.BarWidthPercent / 100.0), 120.0, finalScreenWidthDip)
+            : 0.0;
+
+        OverlayBorder.HorizontalAlignment = HorizontalAlignment.Center;
+        OverlayBorder.VerticalAlignment = VerticalAlignment.Center;
+        OverlayBorder.Margin = new Thickness(0);
+        OverlayBorder.MinWidth = finalManualWidthDip;
+        OverlayBorder.MinHeight = 0;
+        OverlayBorder.MaxWidth = finalManualWidthDip > 0 ? finalManualWidthDip : double.PositiveInfinity;
+        OverlayBorder.MaxHeight = double.PositiveInfinity;
+        OverlayBorder.Width = double.NaN;
+        OverlayBorder.Height = double.NaN;
 
         if (!_hasReceivedSubtitle && Opacity < 1.0 && _profile.OverlayVisible)
         {
@@ -323,11 +364,8 @@ public partial class SubtitleOverlayWindow : Window
         }
     }
 
-    private void ApplyTightMaskLayout(double fontSize, double dpiX, double dpiY, double manualBarWidthDip)
+    private void ApplyTightMaskLayout(double fontSize, double dpiX, double dpiY, double roiWidthDip, double roiHeightDip, double manualBarWidthDip)
     {
-        double roiWidthDip = Math.Max(40.0, Width);
-        double roiHeightDip = Math.Max(32.0, Height);
-
         var maskBounds = SubtitleMaskSizer.ComputeTightMaskBounds(
             _lastOcrBounds,
             _lastOriginalText,
@@ -430,6 +468,11 @@ public partial class SubtitleOverlayWindow : Window
             if (_profile.OverlayVisible && !IsVisible)
             {
                 Show();
+            }
+
+            if (_profile.OverlayVisible)
+            {
+                AssertTopMost();
             }
 
             if (isFromCache)
