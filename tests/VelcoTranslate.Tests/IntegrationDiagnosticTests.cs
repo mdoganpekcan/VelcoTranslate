@@ -379,7 +379,7 @@ public class IntegrationDiagnosticTests
     {
         // Verify that when a subtitle ends and reading time elapses,
         // SubtitleTimedOut event is fired deterministically and does not hang.
-        using var engine = new TranslationEngine();
+        using var engine = new TranslationEngine(new MockEmptyOcrEngine());
         engine.CurrentProfile = new GameProfile
         {
             Region = new SubtitleRegion(0, 0, 60, 60),
@@ -1362,5 +1362,16 @@ public class IntegrationDiagnosticTests
         }
 
         _output.WriteLine("[SocketsHttpHandler Pooling Test] All 4 translation providers verified with pooled sockets and finite timeouts.");
+    }
+
+    private sealed class MockEmptyOcrEngine : IOcrEngine
+    {
+        public Task<string> RecognizeFromBgra32Async(byte[] bgra, int width, int height, CancellationToken ct = default)
+            => Task.FromResult(string.Empty);
+
+        public Task<OcrRecognitionResult> RecognizeWithBoundsFromBgra32Async(byte[] bgra, int width, int height, CancellationToken ct = default)
+            => Task.FromResult(new OcrRecognitionResult(string.Empty, null));
+
+        public bool IsLanguageSupported(string languageTag) => true;
     }
 }

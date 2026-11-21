@@ -652,14 +652,12 @@
                                 <Grid Margin="24,0,0,6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="150"/>
+                                        <ColumnDefinition Width="260"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBox x:Name="TxtGeminiApiKey" Text="" ToolTip="Google AI Studio Gemini API Key"/>
-                                    <ComboBox Grid.Column="1" x:Name="CmbGeminiModel" Margin="8,0,0,0" SelectedIndex="0">
-                                        <ComboBoxItem Content="gemini-2.5-flash"/>
-                                        <ComboBoxItem Content="gemini-1.5-flash"/>
-                                    </ComboBox>
+                                    <ComboBox Grid.Column="1" x:Name="CmbGeminiModel" Margin="8,0,0,0" SelectedIndex="0"
+                                              DisplayMemberPath="DisplayName" SelectedValuePath="ModelId"/>
                                     <Button Grid.Column="2" x:Name="BtnSaveGeminiKey" Content="💾 Kaydet ve Aktif Et" Margin="8,0,0,0"
                                             Background="#1C2738" Foreground="#00E5FF" FontWeight="Bold" Padding="14,6" BorderThickness="0"
                                             Cursor="Hand" Click="OnSaveGeminiKeyClicked"/>

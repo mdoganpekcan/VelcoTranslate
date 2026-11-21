@@ -13,6 +13,7 @@ using VelcoTranslate.App.Views;
 using VelcoTranslate.Core.Engine;
 using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
+using VelcoTranslate.Core.Translation;
 using VelcoTranslate.Core.Vision;
 
 namespace VelcoTranslate.App;
@@ -266,6 +267,33 @@ public partial class MainWindow : Window
 
         ScanPatches();
         UpdatePatchStats();
+
+        // Gemini Dynamic Models init:
+        var fallbackModels = GeminiTranslationProvider.GetDefaultFallbackModels();
+        CmbGeminiModel.ItemsSource = fallbackModels;
+        SetSelectedGeminiModel(_engine.CurrentProfile.GeminiModel);
+
+        string savedGeminiKey = _engine.CurrentProfile.GeminiApiKey;
+        if (!string.IsNullOrWhiteSpace(savedGeminiKey))
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    var models = await _engine.TranslationManager.GeminiProvider.FetchAvailableModelsAsync(savedGeminiKey);
+                    if (models != null && models.Count > 0)
+                    {
+                        await Dispatcher.InvokeAsync(() =>
+                        {
+                            string currentSelection = GetSelectedGeminiModelId();
+                            CmbGeminiModel.ItemsSource = models;
+                            SetSelectedGeminiModel(currentSelection);
+                        });
+                    }
+                }
+                catch { }
+            });
+        }
 
         _previewTimer.Tick += (_, _) =>
         {
@@ -829,10 +857,51 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnSaveGeminiKeyClicked(object sender, RoutedEventArgs e)
+    private string GetSelectedGeminiModelId()
+    {
+        if (CmbGeminiModel.SelectedValue is string val && !string.IsNullOrWhiteSpace(val))
+        {
+            return val;
+        }
+        if (CmbGeminiModel.SelectedItem is GeminiModelItem item)
+        {
+            return item.ModelId;
+        }
+        if (CmbGeminiModel.SelectedItem is ComboBoxItem cbi && cbi.Content is string s && !string.IsNullOrWhiteSpace(s))
+        {
+            return s;
+        }
+        return "gemini-2.5-flash";
+    }
+
+    private void SetSelectedGeminiModel(string modelId)
+    {
+        if (string.IsNullOrWhiteSpace(modelId))
+        {
+            modelId = "gemini-2.5-flash";
+        }
+
+        if (CmbGeminiModel.ItemsSource is IEnumerable<GeminiModelItem> items)
+        {
+            var match = items.FirstOrDefault(m => string.Equals(m.ModelId, modelId, StringComparison.OrdinalIgnoreCase));
+            if (match != null)
+            {
+                CmbGeminiModel.SelectedItem = match;
+                return;
+            }
+        }
+
+        CmbGeminiModel.SelectedValue = modelId;
+        if (CmbGeminiModel.SelectedIndex < 0 && CmbGeminiModel.Items.Count > 0)
+        {
+            CmbGeminiModel.SelectedIndex = 0;
+        }
+    }
+
+    private async void OnSaveGeminiKeyClicked(object sender, RoutedEventArgs e)
     {
         string key = TxtGeminiApiKey.Text.Trim();
-        string model = (CmbGeminiModel.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "gemini-2.5-flash";
+        string model = GetSelectedGeminiModelId();
 
         _engine.CurrentProfile.GeminiApiKey = key;
         _engine.CurrentProfile.GeminiModel = model;
@@ -841,6 +910,28 @@ public partial class MainWindow : Window
 
         if (RbProviderGemini != null) RbProviderGemini.IsChecked = true;
         _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.GeminiProvider;
+
+        if (!string.IsNullOrWhiteSpace(key))
+        {
+            try
+            {
+                BtnSaveGeminiKey.IsEnabled = false;
+                BtnSaveGeminiKey.Content = "⏳ Modeller Alınıyor...";
+
+                var models = await _engine.TranslationManager.GeminiProvider.FetchAvailableModelsAsync(key);
+                if (models != null && models.Count > 0)
+                {
+                    CmbGeminiModel.ItemsSource = models;
+                    SetSelectedGeminiModel(model);
+                }
+            }
+            catch { }
+            finally
+            {
+                BtnSaveGeminiKey.IsEnabled = true;
+                BtnSaveGeminiKey.Content = "💾 Kaydet ve Aktif Et";
+            }
+        }
 
         MessageBox.Show("Google AI Studio Gemini API anahtarı ve modeli başarıyla kaydedildi ve aktif çeviri motoru yapıldı!", "Google Gemini", MessageBoxButton.OK, MessageBoxImage.Information);
     }
@@ -925,7 +1016,7 @@ public partial class MainWindow : Window
         _engine.CurrentProfile.MinDisplayTimePerWordMs = (int)SliderPerWordMs.Value;
 
         _engine.CurrentProfile.GeminiApiKey = TxtGeminiApiKey.Text.Trim();
-        _engine.CurrentProfile.GeminiModel = (CmbGeminiModel.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "gemini-2.5-flash";
+        _engine.CurrentProfile.GeminiModel = GetSelectedGeminiModelId();
         _engine.TranslationManager.GeminiProvider.ApiKey = _engine.CurrentProfile.GeminiApiKey;
         _engine.TranslationManager.GeminiProvider.ModelName = _engine.CurrentProfile.GeminiModel;
 
@@ -989,6 +1080,9 @@ public partial class MainWindow : Window
             SliderPerWordMs.Value = p.MinDisplayTimePerWordMs;
 
             TxtGeminiApiKey.Text = p.GeminiApiKey;
+            SetSelectedGeminiModel(p.GeminiModel);
+            _engine.TranslationManager.GeminiProvider.ApiKey = p.GeminiApiKey;
+            _engine.TranslationManager.GeminiProvider.ModelName = p.GeminiModel;
             TxtDeepLApiKey.Text = p.DeepLApiKey;
             TxtOpenAiUrl.Text = p.OpenAiBaseUrl;
             TxtOpenAiModel.Text = p.OpenAiModel;
