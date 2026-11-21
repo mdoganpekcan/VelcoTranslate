@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Threading.Channels;
 using VelcoTranslate.Core.Audio;
+using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
 using VelcoTranslate.Core.Text;
@@ -50,6 +51,7 @@ public class TranslationEngine : IDisposable
     private string _lastEmittedText = string.Empty;
     private string? _pendingCandidate;
     private long _candidateTimestamp;
+    private long _activeTranslationStartTimestamp;
     private readonly object _lock = new();
 
     // Self-OCR Loop guard (Kendi Çevirisini Görmeme Kuralı):
@@ -104,6 +106,7 @@ public class TranslationEngine : IDisposable
             if (_isRunning) return;
 
             _isRunning = true;
+            Log.Info("ENGINE", "Translation engine started");
             _cts = new CancellationTokenSource();
             _debouncer.DebounceMs = CurrentProfile.StabilityDebounceMs;
             _ttsService.IsEnabled = CurrentProfile.TtsEnabled;
@@ -181,6 +184,7 @@ public class TranslationEngine : IDisposable
             _cts = null;
             _workerTask = null;
             _translationWorkerTask = null;
+            Log.Info("ENGINE", "Translation engine stopped");
             _ttsService.Stop();
             StateChanged?.Invoke(false);
         }
@@ -214,6 +218,8 @@ public class TranslationEngine : IDisposable
         catch { }
 
         int consecutiveEmptyOcr = 0;
+
+        Log.Info("CAPTURE", "OCR capture loop started");
 
         while (!ct.IsCancellationRequested)
         {
@@ -264,20 +270,34 @@ public class TranslationEngine : IDisposable
                         _pendingCandidateBounds = null;
                         _lastEmittedText = candidateToEmit;
                         _translationChannel.Writer.TryWrite(new OcrJobPayload(candidateToEmit, boundsToEmit, effectiveRegion));
+                        Log.Debug("CHANNEL", $"Job queued (typewriter): {candidateToEmit}");
                     }
                 }
 
                 // 2. Active Subtitle Dismissal Check:
-                // If reading duration has elapsed AND OCR has seen empty frames (or max 2.5s timeout safety margin elapsed)
+                // Hard ceiling 5.5s prevents subtitles from freezing on screen forever even during pauses or static frames
                 if (_hasActiveTranslation)
                 {
-                    if (now >= _minDisplayEndTimestamp)
+                    double totalActiveSec = _activeTranslationStartTimestamp > 0
+                        ? (double)(now - _activeTranslationStartTimestamp) / Stopwatch.Frequency
+                        : 0.0;
+
+                    if (totalActiveSec >= 5.5)
+                    {
+                        _hasActiveTranslation = false;
+                        _activeTranslationStartTimestamp = 0;
+                        SubtitleTimedOut?.Invoke();
+                        Log.Info("TIMEOUT", "SubtitleTimedOut invoked — hard 5.5s ceiling exceeded");
+                    }
+                    else if (now >= _minDisplayEndTimestamp)
                     {
                         double postTimeoutSeconds = (double)(now - _minDisplayEndTimestamp) / Stopwatch.Frequency;
-                        if (consecutiveEmptyOcr >= 2 || postTimeoutSeconds >= 2.0)
+                        if (consecutiveEmptyOcr >= 2 || postTimeoutSeconds >= 1.5)
                         {
                             _hasActiveTranslation = false;
+                            _activeTranslationStartTimestamp = 0;
                             SubtitleTimedOut?.Invoke();
+                            Log.Info("TIMEOUT", "SubtitleTimedOut invoked — forced subtitle dismissal");
                         }
                     }
                 }
@@ -372,6 +392,8 @@ public class TranslationEngine : IDisposable
                 string dialogueOnly = OcrNoiseFilter.CleanDialogueLines(ocrResult.Text);
                 string cleaned = TextStabilityDebouncer.CleanOcrText(dialogueOnly);
 
+                Log.Debug("OCR", $"Cleaned text: '{cleaned}'");
+
                 if (string.IsNullOrWhiteSpace(cleaned) || cleaned.Length < 2)
                 {
                     consecutiveEmptyOcr++;
@@ -382,6 +404,7 @@ public class TranslationEngine : IDisposable
                 // Gibberish Gate: never translate or display garbled OCR like "ancigish abot me2"
                 if (OcrQualityScorer.IsGibberish(cleaned))
                 {
+                    Log.Debug("OCR_NOISE", $"Gibberish discarded: {cleaned}");
                     await Task.Delay(LoopDelayMs, ct);
                     continue;
                 }
@@ -391,6 +414,7 @@ public class TranslationEngine : IDisposable
                 // and re-translated endlessly when WDA_EXCLUDEFROMCAPTURE is not active.
                 if (TargetWindowHwnd == 0 && IsSelfOcrCandidate(cleaned))
                 {
+                    Log.Debug("OCR_NOISE", $"Self-OCR candidate discarded: {cleaned}");
                     await Task.Delay(LoopDelayMs, ct);
                     continue;
                 }
@@ -453,18 +477,33 @@ public class TranslationEngine : IDisposable
     {
         try
         {
-            await foreach (var job in _translationChannel.Reader.ReadAllAsync(ct))
+            while (!ct.IsCancellationRequested)
             {
-                if (ct.IsCancellationRequested) break;
+                // Kanalda en az bir iş var mı? Yoksa kısa bekle (hot path'te bloklama yok).
+                if (!_translationChannel.Reader.TryRead(out var job))
+                {
+                    await Task.Delay(16, ct);
+                    continue;
+                }
+
+                // Stale job drop: kanalda daha fazla iş varsa eski olanları atıp en sonuncuyu al.
+                while (_translationChannel.Reader.TryRead(out var newerJob))
+                {
+                    Log.Debug("CHANNEL", $"Dropped stale job: '{job.Text}'");
+                    job = newerJob;
+                }
 
                 try
                 {
                     var swTrans = Stopwatch.StartNew();
+                    using var transCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    transCts.CancelAfter(TimeSpan.FromMilliseconds(2500)); // anti-lag watchdog
+
                     var result = await _translationManager.TranslateAsync(
                         job.Text,
                         CurrentProfile.SourceLanguage,
                         CurrentProfile.TargetLanguage,
-                        ct);
+                        transCts.Token);
                     swTrans.Stop();
 
                     if (result.IsSuccess && !ct.IsCancellationRequested)
@@ -473,11 +512,14 @@ public class TranslationEngine : IDisposable
                             ? TurkishPostEdit.Apply(job.Text, result.TranslatedText)
                             : result.TranslatedText;
 
+                        Log.Info("TRANSLATE", $"Completed in {swTrans.ElapsedMilliseconds}ms, cache={result.IsFromCache}, text='{job.Text}'");
+
                         // Record the translated text in the self-OCR guard queue so our own overlay
                         // text is never re-OCR'd and re-translated endlessly in desktop mode.
                         RecordRecentTranslation(finalTranslated);
 
                         _hasActiveTranslation = true;
+                        _activeTranslationStartTimestamp = Stopwatch.GetTimestamp();
                         _lastOcrBounds = job.Bounds;
                         ExtendDisplayDuration(finalTranslated);
 
@@ -491,13 +533,17 @@ public class TranslationEngine : IDisposable
                         }
                     }
                 }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    break;
+                }
                 catch (OperationCanceledException)
                 {
-                    // Newer subtitle superseded this one or shutdown
+                    Log.Warn("TIMEOUT", $"Translation watchdog expired (2500ms) for: '{job.Text}'");
                 }
                 catch (Exception ex)
                 {
-                    Debug.WriteLine($"[VelcoTranslate] Translation error: {ex.Message}");
+                    Log.Error("TRANSLATE", ex.Message);
                 }
             }
         }
@@ -507,7 +553,7 @@ public class TranslationEngine : IDisposable
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[VelcoTranslate] Translation worker loop error: {ex.Message}");
+            Log.Error("WORKER", ex.Message);
         }
     }
 
@@ -518,6 +564,7 @@ public class TranslationEngine : IDisposable
             CurrentProfile.MinDisplayTimeBaseMs / 1000.0,
             1.2 + (wordCount * (CurrentProfile.MinDisplayTimePerWordMs / 1000.0))
         );
+        minSeconds = Math.Min(minSeconds, 5.0); // Hard ceiling 5.0s
         _minDisplayEndTimestamp = Stopwatch.GetTimestamp() + (long)(minSeconds * Stopwatch.Frequency);
     }
 

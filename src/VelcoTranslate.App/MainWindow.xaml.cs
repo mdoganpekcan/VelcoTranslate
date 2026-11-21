@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using VelcoTranslate.App.Views;
 using VelcoTranslate.Core.Caching;
+using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Engine;
 using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
@@ -443,6 +444,7 @@ public partial class MainWindow : Window
             int id = wParam.ToInt32();
             if (id == HOTKEY_ID_F8)
             {
+                Log.Info("UI", "F8 hotkey pressed — toggling engine");
                 SyncProfileFromUi();
                 _engine.Toggle();
                 handled = true;
@@ -468,6 +470,7 @@ public partial class MainWindow : Window
 
     private void OnToggleEngineClicked(object sender, RoutedEventArgs e)
     {
+        Log.Info("UI", "Engine toggle clicked — SyncProfileFromUi + Toggle()");
         SyncProfileFromUi();
         _engine.Toggle();
     }
@@ -982,26 +985,31 @@ public partial class MainWindow : Window
 
         if (RbProviderLocal?.IsChecked == true)
         {
+            Log.Info("UI", "Provider radio: LocalDictionary selected");
             _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.LocalDictionary;
             _engine.CurrentProfile.PreferredProvider = "LocalDictionary";
         }
         else if (RbProviderGemini?.IsChecked == true)
         {
+            Log.Info("UI", "Provider radio: Gemini selected");
             _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.GeminiProvider;
             _engine.CurrentProfile.PreferredProvider = "Gemini";
         }
         else if (RbProviderDeepL?.IsChecked == true)
         {
+            Log.Info("UI", "Provider radio: DeepL selected");
             _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.DeepLProvider;
             _engine.CurrentProfile.PreferredProvider = "DeepL";
         }
         else if (RbProviderGoogleWeb?.IsChecked == true)
         {
+            Log.Info("UI", "Provider radio: GoogleWeb selected");
             _engine.TranslationManager.SetPrimaryProviderByName("Google");
             _engine.CurrentProfile.PreferredProvider = "GoogleWeb";
         }
         else if (RbProviderCustomAi?.IsChecked == true)
         {
+            Log.Info("UI", "Provider radio: CustomAi selected");
             _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.OpenAiProvider;
             _engine.CurrentProfile.PreferredProvider = "CustomAi";
         }
@@ -1012,10 +1020,12 @@ public partial class MainWindow : Window
         if (_isUpdatingUi) return;
         if (RbHardwareGpu?.IsChecked == true)
         {
+            Log.Info("UI", "Hardware radio: DirectML_Gpu selected");
             _engine.CurrentProfile.HardwareDevice = "DirectML_Gpu";
         }
         else if (RbHardwareCpu?.IsChecked == true)
         {
+            Log.Info("UI", "Hardware radio: Cpu selected");
             _engine.CurrentProfile.HardwareDevice = "Cpu";
         }
         SaveAppSettingsAsync();
@@ -1026,11 +1036,13 @@ public partial class MainWindow : Window
         if (_isUpdatingUi) return;
         if (RbOcrRapid?.IsChecked == true)
         {
+            Log.Info("UI", "OCR radio: RapidOcr selected");
             _engine.CurrentProfile.OcrEngine = "RapidOcr";
             _engine.SetOcrEngine(new RapidOcrEngine());
         }
         else if (RbOcrWinRt?.IsChecked == true)
         {
+            Log.Info("UI", "OCR radio: WinRt selected");
             _engine.CurrentProfile.OcrEngine = "WinRt";
             _engine.SetOcrEngine(new WinRtOcrEngine());
         }

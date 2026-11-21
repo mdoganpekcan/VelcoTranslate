@@ -285,6 +285,45 @@ public static class OcrQualityScorer
 
     public static bool IsGibberish(string? text, double threshold = DefaultGibberishThreshold)
     {
+        if (string.IsNullOrWhiteSpace(text)) return true;
+
+        string trimmed = text.Trim();
+        var rawTokens = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+        // Hard fail #1: vowel-less word >= 3 chars (unless short all-caps acronym like "FBI", "Dr")
+        int straySingleCharCount = 0;
+        foreach (var rawToken in rawTokens)
+        {
+            string token = rawToken.Trim(TrimPunctuation);
+            if (token.Length == 0) continue;
+
+            int letterCount = 0;
+            int vowels = 0;
+            for (int i = 0; i < token.Length; i++)
+            {
+                char c = token[i];
+                if (char.IsLetter(c))
+                {
+                    letterCount++;
+                    if (IsVowel(c)) vowels++;
+                }
+            }
+
+            if (letterCount >= 3 && vowels == 0)
+            {
+                bool isShortAcronym = token.Length <= 3 && token.All(char.IsUpper);
+                if (!isShortAcronym) return true;
+            }
+
+            if (token.Length == 1 && letterCount == 1)
+            {
+                straySingleCharCount++;
+            }
+        }
+
+        // Hard fail #2: 2+ stray single characters (e.g. "a b c", "x y")
+        if (straySingleCharCount >= 2) return true;
+
         return ScoreReadability(text) < threshold;
     }
 

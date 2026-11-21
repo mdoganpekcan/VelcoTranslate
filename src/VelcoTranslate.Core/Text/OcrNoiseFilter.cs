@@ -69,6 +69,19 @@ public static partial class OcrNoiseFilter
             return true;
         }
 
+        // Isolated-char hardening: in a multi-word line, if half or more tokens are
+        // single stray characters (e.g. "a b c d", "x y z"), treat as OCR confetti.
+        var isolatedTokens = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (isolatedTokens.Length >= 3)
+        {
+            int singleCharTokens = 0;
+            foreach (var t in isolatedTokens)
+            {
+                if (t.Length == 1 && char.IsLetter(t[0])) singleCharTokens++;
+            }
+            if ((double)singleCharTokens / isolatedTokens.Length >= 0.5) return true;
+        }
+
         return false;
     }
 
