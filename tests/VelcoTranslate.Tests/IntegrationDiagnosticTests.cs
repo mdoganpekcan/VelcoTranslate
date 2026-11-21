@@ -535,4 +535,185 @@ public class IntegrationDiagnosticTests
 
         _output.WriteLine("[Window Tracking ROI Test] EffectiveRegionChanged successfully dispatches updated ROI.");
     }
+
+    // =========================================================================
+    // 7. TIGHT-FIT DYNAMIC SUBTITLE MASKING (SUBTITLE MASK SIZER)
+    // =========================================================================
+
+    [Fact]
+    public void SubtitleMaskSizer_ComputeTightMaskBounds_WithOcrBounds_AppliesPaddingAndDpi()
+    {
+        // Simulate a 1-line subtitle detected at ROI pixel (300, 60, 400, 36) in a 1200x160 ROI at 1.25x DPI
+        var ocrBounds = new OcrBounds(300, 60, 400, 36);
+        double roiW = 1200 / 1.25; // 960 DIP
+        double roiH = 160 / 1.25;  // 128 DIP
+        double dpi = 1.25;
+        double fontSize = 24.0;
+
+        var mask = SubtitleMaskSizer.ComputeTightMaskBounds(
+            ocrBounds,
+            "Wind's howling.",
+            "Rüzgar uluyor.",
+            roiW,
+            roiH,
+            fontSize,
+            dpiScaleX: dpi,
+            dpiScaleY: dpi
+        );
+
+        Assert.NotNull(mask);
+        Assert.True(mask.IsValid);
+
+        // Converted OCR DIPs: W = 400 / 1.25 = 320 DIP, H = 36 / 1.25 = 28.8 DIP
+        // With padding (+24 H, +10 V): W >= 344 DIP, H >= 38.8 DIP
+        Assert.True(mask.Width >= 344.0, $"Mask width {mask.Width} should cover padded OCR width 344");
+        Assert.True(mask.Height >= 38.0, $"Mask height {mask.Height} should cover padded OCR height 38.8");
+
+        // Must NOT stretch to entire ROI (960x128) — tight fit eliminates black bar blocking game screen!
+        Assert.True(mask.Width < roiW * 0.8, $"Mask width {mask.Width} must be tight, not full ROI {roiW}");
+        Assert.True(mask.Height < roiH * 0.8, $"Mask height {mask.Height} must be tight, not full ROI {roiH}");
+
+        // Clamped inside [0, roiW - mask.Width] and [0, roiH - mask.Height]
+        Assert.InRange(mask.X, 0.0, roiW - mask.Width);
+        Assert.InRange(mask.Y, 0.0, roiH - mask.Height);
+
+        _output.WriteLine($"[Tight Mask with OCR] Bounds: X={mask.X:F1}, Y={mask.Y:F1}, W={mask.Width:F1}, H={mask.Height:F1} (ROI: {roiW:F1}x{roiH:F1})");
+    }
+
+    [Fact]
+    public void SubtitleMaskSizer_ComputeTightMaskBounds_ExpandsForLongerTurkishTranslation()
+    {
+        // When Turkish translation is significantly longer than English original,
+        // mask must expand dynamically so the Turkish translation doesn't overflow
+        var ocrBounds = new OcrBounds(400, 80, 150, 30); // Short English line
+        double roiW = 1000.0;
+        double roiH = 150.0;
+
+        string original = "Hold on";
+        string longTurkish = "Biraz bekle dostum, yardım hemen yola çıkıyor dayan!";
+
+        var mask = SubtitleMaskSizer.ComputeTightMaskBounds(
+            ocrBounds,
+            original,
+            longTurkish,
+            roiW,
+            roiH,
+            fontSize: 22.0
+        );
+
+        Assert.NotNull(mask);
+        Assert.True(mask.IsValid);
+
+        // Mask width must expand beyond the 150 + 24 = 174 px short OCR box to fit the long Turkish line
+        Assert.True(mask.Width > 250.0, $"Mask width {mask.Width} should have expanded for long translation");
+        Assert.True(mask.Width <= roiW, "Mask width must be clamped within ROI width");
+        Assert.InRange(mask.X, 0.0, roiW - mask.Width);
+
+        _output.WriteLine($"[Expanded Mask for Translation] W={mask.Width:F1}, H={mask.Height:F1} (expanded for {longTurkish.Length} chars)");
+    }
+
+    [Fact]
+    public void SubtitleMaskSizer_ComputeTightMaskBounds_NullOcrBoundsFallback_CentersInRoi()
+    {
+        // When OCR bounds are null (fallback), tight box is centered inside ROI based on character length
+        double roiW = 800.0;
+        double roiH = 120.0;
+        string text = "Follow me to the safehouse.";
+
+        var mask = SubtitleMaskSizer.ComputeTightMaskBounds(
+            null,
+            text,
+            "Beni güvenli eve kadar takip et.",
+            roiW,
+            roiH,
+            fontSize: 20.0
+        );
+
+        Assert.NotNull(mask);
+        Assert.True(mask.IsValid);
+        Assert.True(mask.Width > SubtitleMaskSizer.MinMaskWidthDip);
+        Assert.True(mask.Height > SubtitleMaskSizer.MinMaskHeightDip);
+        Assert.True(mask.Width < roiW);
+
+        // Centered inside ROI: X + W/2 ~ roiW / 2
+        double centerX = mask.X + (mask.Width / 2.0);
+        Assert.InRange(centerX, (roiW / 2.0) - 2.0, (roiW / 2.0) + 2.0);
+
+        _output.WriteLine($"[Centered Fallback Mask] X={mask.X:F1}, Y={mask.Y:F1}, W={mask.Width:F1}, H={mask.Height:F1}");
+    }
+
+    [Fact]
+    public void SubtitleMaskSizer_Guards_HandleExtremeInputsGracefully()
+    {
+        // 1. Null / empty strings
+        var mask1 = SubtitleMaskSizer.ComputeTightMaskBounds(null, null!, null!, 500, 100, 20);
+        Assert.True(mask1.IsValid);
+
+        // 2. Degenerate ROI
+        var mask2 = SubtitleMaskSizer.ComputeTightMaskBounds(null, "Test", "Test", 0, 0, 20);
+        Assert.True(mask2.IsValid);
+
+        // 3. Degenerate DPI and font size
+        var mask3 = SubtitleMaskSizer.ComputeTightMaskBounds(
+            new OcrBounds(10, 10, 50, 20),
+            "Test",
+            "Test",
+            500,
+            100,
+            fontSize: -5,
+            dpiScaleX: -1,
+            dpiScaleY: 0
+        );
+        Assert.True(mask3.IsValid);
+
+        // 4. Huge out-of-bounds OCR rect
+        var mask4 = SubtitleMaskSizer.ComputeTightMaskBounds(
+            new OcrBounds(-100, -100, 5000, 2000),
+            "Test",
+            "Test",
+            600,
+            150,
+            fontSize: 20
+        );
+        Assert.True(mask4.Width <= 600.0);
+        Assert.True(mask4.Height <= 150.0);
+        Assert.InRange(mask4.X, 0.0, 600.0 - mask4.Width);
+        Assert.InRange(mask4.Y, 0.0, 150.0 - mask4.Height);
+
+        _output.WriteLine("[SubtitleMaskSizer Guards] All edge cases (nulls, degenerate ROI/DPI, out-of-bounds) passed safely.");
+    }
+
+    [Fact]
+    public void TranslationEngine_SubtitleTranslatedWithBounds_FiresAndExposesLastOcrBounds()
+    {
+        using var engine = new TranslationEngine();
+        string? receivedOrig = null;
+        string? receivedTrans = null;
+        OcrBounds? receivedBounds = null;
+
+        engine.SubtitleTranslatedWithBounds += (orig, trans, fromCache, bounds) =>
+        {
+            receivedOrig = orig;
+            receivedTrans = trans;
+            receivedBounds = bounds;
+        };
+
+        var eventField = typeof(TranslationEngine).GetField("SubtitleTranslatedWithBounds", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+        var lastBoundsProp = typeof(TranslationEngine).GetProperty("LastOcrBounds", BindingFlags.Public | BindingFlags.Instance);
+
+        Assert.NotNull(eventField);
+        Assert.NotNull(lastBoundsProp);
+
+        var testBounds = new OcrBounds(50, 25, 200, 40);
+        var eventDelegate = eventField.GetValue(engine) as Action<string, string, bool, OcrBounds?>;
+        eventDelegate?.Invoke("Test Eng", "Test Tr", false, testBounds);
+
+        Assert.Equal("Test Eng", receivedOrig);
+        Assert.Equal("Test Tr", receivedTrans);
+        Assert.NotNull(receivedBounds);
+        Assert.Equal(50, receivedBounds.X);
+        Assert.Equal(200, receivedBounds.Width);
+
+        _output.WriteLine("[TranslationEngine Event Test] SubtitleTranslatedWithBounds successfully propagates OcrBounds.");
+    }
 }

@@ -14,6 +14,10 @@ public partial class SubtitleOverlayWindow : Window
     private bool _isClickThrough = true;
     private double _baseFontSize = 23.0;
     private bool _maskModeEnabled;
+    private bool _hasReceivedSubtitle;
+    private string _lastOriginalText = string.Empty;
+    private string _lastTranslatedText = string.Empty;
+    private OcrBounds? _lastOcrBounds;
 
     public SubtitleOverlayWindow()
     {
@@ -123,7 +127,7 @@ public partial class SubtitleOverlayWindow : Window
             TextStrokeGlow.BlurRadius = profile.TextStrokeThickness * 3.0;
             SubtitleOutline.Visibility = profile.TextStrokeThickness > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-            // Position, Dimensions, Background & True Opaque Masking
+            // Position, Dimensions, Background & Tight-Fit Dynamic Masking
             if (_maskModeEnabled)
             {
                 var roi = effectiveRegionOverride ?? profile.Region;
@@ -132,11 +136,31 @@ public partial class SubtitleOverlayWindow : Window
                 Width = Math.Max(roi.Width / dpiX, 40.0);
                 Height = Math.Max(roi.Height / dpiY, 32.0);
 
-                OverlayBorder.HorizontalAlignment = HorizontalAlignment.Stretch;
-                OverlayBorder.VerticalAlignment = VerticalAlignment.Stretch;
-                OverlayBorder.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x04, 0x06, 0x08));
+                OverlayBorder.Background = new SolidColorBrush(Color.FromArgb(0xFA, 0x04, 0x06, 0x08));
                 OverlayBorder.Opacity = 1.0;
+                OverlayBorder.Padding = new Thickness(12, 6, 12, 6);
                 OverlayBorder.CornerRadius = new CornerRadius(profile.OverlayCornerRadius);
+
+                if (_hasReceivedSubtitle)
+                {
+                    ApplyTightMaskLayout(targetFontSize, dpiX, dpiY);
+                }
+                else
+                {
+                    // Before first real subtitle arrives, keep idle state invisible so no black box blocks the game
+                    OverlayBorder.HorizontalAlignment = HorizontalAlignment.Center;
+                    OverlayBorder.VerticalAlignment = VerticalAlignment.Center;
+                    OverlayBorder.Margin = new Thickness(0);
+                    OverlayBorder.MinWidth = 0;
+                    OverlayBorder.MinHeight = 0;
+                    OverlayBorder.MaxWidth = Width;
+                    OverlayBorder.MaxHeight = Height;
+                    OverlayBorder.Width = double.NaN;
+                    OverlayBorder.Height = double.NaN;
+
+                    BeginAnimation(OpacityProperty, null);
+                    Opacity = 0.0;
+                }
             }
             else
             {
@@ -147,6 +171,14 @@ public partial class SubtitleOverlayWindow : Window
 
                 OverlayBorder.HorizontalAlignment = HorizontalAlignment.Center;
                 OverlayBorder.VerticalAlignment = VerticalAlignment.Center;
+                OverlayBorder.Margin = new Thickness(0);
+                OverlayBorder.MinWidth = 0;
+                OverlayBorder.MinHeight = 0;
+                OverlayBorder.MaxWidth = double.PositiveInfinity;
+                OverlayBorder.MaxHeight = double.PositiveInfinity;
+                OverlayBorder.Width = double.NaN;
+                OverlayBorder.Height = double.NaN;
+                OverlayBorder.Padding = new Thickness(20, 10, 20, 10);
 
                 try
                 {
@@ -158,8 +190,44 @@ public partial class SubtitleOverlayWindow : Window
                 }
                 OverlayBorder.Opacity = profile.OverlayOpacity;
                 OverlayBorder.CornerRadius = new CornerRadius(profile.OverlayCornerRadius);
+
+                if (!_hasReceivedSubtitle && Opacity < 1.0)
+                {
+                    BeginAnimation(OpacityProperty, null);
+                    Opacity = 1.0;
+                }
             }
         });
+    }
+
+    private void ApplyTightMaskLayout(double fontSize, double dpiX, double dpiY)
+    {
+        double roiWidthDip = Math.Max(40.0, Width);
+        double roiHeightDip = Math.Max(32.0, Height);
+
+        var maskBounds = SubtitleMaskSizer.ComputeTightMaskBounds(
+            _lastOcrBounds,
+            _lastOriginalText,
+            _lastTranslatedText,
+            roiWidthDip,
+            roiHeightDip,
+            fontSize,
+            dpiX,
+            dpiY
+        );
+
+        OverlayBorder.HorizontalAlignment = HorizontalAlignment.Left;
+        OverlayBorder.VerticalAlignment = VerticalAlignment.Top;
+        OverlayBorder.Margin = new Thickness(maskBounds.X, maskBounds.Y, 0, 0);
+        OverlayBorder.MinWidth = maskBounds.Width;
+        OverlayBorder.MinHeight = maskBounds.Height;
+        OverlayBorder.MaxWidth = roiWidthDip;
+        OverlayBorder.MaxHeight = roiHeightDip;
+        OverlayBorder.Width = double.NaN;
+        OverlayBorder.Height = double.NaN;
+        OverlayBorder.Padding = new Thickness(12, 6, 12, 6);
+        OverlayBorder.Background = new SolidColorBrush(Color.FromArgb(0xFA, 0x04, 0x06, 0x08));
+        OverlayBorder.Opacity = 1.0;
     }
 
     public void UpdateMaskPosition(SubtitleRegion effectiveRegion)
@@ -176,23 +244,41 @@ public partial class SubtitleOverlayWindow : Window
             Top = effectiveRegion.Y / dpiY;
             Width = Math.Max(effectiveRegion.Width / dpiX, 40.0);
             Height = Math.Max(effectiveRegion.Height / dpiY, 32.0);
+
+            if (_hasReceivedSubtitle)
+            {
+                ApplyTightMaskLayout(SubtitleText.FontSize, dpiX, dpiY);
+            }
         });
     }
 
-    public void UpdateText(string text, bool isFromCache)
+    public void UpdateText(string text, bool isFromCache, string? originalText = null, OcrBounds? ocrBounds = null)
     {
         Dispatcher.Invoke(() =>
         {
+            _hasReceivedSubtitle = true;
+            _lastTranslatedText = text ?? string.Empty;
+            _lastOriginalText = originalText ?? _lastTranslatedText;
+            _lastOcrBounds = ocrBounds;
+
             double targetFontSize = SubtitleFontScaler.CalculateAdaptiveFontSize(
                 _baseFontSize,
-                text?.Length ?? 0,
+                _lastTranslatedText.Length,
                 _maskModeEnabled
             );
             SubtitleText.FontSize = targetFontSize;
             SubtitleOutline.FontSize = targetFontSize;
 
-            SubtitleText.Text = text;
-            SubtitleOutline.Text = text;
+            SubtitleText.Text = _lastTranslatedText;
+            SubtitleOutline.Text = _lastTranslatedText;
+
+            if (_maskModeEnabled)
+            {
+                var dpi = VisualTreeHelper.GetDpi(this);
+                double dpiX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+                double dpiY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+                ApplyTightMaskLayout(targetFontSize, dpiX, dpiY);
+            }
 
             // Fade in if was faded out
             if (Opacity < 1.0)

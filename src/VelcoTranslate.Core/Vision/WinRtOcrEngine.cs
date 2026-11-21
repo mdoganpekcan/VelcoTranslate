@@ -3,12 +3,20 @@ using Windows.Media.Ocr;
 using Windows.Globalization;
 using Windows.Storage.Streams;
 using System.Runtime.InteropServices.WindowsRuntime;
+using VelcoTranslate.Core.Models;
 
 namespace VelcoTranslate.Core.Vision;
 
 public interface IOcrEngine
 {
     Task<string> RecognizeFromBgra32Async(byte[] bgraPixels, int width, int height, CancellationToken ct = default);
+
+    async Task<OcrRecognitionResult> RecognizeWithBoundsFromBgra32Async(byte[] bgraPixels, int width, int height, CancellationToken ct = default)
+    {
+        string text = await RecognizeFromBgra32Async(bgraPixels, width, height, ct);
+        return new OcrRecognitionResult(text, null);
+    }
+
     bool IsLanguageSupported(string languageTag);
 }
 
@@ -51,15 +59,21 @@ public class WinRtOcrEngine : IOcrEngine
 
     public async Task<string> RecognizeFromBgra32Async(byte[] bgraPixels, int width, int height, CancellationToken ct = default)
     {
+        var result = await RecognizeWithBoundsFromBgra32Async(bgraPixels, width, height, ct);
+        return result.Text;
+    }
+
+    public async Task<OcrRecognitionResult> RecognizeWithBoundsFromBgra32Async(byte[] bgraPixels, int width, int height, CancellationToken ct = default)
+    {
         if (_engine == null || width <= 0 || height <= 0 || bgraPixels.Length == 0)
         {
-            return string.Empty;
+            return new OcrRecognitionResult(string.Empty, null);
         }
 
         try
         {
             IBuffer buffer = bgraPixels.AsBuffer();
-            var softwareBitmap = SoftwareBitmap.CreateCopyFromBuffer(
+            using var softwareBitmap = SoftwareBitmap.CreateCopyFromBuffer(
                 buffer,
                 BitmapPixelFormat.Bgra8,
                 width,
@@ -70,15 +84,40 @@ public class WinRtOcrEngine : IOcrEngine
             OcrResult result = await _engine.RecognizeAsync(softwareBitmap).AsTask(ct);
             if (result == null || result.Lines.Count == 0)
             {
-                return string.Empty;
+                return new OcrRecognitionResult(string.Empty, null);
             }
 
-            var lines = result.Lines.Select(l => l.Text);
-            return string.Join(" ", lines).Trim();
+            double minX = double.MaxValue;
+            double minY = double.MaxValue;
+            double maxX = double.MinValue;
+            double maxY = double.MinValue;
+            bool hasWord = false;
+
+            foreach (var line in result.Lines)
+            {
+                foreach (var word in line.Words)
+                {
+                    var r = word.BoundingRect;
+                    if (r.Width <= 0 || r.Height <= 0) continue;
+
+                    if (r.X < minX) minX = r.X;
+                    if (r.Y < minY) minY = r.Y;
+                    if (r.X + r.Width > maxX) maxX = r.X + r.Width;
+                    if (r.Y + r.Height > maxY) maxY = r.Y + r.Height;
+                    hasWord = true;
+                }
+            }
+
+            OcrBounds? bounds = hasWord && maxX > minX && maxY > minY
+                ? new OcrBounds(minX, minY, maxX - minX, maxY - minY)
+                : null;
+
+            string text = string.Join(" ", result.Lines.Select(l => l.Text)).Trim();
+            return new OcrRecognitionResult(text, bounds);
         }
         catch
         {
-            return string.Empty;
+            return new OcrRecognitionResult(string.Empty, null);
         }
     }
 }

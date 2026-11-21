@@ -32,6 +32,8 @@ public class TranslationEngine : IDisposable
     private long _minDisplayEndTimestamp;
     private long _lastOcrTimestamp;
     private SubtitleRegion? _lastEmittedEffectiveRegion;
+    private OcrBounds? _pendingCandidateBounds;
+    private OcrBounds? _lastOcrBounds;
     private string _lastEmittedText = string.Empty;
     private string? _pendingCandidate;
     private long _candidateTimestamp;
@@ -41,11 +43,13 @@ public class TranslationEngine : IDisposable
 
     public nint TargetWindowHwnd { get; set; } = 0;
     public GameProfile CurrentProfile { get; set; } = new();
+    public OcrBounds? LastOcrBounds => _lastOcrBounds;
 
     public TranslationManager TranslationManager => _translationManager;
     public TextToSpeechService TtsService => _ttsService;
 
     public event Action<string, string, bool>? SubtitleTranslated; // (original, translated, isFromCache)
+    public event Action<string, string, bool, OcrBounds?>? SubtitleTranslatedWithBounds; // (original, translated, isFromCache, ocrBounds)
     public event Action<long, long, bool>? LatencyUpdated; // (ocrMs, translateMs, isFromCache)
     public event Action<bool>? StateChanged;
     public event Action? SubtitleTimedOut; // Synchronized disappear trigger
@@ -89,6 +93,8 @@ public class TranslationEngine : IDisposable
             _minDisplayEndTimestamp = 0;
             _lastOcrTimestamp = 0;
             _lastEmittedEffectiveRegion = null;
+            _pendingCandidateBounds = null;
+            _lastOcrBounds = null;
             _lastEmittedText = string.Empty;
             _pendingCandidate = null;
 
@@ -194,9 +200,11 @@ public class TranslationEngine : IDisposable
                     if (candidateAgeMs >= waitLimitMs)
                     {
                         string candidateToEmit = _pendingCandidate;
+                        OcrBounds? boundsToEmit = _pendingCandidateBounds;
                         _pendingCandidate = null;
+                        _pendingCandidateBounds = null;
                         _lastEmittedText = candidateToEmit;
-                        _ = DispatchTranslationAsync(candidateToEmit, ct);
+                        _ = DispatchTranslationAsync(candidateToEmit, ct, 15, boundsToEmit);
                     }
                 }
 
@@ -261,13 +269,13 @@ public class TranslationEngine : IDisposable
                     continue;
                 }
 
-                // 6. Run WinRT OCR (~12-20 ms)
+                // 6. Run WinRT OCR (~12-20 ms) with exact word bounding box
                 _lastOcrTimestamp = Stopwatch.GetTimestamp();
                 var swOcr = Stopwatch.StartNew();
-                string recognizedRaw = await _ocrEngine.RecognizeFromBgra32Async(bgra, width, height, ct);
+                var ocrResult = await _ocrEngine.RecognizeWithBoundsFromBgra32Async(bgra, width, height, ct);
                 swOcr.Stop();
 
-                string cleaned = TextStabilityDebouncer.CleanOcrText(recognizedRaw);
+                string cleaned = TextStabilityDebouncer.CleanOcrText(ocrResult.Text);
 
                 if (string.IsNullOrWhiteSpace(cleaned) || cleaned.Length < 2)
                 {
@@ -293,13 +301,15 @@ public class TranslationEngine : IDisposable
                 {
                     // Complete sentence or in database -> Translate immediately without delay!
                     _pendingCandidate = null;
+                    _pendingCandidateBounds = null;
                     _lastEmittedText = cleaned;
-                    _ = DispatchTranslationAsync(cleaned, ct, swOcr.ElapsedMilliseconds);
+                    _ = DispatchTranslationAsync(cleaned, ct, swOcr.ElapsedMilliseconds, ocrResult.Bounds);
                 }
                 else
                 {
                     // Short fragment (typewriter in progress) -> buffer candidate
                     _pendingCandidate = cleaned;
+                    _pendingCandidateBounds = ocrResult.Bounds;
                     _candidateTimestamp = Stopwatch.GetTimestamp();
                 }
 
@@ -316,7 +326,7 @@ public class TranslationEngine : IDisposable
         }
     }
 
-    private async Task DispatchTranslationAsync(string text, CancellationToken ct, long ocrMs = 15)
+    private async Task DispatchTranslationAsync(string text, CancellationToken ct, long ocrMs = 15, OcrBounds? ocrBounds = null)
     {
         CancellationTokenSource activeCts;
         lock (_translationLock)
@@ -340,9 +350,11 @@ public class TranslationEngine : IDisposable
             if (result.IsSuccess && !activeCts.IsCancellationRequested)
             {
                 _hasActiveTranslation = true;
+                _lastOcrBounds = ocrBounds;
                 ExtendDisplayDuration(result.TranslatedText);
 
                 SubtitleTranslated?.Invoke(result.OriginalText, result.TranslatedText, result.IsFromCache);
+                SubtitleTranslatedWithBounds?.Invoke(result.OriginalText, result.TranslatedText, result.IsFromCache, ocrBounds);
                 LatencyUpdated?.Invoke(ocrMs, swTrans.ElapsedMilliseconds, result.IsFromCache);
 
                 if (CurrentProfile.TtsEnabled)

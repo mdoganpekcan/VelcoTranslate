@@ -134,13 +134,13 @@ public partial class MainWindow : Window
 
     private void WireEngineEvents()
     {
-        _engine.SubtitleTranslated += (orig, trans, fromCache) =>
+        _engine.SubtitleTranslatedWithBounds += (orig, trans, fromCache, ocrBounds) =>
         {
             Dispatcher.BeginInvoke(() =>
             {
                 try
                 {
-                    _overlay?.UpdateText(trans, fromCache);
+                    _overlay?.UpdateText(trans, fromCache, orig, ocrBounds);
 
                     var item = new TranslationItemViewModel(orig, trans);
                     if (_logItems.Count > 200) _logItems.RemoveAt(0);
