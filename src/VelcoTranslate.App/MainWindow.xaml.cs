@@ -49,7 +49,15 @@ public partial class MainWindow : Window
 
     public MainWindow()
     {
-        InitializeComponent();
+        _isUpdatingUi = true;
+        try
+        {
+            InitializeComponent();
+        }
+        finally
+        {
+            _isUpdatingUi = false;
+        }
         LstTranslationLog.ItemsSource = _filteredLogItems;
 
         Loaded += OnWindowLoaded;
@@ -144,7 +152,7 @@ public partial class MainWindow : Window
         }
 
         // Global ayarları (API anahtarları, model, provider) diske kaydedilmişse yükle
-        var appSettings = _appSettingsService.LoadAsync().GetAwaiter().GetResult();
+        var appSettings = _appSettingsService.Load();
         if (appSettings != null)
         {
             if (!string.IsNullOrWhiteSpace(appSettings.GeminiApiKey))

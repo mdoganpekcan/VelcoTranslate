@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Text.Json;
-using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.ML.OnnxRuntime;
 
@@ -52,57 +51,58 @@ public class AppSettingsService
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "VelcoTranslate");
     private static readonly string SettingsFile = Path.Combine(AppDir, "appsettings.json");
-    private static readonly SemaphoreSlim _lock = new(1, 1);
+    private static readonly object _fileLock = new();
     private static readonly JsonSerializerOptions _jsonOptions = new()
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase
     };
 
-    public async Task<AppSettings> LoadAsync()
+    public AppSettings Load()
     {
-        await _lock.WaitAsync();
-        try
+        lock (_fileLock)
         {
             if (!File.Exists(SettingsFile))
                 return new AppSettings();
 
-            string json = await File.ReadAllTextAsync(SettingsFile);
+            string json = File.ReadAllText(SettingsFile);
             if (string.IsNullOrWhiteSpace(json))
                 return new AppSettings();
 
-            var settings = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions);
-            return settings ?? new AppSettings();
-        }
-        catch
-        {
-            // Bozuk dosya durumunda sıfırdan başla, exception fırlatma
-            return new AppSettings();
-        }
-        finally
-        {
-            _lock.Release();
+            try
+            {
+                var settings = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions);
+                return settings ?? new AppSettings();
+            }
+            catch
+            {
+                // Bozuk dosya durumunda sıfırdan başla, exception fırlatma
+                return new AppSettings();
+            }
         }
     }
 
-    public async Task SaveAsync(AppSettings settings)
+    public void Save(AppSettings settings)
     {
         if (settings == null) throw new ArgumentNullException(nameof(settings));
 
-        await _lock.WaitAsync();
-        try
+        lock (_fileLock)
         {
             if (!Directory.Exists(AppDir))
                 Directory.CreateDirectory(AppDir);
 
             string json = JsonSerializer.Serialize(settings, _jsonOptions);
             string tmp = SettingsFile + ".tmp";
-            await File.WriteAllTextAsync(tmp, json);
+            File.WriteAllText(tmp, json);
             File.Move(tmp, SettingsFile, overwrite: true);
         }
-        finally
-        {
-            _lock.Release();
-        }
+    }
+
+    public Task<AppSettings> LoadAsync() => Task.FromResult(Load());
+
+    public Task SaveAsync(AppSettings settings)
+    {
+        Save(settings);
+        return Task.CompletedTask;
     }
 }
