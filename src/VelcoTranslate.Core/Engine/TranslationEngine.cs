@@ -46,6 +46,15 @@ public class TranslationEngine : IDisposable
     private readonly object _translationLock = new();
     private readonly object _lock = new();
 
+    // Self-OCR Loop guard (Kendi Çevirisini Görmeme Kuralı):
+    // When running in desktop mode (no target window), the overlay's own translated text
+    // could be re-OCR'd and re-translated endlessly. WDA_EXCLUDEFROMCAPTURE hides the
+    // overlay from capture, and this queue is the secondary guarantee: any newly recognized
+    // text that is Levenshtein >= 0.80 similar to a recently emitted translation is dropped.
+    private readonly Queue<string> _recentTranslations = new();
+    private const int MaxRecentTranslations = 200;
+    private const double SelfOcrSimilarityThreshold = 0.80;
+
     public nint TargetWindowHwnd { get; set; } = 0;
     public GameProfile CurrentProfile { get; set; } = new();
     public OcrBounds? LastOcrBounds => _lastOcrBounds;
@@ -230,7 +239,21 @@ public class TranslationEngine : IDisposable
                 }
 
                 // 3. Screen Capture (~1-2 ms)
-                var bgra = _captureService.CaptureRegionBgra(effectiveRegion, out int width, out int height);
+                // When a target window is selected, use PrintWindow/PW_RENDERFULLCONTENT to capture
+                // the window's own drawing context directly. This excludes overlay windows sitting
+                // on top of the target — the Self-OCR Loop rule: the capture engine never sees
+                // its own translation overlay, only the original English subtitles below.
+                byte[]? bgra;
+                int width;
+                int height;
+                if (TargetWindowHwnd != 0)
+                {
+                    bgra = _captureService.CaptureWindowBgra(TargetWindowHwnd, out width, out height);
+                }
+                else
+                {
+                    bgra = _captureService.CaptureRegionBgra(effectiveRegion, out width, out height);
+                }
                 if (bgra == null || width <= 0 || height <= 0)
                 {
                     await Task.Delay(40, ct);
@@ -319,6 +342,15 @@ public class TranslationEngine : IDisposable
                     continue;
                 }
 
+                // Self-OCR Loop guard (desktop mode only): drop text that is >= 0.80 similar
+                // to a recently emitted translation — prevents overlay text from being re-OCR'd
+                // and re-translated endlessly when WDA_EXCLUDEFROMCAPTURE is not active.
+                if (TargetWindowHwnd == 0 && IsSelfOcrCandidate(cleaned))
+                {
+                    await Task.Delay(LoopDelayMs, ct);
+                    continue;
+                }
+
                 consecutiveEmptyOcr = 0;
 
                 // If identical to what we already emitted, extend display time and continue
@@ -402,6 +434,10 @@ public class TranslationEngine : IDisposable
                     ? TurkishPostEdit.Apply(result.OriginalText, result.TranslatedText)
                     : result.TranslatedText;
 
+                // Record the translated text in the self-OCR guard queue so our own overlay
+                // text is never re-OCR'd and re-translated endlessly in desktop mode.
+                RecordRecentTranslation(finalTranslated);
+
                 _hasActiveTranslation = true;
                 _lastOcrBounds = ocrBounds;
                 ExtendDisplayDuration(finalTranslated);
@@ -469,6 +505,38 @@ public class TranslationEngine : IDisposable
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// Self-OCR Loop guard (Kendi Çevirisini Görmeme Kuralı).
+    /// When running in desktop mode (no target window), checks whether the newly recognized
+    /// text is Levenshtein >= 0.80 similar to a recently emitted translation. If so, it's
+    /// almost certainly our own overlay text being re-OCR'd — drop it to prevent endless loops.
+    /// WDA_EXCLUDEFROMCAPTURE is the primary guarantee; this queue is the secondary safety net.
+    /// </summary>
+    private bool IsSelfOcrCandidate(string text)
+    {
+        lock (_lock)
+        {
+            foreach (var recent in _recentTranslations)
+            {
+                if (LevenshteinDistance.CalculateSimilarity(text, recent) >= SelfOcrSimilarityThreshold)
+                    return true;
+            }
+            return false;
+        }
+    }
+
+    private void RecordRecentTranslation(string text)
+    {
+        lock (_lock)
+        {
+            _recentTranslations.Enqueue(text);
+            while (_recentTranslations.Count > MaxRecentTranslations)
+            {
+                _recentTranslations.Dequeue();
+            }
+        }
     }
 
     public async Task<TranslationResult?> SnipAndTranslateAsync(SubtitleRegion customRegion, CancellationToken ct = default)

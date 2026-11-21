@@ -81,6 +81,10 @@ public static class NativeMethods
     public static extern bool UnregisterHotKey(nint hWnd, int id);
 
     [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool GetClientRect(nint hWnd, out WindowHelper.RECT lpRect);
+
+    [DllImport("user32.dll")]
     public static extern uint GetDpiForWindow(nint hWnd);
 
     [DllImport("user32.dll", SetLastError = true)]
