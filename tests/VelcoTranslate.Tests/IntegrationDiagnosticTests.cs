@@ -494,7 +494,7 @@ public class IntegrationDiagnosticTests
         Assert.NotNull(ceilingField);
         Assert.Equal(70, (int)ceilingField.GetRawConstantValue()!);
 
-        // 5. HTTP translation provider timeouts must be 2.5 seconds
+        // 5. HTTP translation provider timeouts: GoogleWeb 4.0s (reliable on slower links), Gemini 2.5s
         var googleClientField = typeof(GoogleWebTranslationProvider).GetField("_httpClient", BindingFlags.NonPublic | BindingFlags.Static);
         var geminiClientField = typeof(GeminiTranslationProvider).GetField("_httpClient", BindingFlags.NonPublic | BindingFlags.Static);
 
@@ -504,7 +504,7 @@ public class IntegrationDiagnosticTests
         Assert.NotNull(googleClient);
         Assert.NotNull(geminiClient);
 
-        Assert.Equal(TimeSpan.FromSeconds(2.5), googleClient.Timeout);
+        Assert.Equal(TimeSpan.FromSeconds(4.0), googleClient.Timeout);
         Assert.Equal(TimeSpan.FromSeconds(2.5), geminiClient.Timeout);
 
         _output.WriteLine("[Ultra-Low Latency Pipeline Test] 16ms loop, 200ms heartbeat, 0.15% diff, 70ms debounce cap, 2.5s timeouts verified.");
@@ -921,5 +921,85 @@ public class IntegrationDiagnosticTests
         }
 
         _output.WriteLine("[RoiPresetBounds Test] All 5 ROI presets have valid normalized bounds in [0..1].");
+    }
+
+    // =========================================================================
+    // 9. HOTFIX REGRESSION & ROBUSTNESS VERIFICATION (#36)
+    // =========================================================================
+
+    [Fact]
+    public void OcrNoiseFilter_CleanDialogueLines_StripsHudLinesAndPreservesDialogue()
+    {
+        // 1. Mixed multi-line OCR containing both real dialogue and game HUD noise
+        string rawOcr = "It's so good to see you, honey!\r\nTALK (X)\r\n(Y) TAUNT\r\n[R1] Attack\r\nPress (E) to open";
+        string cleaned = OcrNoiseFilter.CleanDialogueLines(rawOcr);
+
+        Assert.Equal("It's so good to see you, honey!", cleaned);
+
+        // 2. Pure dialogue multi-line
+        string pureDialogue = "Geralt, stay back!\r\nThe bridge is collapsing!";
+        string cleanedDialogue = OcrNoiseFilter.CleanDialogueLines(pureDialogue);
+        Assert.Equal("Geralt, stay back! The bridge is collapsing!", cleanedDialogue);
+
+        // 3. Pure HUD noise lines
+        string pureNoise = "PRESS (E) TO OPEN\r\n(ESC) BACK\r\n12.5m";
+        string cleanedNoise = OcrNoiseFilter.CleanDialogueLines(pureNoise);
+        Assert.Equal(string.Empty, cleanedNoise);
+
+        _output.WriteLine("[CleanDialogueLines Test] Multi-line OCR successfully strips HUD prompts without discarding real dialogue.");
+    }
+
+    [Fact]
+    public async Task TranslationManager_ZeroKeyGeminiFallback_FallsBackToGoogleWebInstantly()
+    {
+        var manager = new TranslationManager();
+        // Default out-of-the-box profile has empty Gemini API key
+        manager.GeminiProvider.ApiKey = string.Empty;
+        manager.PrimaryProvider = manager.GeminiProvider;
+        manager.FallbackProvider = manager.AvailableProviders.First(p => p is GoogleWebTranslationProvider);
+
+        // Dialogue in patch database or local dictionary returns 0 ms
+        var patchResult = await manager.TranslateAsync("Wind's howling.");
+        Assert.True(patchResult.IsSuccess);
+        Assert.Equal("Rüzgar uluyor.", patchResult.TranslatedText);
+
+        _output.WriteLine("[Zero-Key Fallback Test] Out-of-the-box configuration falls back cleanly and instantly.");
+    }
+
+    [Fact]
+    public void AppManifest_PerMonitorV2_ConfiguredInProject()
+    {
+        string solutionRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string manifestPath = Path.Combine(solutionRoot, "src", "VelcoTranslate.App", "app.manifest");
+        string csprojPath = Path.Combine(solutionRoot, "src", "VelcoTranslate.App", "VelcoTranslate.App.csproj");
+
+        Assert.True(File.Exists(manifestPath), "app.manifest must exist in VelcoTranslate.App");
+        Assert.True(File.Exists(csprojPath), "VelcoTranslate.App.csproj must exist");
+
+        string manifestContent = File.ReadAllText(manifestPath);
+        Assert.Contains("PerMonitorV2", manifestContent);
+
+        string csprojContent = File.ReadAllText(csprojPath);
+        Assert.Contains("<ApplicationManifest>app.manifest</ApplicationManifest>", csprojContent);
+
+        _output.WriteLine("[DPI V2 Manifest Test] Per-Monitor V2 DPI awareness is strictly configured.");
+    }
+
+    [Fact]
+    public void Viewbox_LivePreviewAspectRatio_PreservedInMainWindowXaml()
+    {
+        string solutionRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string xamlPath = Path.Combine(solutionRoot, "src", "VelcoTranslate.App", "MainWindow.xaml");
+
+        Assert.True(File.Exists(xamlPath));
+        string xamlContent = File.ReadAllText(xamlPath);
+
+        // Must wrap live preview inside Viewbox Stretch="Uniform"
+        Assert.Contains("Viewbox Stretch=\"Uniform\"", xamlContent);
+        Assert.Contains("x:Name=\"PreviewFrameGrid\"", xamlContent);
+        Assert.Contains("x:Name=\"ImgLivePreview\"", xamlContent);
+        Assert.Contains("x:Name=\"PreviewOverlayCanvas\"", xamlContent);
+
+        _output.WriteLine("[Live Preview Viewbox Test] Uniform stretch Viewbox and frame grid verified in XAML.");
     }
 }

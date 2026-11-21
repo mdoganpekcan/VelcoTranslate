@@ -316,21 +316,23 @@
                                             Background="#1C2738" Foreground="#ECEFF4" FontSize="11" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" Click="OnPresetClicked"/>
                                 </WrapPanel>
 
-                                <!-- Live Preview Image with Blue OKUNAN ALAN Rectangle -->
-                                <Border Background="#06090F" BorderBrush="#243146" BorderThickness="1" CornerRadius="6" Height="220" Margin="0,0,0,10" ClipToBounds="True">
-                                    <Grid>
-                                        <Image x:Name="ImgLivePreview" Stretch="Fill"/>
-                                        <Canvas x:Name="PreviewOverlayCanvas" SizeChanged="OnPreviewCanvasSizeChanged">
-                                            <Border x:Name="PreviewRoiBox"
-                                                    BorderBrush="#38BDF8" BorderThickness="2"
-                                                    Background="#3338BDF8" CornerRadius="3"
-                                                    Canvas.Left="80" Canvas.Top="150" Width="400" Height="36">
-                                                <Border Background="#CC0284C7" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="5,1" CornerRadius="2">
-                                                    <TextBlock Text="OKUNAN ALAN" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                <!-- Live Preview Image with Aspect-Preserving Viewbox & Blue OKUNAN ALAN Rectangle -->
+                                <Border Background="#06080D" BorderBrush="#243146" BorderThickness="1" CornerRadius="6" Height="260" Margin="0,0,0,10" ClipToBounds="True">
+                                    <Viewbox Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Grid x:Name="PreviewFrameGrid" Width="1600" Height="900">
+                                            <Image x:Name="ImgLivePreview" Stretch="Fill"/>
+                                            <Canvas x:Name="PreviewOverlayCanvas" Width="1600" Height="900" SizeChanged="OnPreviewCanvasSizeChanged">
+                                                <Border x:Name="PreviewRoiBox"
+                                                        BorderBrush="#38BDF8" BorderThickness="4"
+                                                        Background="#3338BDF8" CornerRadius="6"
+                                                        Canvas.Left="256" Canvas.Top="648" Width="1088" Height="117">
+                                                    <Border Background="#CC0284C7" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="10,3" CornerRadius="4">
+                                                        <TextBlock Text="OKUNAN ALAN" FontSize="22" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                                    </Border>
                                                 </Border>
-                                            </Border>
-                                        </Canvas>
-                                    </Grid>
+                                            </Canvas>
+                                        </Grid>
+                                    </Viewbox>
                                 </Border>
 
                                 <!-- 4 Normalized Percentage Sliders -->

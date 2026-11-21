@@ -71,4 +71,30 @@ public static partial class OcrNoiseFilter
 
         return false;
     }
+
+    /// <summary>
+    /// Filters multi-line OCR output line-by-line, stripping out individual HUD/controller prompt lines
+    /// while preserving real subtitle dialogue lines.
+    /// </summary>
+    public static string CleanDialogueLines(string? rawOcrText)
+    {
+        if (string.IsNullOrWhiteSpace(rawOcrText))
+        {
+            return string.Empty;
+        }
+
+        var lines = rawOcrText.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.RemoveEmptyEntries);
+        var kept = new List<string>(lines.Length);
+
+        foreach (var line in lines)
+        {
+            string trimmed = line.Trim();
+            if (!IsHudNoise(trimmed))
+            {
+                kept.Add(trimmed);
+            }
+        }
+
+        return string.Join(" ", kept).Trim();
+    }
 }

@@ -423,15 +423,13 @@ public partial class SubtitleOverlayWindow : Window
             var (dpiX, dpiY) = GetDpiScales();
             ApplyPlacementLayout(targetFontSize, dpiX, dpiY);
 
-            if (!IsVisible)
+            // Always cancel any active FadeOut animation clock so new subtitle stays 100% visible
+            BeginAnimation(OpacityProperty, null);
+            Opacity = 1.0;
+
+            if (_profile.OverlayVisible && !IsVisible)
             {
                 Show();
-            }
-
-            if (Opacity < 1.0)
-            {
-                BeginAnimation(OpacityProperty, null);
-                Opacity = 1.0;
             }
 
             if (isFromCache)

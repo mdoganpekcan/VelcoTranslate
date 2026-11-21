@@ -286,6 +286,7 @@ public partial class MainWindow : Window
             int id = wParam.ToInt32();
             if (id == HOTKEY_ID_F8)
             {
+                SyncProfileFromUi();
                 _engine.Toggle();
                 handled = true;
             }
@@ -383,10 +384,24 @@ public partial class MainWindow : Window
 
             var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, bgra, w * 4);
             bmp.Freeze();
+
+            if (PreviewFrameGrid != null && PreviewOverlayCanvas != null)
+            {
+                if (Math.Abs(PreviewFrameGrid.Width - w) > 0.5 || Math.Abs(PreviewFrameGrid.Height - h) > 0.5)
+                {
+                    PreviewFrameGrid.Width = w;
+                    PreviewFrameGrid.Height = h;
+                    PreviewOverlayCanvas.Width = w;
+                    PreviewOverlayCanvas.Height = h;
+                }
+            }
+
             if (ImgLivePreview != null)
             {
                 ImgLivePreview.Source = bmp;
             }
+
+            UpdatePreviewRoiBox();
         }
         catch
         {
@@ -398,8 +413,8 @@ public partial class MainWindow : Window
     {
         if (PreviewOverlayCanvas == null || PreviewRoiBox == null || _engine?.CurrentProfile == null) return;
 
-        double cw = PreviewOverlayCanvas.ActualWidth;
-        double ch = PreviewOverlayCanvas.ActualHeight;
+        double cw = PreviewOverlayCanvas.Width > 1 ? PreviewOverlayCanvas.Width : PreviewOverlayCanvas.ActualWidth;
+        double ch = PreviewOverlayCanvas.Height > 1 ? PreviewOverlayCanvas.Height : PreviewOverlayCanvas.ActualHeight;
         if (cw <= 1 || ch <= 1) return;
 
         var p = _engine.CurrentProfile;

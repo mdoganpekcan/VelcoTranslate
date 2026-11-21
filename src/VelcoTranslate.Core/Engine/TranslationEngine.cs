@@ -275,18 +275,12 @@ public class TranslationEngine : IDisposable
                 var ocrResult = await _ocrEngine.RecognizeWithBoundsFromBgra32Async(bgra, width, height, ct);
                 swOcr.Stop();
 
-                string cleaned = TextStabilityDebouncer.CleanOcrText(ocrResult.Text);
+                string dialogueOnly = OcrNoiseFilter.CleanDialogueLines(ocrResult.Text);
+                string cleaned = TextStabilityDebouncer.CleanOcrText(dialogueOnly);
 
                 if (string.IsNullOrWhiteSpace(cleaned) || cleaned.Length < 2)
                 {
                     consecutiveEmptyOcr++;
-                    await Task.Delay(LoopDelayMs, ct);
-                    continue;
-                }
-
-                // Ignore controller/HUD button prompts so they never overwrite active subtitles
-                if (OcrNoiseFilter.IsHudNoise(cleaned))
-                {
                     await Task.Delay(LoopDelayMs, ct);
                     continue;
                 }

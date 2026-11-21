@@ -4,6 +4,7 @@ using Windows.Globalization;
 using Windows.Storage.Streams;
 using System.Runtime.InteropServices.WindowsRuntime;
 using VelcoTranslate.Core.Models;
+using VelcoTranslate.Core.Text;
 
 namespace VelcoTranslate.Core.Vision;
 
@@ -92,9 +93,19 @@ public class WinRtOcrEngine : IOcrEngine
             double maxX = double.MinValue;
             double maxY = double.MinValue;
             bool hasWord = false;
+            var keptLines = new List<string>(result.Lines.Count);
 
             foreach (var line in result.Lines)
             {
+                string lineText = line.Text?.Trim() ?? string.Empty;
+                // Filter HUD/button prompts line-by-line so they never contaminate dialogue or stretch OcrBounds
+                if (OcrNoiseFilter.IsHudNoise(lineText))
+                {
+                    continue;
+                }
+
+                keptLines.Add(lineText);
+
                 foreach (var word in line.Words)
                 {
                     var r = word.BoundingRect;
@@ -108,11 +119,16 @@ public class WinRtOcrEngine : IOcrEngine
                 }
             }
 
+            if (keptLines.Count == 0)
+            {
+                return new OcrRecognitionResult(string.Empty, null);
+            }
+
             OcrBounds? bounds = hasWord && maxX > minX && maxY > minY
                 ? new OcrBounds(minX, minY, maxX - minX, maxY - minY)
                 : null;
 
-            string text = string.Join(" ", result.Lines.Select(l => l.Text)).Trim();
+            string text = string.Join(" ", keptLines).Trim();
             return new OcrRecognitionResult(text, bounds);
         }
         catch

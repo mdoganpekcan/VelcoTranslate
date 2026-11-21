@@ -124,6 +124,12 @@ public class TranslationManager
             result = await FallbackProvider.TranslateAsync(textToTranslate, sourceLang, targetLang, ct);
         }
 
+        // 7b. Secondary free fallback (MyMemory) if both primary and Google fallback failed
+        if (!result.IsSuccess && _myMemory != PrimaryProvider && _myMemory != FallbackProvider)
+        {
+            result = await _myMemory.TranslateAsync(textToTranslate, sourceLang, targetLang, ct);
+        }
+
         // 8. Restore Protected Terms
         if (result.IsSuccess && glossaryReplacements.Count > 0)
         {
