@@ -1,5 +1,8 @@
+using System.IO;
 using VelcoTranslate.Core.Translation;
 using Xunit;
+using Path = System.IO.Path;
+using Directory = System.IO.Directory;
 
 namespace VelcoTranslate.Tests;
 
