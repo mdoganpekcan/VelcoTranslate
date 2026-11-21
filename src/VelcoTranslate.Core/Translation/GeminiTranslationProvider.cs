@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using VelcoTranslate.Core.Models;
 
 namespace VelcoTranslate.Core.Translation;
@@ -9,8 +10,14 @@ namespace VelcoTranslate.Core.Translation;
 /// Official Google AI Studio (Gemini Flash) Translation Provider.
 /// Delivers human-grade colloquial game localization (< 250-350 ms).
 /// </summary>
-public class GeminiTranslationProvider : ITranslationProvider
+public partial class GeminiTranslationProvider : ITranslationProvider
 {
+    [GeneratedRegex(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase)]
+    private static partial Regex ThinkTagRegex();
+
+    [GeneratedRegex(@"^```[a-zA-Z]*\s*|\s*```$", RegexOptions.Singleline)]
+    private static partial Regex MarkdownFenceRegex();
+
     private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(2.5) };
 
     public string Name => "Google Gemini (En İyi Çeviri Kalitesi)";
@@ -41,7 +48,7 @@ public class GeminiTranslationProvider : ITranslationProvider
                 {
                     parts = new[]
                     {
-                        new { text = "You are an elite video game localizer. Translate English video game dialogue and subtitles into natural, fluent, colloquial Turkish (oyun jargonu, sokak ağzı, akıcı Türkçe altyazı). Output ONLY the direct Turkish translation without explanations, notes, or quotation marks." }
+                        new { text = "You translate English video game subtitles into natural, spoken Turkish, the way people really talk. Characters address each other informally (use 'sen', not 'siz') unless the line is clearly formal. Keep character names, place names and speaker labels such as 'ATREUS:' or 'Jason:' exactly as they are. Keep line breaks. Keep the meaning and tone; do not add or leave out anything. Reply with only the translation, no explanations, notes or quotes." }
                     }
                 },
                 contents = new[]
@@ -105,7 +112,10 @@ public class GeminiTranslationProvider : ITranslationProvider
                     var part = parts[0];
                     if (part.TryGetProperty("text", out var textElem))
                     {
-                        return textElem.GetString()?.Trim().Trim('"', '\'', '`') ?? string.Empty;
+                        string raw = textElem.GetString() ?? string.Empty;
+                        raw = ThinkTagRegex().Replace(raw, string.Empty).Trim();
+                        raw = MarkdownFenceRegex().Replace(raw, string.Empty).Trim();
+                        return raw.Trim('"', '\'', '`').Trim();
                     }
                 }
             }

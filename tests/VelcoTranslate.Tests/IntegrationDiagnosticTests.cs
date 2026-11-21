@@ -716,4 +716,210 @@ public class IntegrationDiagnosticTests
 
         _output.WriteLine("[TranslationEngine Event Test] SubtitleTranslatedWithBounds successfully propagates OcrBounds.");
     }
+
+    // =========================================================================
+    // 8. VELCOTRANSLATE V3.0 PRO STUDIO & ADVANCED INTELLIGENCE
+    // =========================================================================
+
+    [Fact]
+    public void OcrNoiseFilter_FiltersHudPromptsAndControllerButtons_KeepsRealDialogue()
+    {
+        // 1. Controller button prompts & interface bar noise MUST be detected as noise
+        Assert.True(OcrNoiseFilter.IsHudNoise("[R1] Shoot"));
+        Assert.True(OcrNoiseFilter.IsHudNoise("L2 Aim"));
+        Assert.True(OcrNoiseFilter.IsHudNoise("Press (E) to open"));
+        Assert.True(OcrNoiseFilter.IsHudNoise("Hold [Shift] to sprint"));
+        Assert.True(OcrNoiseFilter.IsHudNoise("(ESC) Back"));
+        Assert.True(OcrNoiseFilter.IsHudNoise("OPTIONS"));
+        Assert.True(OcrNoiseFilter.IsHudNoise("Press ✕ to skip"));
+
+        // 2. Pure stats & junk
+        Assert.True(OcrNoiseFilter.IsHudNoise("12.5m"));
+        Assert.True(OcrNoiseFilter.IsHudNoise("HP 99.4"));
+        Assert.True(OcrNoiseFilter.IsHudNoise("|||"));
+        Assert.True(OcrNoiseFilter.IsHudNoise("---"));
+        Assert.True(OcrNoiseFilter.IsHudNoise(null));
+        Assert.True(OcrNoiseFilter.IsHudNoise("   "));
+
+        // 3. Genuine dialogue MUST NOT be filtered out!
+        Assert.False(OcrNoiseFilter.IsHudNoise("Wind's howling."));
+        Assert.False(OcrNoiseFilter.IsHudNoise("Wake up, Samurai. We have a city to burn."));
+        Assert.False(OcrNoiseFilter.IsHudNoise("Jason: Watch out!"));
+        Assert.False(OcrNoiseFilter.IsHudNoise("Where are we going?"));
+        Assert.False(OcrNoiseFilter.IsHudNoise("Follow me to the safehouse."));
+
+        _output.WriteLine("[OcrNoiseFilter Test] Controller prompts, HUD stats, and artifacts successfully filtered; real dialogue kept intact.");
+    }
+
+    [Fact]
+    public void SpeakerNameParser_ExtractsValidSpeakerAndDialogue_RejectsFalsePositives()
+    {
+        // 1. Valid single and multi-word speakers
+        var (s1, b1) = SpeakerNameParser.SplitSpeaker("Jason: Let's move!");
+        Assert.Equal("Jason", s1);
+        Assert.Equal("Let's move!", b1);
+
+        var (s2, b2) = SpeakerNameParser.SplitSpeaker("Geralt of Rivia: Wind's howling.");
+        Assert.Equal("Geralt of Rivia", s2);
+        Assert.Equal("Wind's howling.", b2);
+
+        var (s3, b3) = SpeakerNameParser.SplitSpeaker("DUTCH: I have a plan, Arthur!");
+        Assert.Equal("DUTCH", s3);
+        Assert.Equal("I have a plan, Arthur!", b3);
+
+        // Unicode uppercase speaker (Turkish)
+        var (s4, b4) = SpeakerNameParser.SplitSpeaker("KÂTİP: Efendim, mektup geldi.");
+        Assert.Equal("KÂTİP", s4);
+        Assert.Equal("Efendim, mektup geldi.", b4);
+
+        // 2. False positives that should NOT be recognized as speakers
+        var (sNull1, bNull1) = SpeakerNameParser.SplitSpeaker("12:30: We met at noon.");
+        Assert.Null(sNull1);
+        Assert.Equal("12:30: We met at noon.", bNull1);
+
+        var (sNull2, bNull2) = SpeakerNameParser.SplitSpeaker("https://velcotranslate.com");
+        Assert.Null(sNull2);
+
+        var (sNull3, bNull3) = SpeakerNameParser.SplitSpeaker("note: follow me"); // Lowercase start
+        Assert.Null(sNull3);
+
+        var (sNull4, bNull4) = SpeakerNameParser.SplitSpeaker("This is an extraordinarily long sentence before the colon: dialogue");
+        Assert.Null(sNull4);
+
+        _output.WriteLine("[SpeakerNameParser Test] Dialogue speakers parsed accurately; timestamps and URLs safely rejected.");
+    }
+
+    [Fact]
+    public void TurkishPostEdit_SoftensInformalImperatives_PreservesFormalAndPluralLines()
+    {
+        // 1. Quotes and spacing normalization
+        string normalized = TurkishPostEdit.Apply("Hello", "“Merhaba dostum”");
+        Assert.Equal("Merhaba dostum", normalized);
+
+        // 2. Informal "sen" softening on informal English dialogue
+        string res1 = TurkishPostEdit.Apply("Watch out!", "Dikkat edin!");
+        Assert.Equal("Dikkat et!", res1);
+
+        string res2 = TurkishPostEdit.Apply("Hurry up!", "Acele edin!");
+        Assert.Equal("Acele et!", res2);
+
+        string res3 = TurkishPostEdit.Apply("Wait for me.", "Beni bekleyin.");
+        Assert.Equal("Beni bekle.", res3);
+
+        string res4 = TurkishPostEdit.Apply("Don't be afraid.", "Korkmayın.");
+        Assert.Equal("Korkma.", res4);
+
+        // 3. Preserves formal / plural lines when English contains formal or plural markers
+        string formal1 = TurkishPostEdit.Apply("Sir, please be careful.", "Efendim, lütfen dikkat edin.");
+        Assert.Equal("Efendim, lütfen dikkat edin.", formal1);
+
+        string formal2 = TurkishPostEdit.Apply("Everyone, run!", "Herkes, koşun!");
+        Assert.Equal("Herkes, koşun!", formal2);
+
+        string formal3 = TurkishPostEdit.Apply("My Lord, wait.", "Lordum, bekleyin.");
+        Assert.Equal("Lordum, bekleyin.", formal3);
+
+        _output.WriteLine("[TurkishPostEdit Test] Spoken 'sen' imperative softening active; formal and plural lines preserved.");
+    }
+
+    [Fact]
+    public void GeminiTranslationProvider_ParseGeminiResponse_StripsThinkingTagsAndMarkdownFences()
+    {
+        // 1. Gemini thinking tags <think>...</think> inside response text
+        string responseWithThinking = """
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": "<think>\nThe user wants a natural Turkish translation for Witcher dialogue.\n\"Wind's howling\" is a famous quote.\n</think>\n\"Rüzgar uluyor.\""
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """;
+        string parsed1 = GeminiTranslationProvider.ParseGeminiResponse(responseWithThinking);
+        Assert.Equal("Rüzgar uluyor.", parsed1);
+
+        // 2. Markdown code fences inside response text
+        string responseWithFences = """
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": "```\nUyan Samuray, yakacak bir şehrimiz var.\n```"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """;
+        string parsed2 = GeminiTranslationProvider.ParseGeminiResponse(responseWithFences);
+        Assert.Equal("Uyan Samuray, yakacak bir şehrimiz var.", parsed2);
+
+        // 3. JSON candidate response format
+        string jsonCandidate = """
+        {
+          "candidates": [
+            {
+              "content": {
+                "parts": [
+                  {
+                    "text": "<think>Processing</think>Geralt, dikkat et!"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+        """;
+        string parsed3 = GeminiTranslationProvider.ParseGeminiResponse(jsonCandidate);
+        Assert.Equal("Geralt, dikkat et!", parsed3);
+
+        _output.WriteLine("[GeminiParser Test] Thinking tags and markdown fences cleanly stripped from translations.");
+    }
+
+    [Fact]
+    public void MonitorInfoProvider_EnumeratesSystemMonitors_ReturnsPrimaryAndBounds()
+    {
+        var monitors = WindowHelper.GetMonitors();
+        Assert.NotEmpty(monitors);
+
+        bool hasPrimary = false;
+        foreach (var m in monitors)
+        {
+            Assert.True(m.Width > 0);
+            Assert.True(m.Height > 0);
+            if (m.IsPrimary) hasPrimary = true;
+        }
+
+        Assert.True(hasPrimary, "At least one primary monitor must be enumerated by Win32 API.");
+        _output.WriteLine($"[MonitorInfo Test] Successfully enumerated {monitors.Count} monitor(s), primary monitor verified.");
+    }
+
+    [Fact]
+    public void RoiPresetBounds_NormalizedFractions_ValidAndOrdered()
+    {
+        RoiPreset[] presets = [RoiPreset.Auto, RoiPreset.BottomCenter, RoiPreset.WideBottom, RoiPreset.BottomHalf, RoiPreset.TopObjectives];
+
+        foreach (var preset in presets)
+        {
+            var (top, bottom, left, right) = RoiPresetBounds.GetNormalizedBounds(preset);
+            Assert.InRange(top, 0.0, 1.0);
+            Assert.InRange(bottom, 0.0, 1.0);
+            Assert.InRange(left, 0.0, 1.0);
+            Assert.InRange(right, 0.0, 1.0);
+
+            Assert.True(top < bottom, $"Preset {preset} top {top} must be < bottom {bottom}");
+            Assert.True(left < right, $"Preset {preset} left {left} must be < right {right}");
+        }
+
+        _output.WriteLine("[RoiPresetBounds Test] All 5 ROI presets have valid normalized bounds in [0..1].");
+    }
 }

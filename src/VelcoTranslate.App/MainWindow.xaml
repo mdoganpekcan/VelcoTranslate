@@ -252,18 +252,18 @@
         </Border>
 
         <!-- 3. Tabbed Multi-Function Section -->
-        <TabControl Grid.Row="2" Background="Transparent" BorderThickness="0" Margin="20,10,20,10">
+        <TabControl x:Name="MainTabControl" Grid.Row="2" Background="Transparent" BorderThickness="0" Margin="20,10,20,10">
             
-            <!-- TAB 1: Game Window & Profiles -->
-            <TabItem Header="🎮 Oyun &amp; Hedef Pencere">
+            <!-- TAB 1: Reading Region, Presets & Live Preview -->
+            <TabItem Header="🎮 Okuma Alanı &amp; Önizleme">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="0,10,0,15">
-                        
-                        <!-- Running Game Window Picker -->
-                        <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,14">
+
+                        <!-- Target Monitor / Game Window Picker -->
+                        <Border Background="#101520" CornerRadius="8" Padding="14" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="🎯 Hedef Oyun Penceresi Seçimi" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,4"/>
-                                <TextBlock Text="Altyazıların okunacağı oyun penceresini seçin. Oyun taşındığında yakalama ve altyazı alanı otomatik takip eder."
+                                <TextBlock Text="🎯 Yakalanacak Pencere / Ekran" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,4"/>
+                                <TextBlock Text="Hedef monitörü veya çalışan oyun penceresini seçin. Pencere taşındığında okuma ve maske alanı otomatik takip eder."
                                            FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,8"/>
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -272,18 +272,138 @@
                                     </Grid.ColumnDefinitions>
                                     <ComboBox x:Name="CmbGameWindows" SelectionChanged="OnGameWindowSelected"/>
                                     <Button Grid.Column="1" Content="🔄 Pencereleri Yenile" Margin="10,0,0,0" Padding="14,6"
-                                            Background="#1C2738" Foreground="#00E5FF" BorderThickness="0" Click="OnRefreshWindowsClicked"/>
+                                            Background="#1C2738" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand" Click="OnRefreshWindowsClicked"/>
                                 </Grid>
                                 <CheckBox x:Name="ChkTrackWindowPosition" Content="Pencere Taşıma Takibi (Oyun penceresi ekranda taşındığında altyazı alanını otomatik güncelle)"
-                                          Foreground="#ECEFF4" IsChecked="True" Margin="0,10,0,0"/>
+                                          Foreground="#ECEFF4" IsChecked="True" Margin="0,8,0,0"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Live Screen Preview + 6 Preset Pills + Percentage Sliders -->
+                        <Border Background="#101520" CornerRadius="8" Padding="14" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="● CANLI GÖRÜNTÜ" FontSize="12" FontWeight="Bold" Foreground="#00E676" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="TxtPreviewResolution" Text="  (1920x1080)" FontSize="11" Foreground="#8F9BB3" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="🔄 Yenile" Margin="0,0,8,0" Padding="12,5"
+                                            Background="#1C2738" Foreground="#00E5FF" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand"
+                                            Click="OnRefreshPreviewClicked"/>
+                                    <Button Grid.Column="2" Content="🎯 Altyazı Kutusunu Çiz (ROI)" Padding="12,5"
+                                            Background="#00E5FF" Foreground="#0A0E17" FontWeight="Bold" BorderThickness="0" Cursor="Hand"
+                                            Click="OnSelectRoiClicked"/>
+                                </Grid>
+
+                                <!-- 6 Preset Pill Buttons -->
+                                <WrapPanel Margin="0,0,0,10">
+                                    <Button x:Name="BtnPresetAuto" Tag="Auto" Content="✨ Otomatik (Önerilen)" Margin="0,0,6,6" Padding="10,5"
+                                            Background="#1C2738" Foreground="#ECEFF4" FontSize="11" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" Click="OnPresetClicked"/>
+                                    <Button x:Name="BtnPresetBottomCenter" Tag="BottomCenter" Content="Alt Orta (Standart)" Margin="0,0,6,6" Padding="10,5"
+                                            Background="#00E5FF" Foreground="#0A0E17" FontSize="11" FontWeight="Bold" BorderThickness="0" Cursor="Hand" Click="OnPresetClicked"/>
+                                    <Button x:Name="BtnPresetWideBottom" Tag="WideBottom" Content="Geniş Alt Bant" Margin="0,0,6,6" Padding="10,5"
+                                            Background="#1C2738" Foreground="#ECEFF4" FontSize="11" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" Click="OnPresetClicked"/>
+                                    <Button x:Name="BtnPresetBottomHalf" Tag="BottomHalf" Content="Tüm Alt Yarı" Margin="0,0,6,6" Padding="10,5"
+                                            Background="#1C2738" Foreground="#ECEFF4" FontSize="11" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" Click="OnPresetClicked"/>
+                                    <Button x:Name="BtnPresetTopObjectives" Tag="TopObjectives" Content="Üst Bölge (Görevler)" Margin="0,0,6,6" Padding="10,5"
+                                            Background="#1C2738" Foreground="#ECEFF4" FontSize="11" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" Click="OnPresetClicked"/>
+                                    <Button x:Name="BtnPresetCustom" Tag="Custom" Content="Özel Kutu" Margin="0,0,0,6" Padding="10,5"
+                                            Background="#1C2738" Foreground="#ECEFF4" FontSize="11" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" Click="OnPresetClicked"/>
+                                </WrapPanel>
+
+                                <!-- Live Preview Image with Blue OKUNAN ALAN Rectangle -->
+                                <Border Background="#06090F" BorderBrush="#243146" BorderThickness="1" CornerRadius="6" Height="220" Margin="0,0,0,10" ClipToBounds="True">
+                                    <Grid>
+                                        <Image x:Name="ImgLivePreview" Stretch="Fill"/>
+                                        <Canvas x:Name="PreviewOverlayCanvas" SizeChanged="OnPreviewCanvasSizeChanged">
+                                            <Border x:Name="PreviewRoiBox"
+                                                    BorderBrush="#38BDF8" BorderThickness="2"
+                                                    Background="#3338BDF8" CornerRadius="3"
+                                                    Canvas.Left="80" Canvas.Top="150" Width="400" Height="36">
+                                                <Border Background="#CC0284C7" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="5,1" CornerRadius="2">
+                                                    <TextBlock Text="OKUNAN ALAN" FontSize="9" FontWeight="Bold" Foreground="#FFFFFF"/>
+                                                </Border>
+                                            </Border>
+                                        </Canvas>
+                                    </Grid>
+                                </Border>
+
+                                <!-- 4 Normalized Percentage Sliders -->
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto"/>
+                                        <RowDefinition Height="Auto"/>
+                                    </Grid.RowDefinitions>
+
+                                    <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,10,6">
+                                        <DockPanel>
+                                            <TextBlock Text="Üst %" FontSize="11" Foreground="#8F9BB3"/>
+                                            <TextBlock x:Name="TxtRoiTopVal" Text="%72" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Right"/>
+                                        </DockPanel>
+                                        <Slider x:Name="SliderRoiTop" Minimum="0" Maximum="95" Value="72" ValueChanged="OnRoiPercentSliderChanged"/>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Row="0" Grid.Column="1" Margin="10,0,0,6">
+                                        <DockPanel>
+                                            <TextBlock Text="Alt %" FontSize="11" Foreground="#8F9BB3"/>
+                                            <TextBlock x:Name="TxtRoiBottomVal" Text="%85" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Right"/>
+                                        </DockPanel>
+                                        <Slider x:Name="SliderRoiBottom" Minimum="5" Maximum="100" Value="85" ValueChanged="OnRoiPercentSliderChanged"/>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,10,0">
+                                        <DockPanel>
+                                            <TextBlock Text="Sol %" FontSize="11" Foreground="#8F9BB3"/>
+                                            <TextBlock x:Name="TxtRoiLeftVal" Text="%16" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Right"/>
+                                        </DockPanel>
+                                        <Slider x:Name="SliderRoiLeft" Minimum="0" Maximum="95" Value="16" ValueChanged="OnRoiPercentSliderChanged"/>
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Row="1" Grid.Column="1" Margin="10,0,0,0">
+                                        <DockPanel>
+                                            <TextBlock Text="Sağ %" FontSize="11" Foreground="#8F9BB3"/>
+                                            <TextBlock x:Name="TxtRoiRightVal" Text="%84" FontSize="11" FontWeight="Bold" Foreground="#38BDF8" HorizontalAlignment="Right"/>
+                                        </DockPanel>
+                                        <Slider x:Name="SliderRoiRight" Minimum="5" Maximum="100" Value="84" ValueChanged="OnRoiPercentSliderChanged"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <!-- Live Last Read & Translated Mini Box -->
+                                <Border Background="#0A0F18" BorderBrush="#1C2738" BorderThickness="1" CornerRadius="6" Padding="10">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="12"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="Oyunda (İngilizce)" FontSize="10" FontWeight="Bold" Foreground="#8F9BB3" Margin="0,0,0,3"/>
+                                            <TextBlock x:Name="TxtLastOriginal" Text="Henüz altyazı yakalanmadı..." FontSize="12" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                        <Border Grid.Column="1" Width="1" Background="#1C2738" HorizontalAlignment="Center"/>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="Türkçe Çeviri" FontSize="10" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,3"/>
+                                            <TextBlock x:Name="TxtLastTranslated" Text="Çeviri başlatıldığında burada görünecek..." FontSize="12" FontWeight="SemiBold" Foreground="#FFFFFF" TextWrapping="Wrap"/>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
                             </StackPanel>
                         </Border>
 
                         <!-- Game Profile Manager -->
-                        <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,14">
+                        <Border Background="#101520" CornerRadius="8" Padding="14" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,12">
                             <StackPanel>
                                 <TextBlock Text="📁 Oyun Profili Yönetimi" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,8"/>
-                                <Grid Margin="0,0,0,10">
+                                <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
@@ -300,45 +420,35 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Dual-Box: Subtitle Source ROI vs Target Translation Overlay -->
-                        <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1">
+                        <!-- Dual-Box Manual Pixel Coordinates -->
+                        <Border Background="#101520" CornerRadius="8" Padding="14" BorderBrush="#1C2433" BorderThickness="1">
                             <StackPanel>
-                                <TextBlock Text="📐 İki Kutu Mimarisi (Okuma Alanı vs Çeviri Konumu)" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,4,8"/>
-                                
-                                <TextBlock Text="1. Altyazı Okuma Alanı (OCR ROI)" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" Margin="0,4,0,4"/>
-                                <Grid Margin="0,0,0,10">
+                                <TextBlock Text="📐 Piksel Koordinatları (İnce Ayar)" FontSize="13" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,8"/>
+                                <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Margin="0,0,6,0">
-                                        <TextBlock Text="X" FontSize="11" Foreground="#8F9BB3"/>
+                                        <TextBlock Text="ROI X" FontSize="11" Foreground="#8F9BB3"/>
                                         <TextBox x:Name="TxtRoiX" Text="360" Margin="0,3,0,0"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Margin="0,0,6,0">
-                                        <TextBlock Text="Y" FontSize="11" Foreground="#8F9BB3"/>
+                                        <TextBlock Text="ROI Y" FontSize="11" Foreground="#8F9BB3"/>
                                         <TextBox x:Name="TxtRoiY" Text="850" Margin="0,3,0,0"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Margin="0,0,6,0">
-                                        <TextBlock Text="Genişlik (W)" FontSize="11" Foreground="#8F9BB3"/>
+                                        <TextBlock Text="ROI Genişlik (W)" FontSize="11" Foreground="#8F9BB3"/>
                                         <TextBox x:Name="TxtRoiW" Text="1200" Margin="0,3,0,0"/>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="3" Margin="0,0,6,0">
-                                        <TextBlock Text="Yükseklik (H)" FontSize="11" Foreground="#8F9BB3"/>
+                                    <StackPanel Grid.Column="3">
+                                        <TextBlock Text="ROI Yükseklik (H)" FontSize="11" Foreground="#8F9BB3"/>
                                         <TextBox x:Name="TxtRoiH" Text="160" Margin="0,3,0,0"/>
                                     </StackPanel>
-                                    <Button Grid.Column="4" Content="🎯 Altyazı Kutusunu Çiz (ROI)" VerticalAlignment="Bottom"
-                                            Background="#00E5FF" Foreground="#0A0E17" FontWeight="Bold"
-                                            Padding="14,8" BorderThickness="0" Cursor="Hand" Click="OnSelectRoiClicked"/>
                                 </Grid>
-
-                                <Separator Background="#1C2433" Margin="0,8,0,12"/>
-
-                                <TextBlock Text="2. Türkçe Altyazı Katmanı Konumu &amp; Boyutu" FontSize="12" FontWeight="SemiBold" Foreground="#ECEFF4" Margin="0,0,0,4"/>
-                                <Grid Margin="0,0,0,6">
+                                <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="*"/>
@@ -619,14 +729,78 @@
                 </ScrollViewer>
             </TabItem>
 
-            <!-- TAB 4: Visuals & Subtitle Studio -->
-            <TabItem Header="🎨 Görünüm &amp; Yazı Tipi">
+            <!-- TAB 4: Visuals, Placement & PC Subtitle Bar -->
+            <TabItem Header="🎨 Görünüm &amp; Altyazı Barı">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Margin="0,15,0,15">
-                        <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,14">
+                    <StackPanel Margin="0,12,0,15">
+
+                        <!-- Placement & Quick Toggles -->
+                        <Border Background="#101520" CornerRadius="8" Padding="14" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="Yazı Tipi &amp; Tipografi" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,10"/>
-                                <Grid Margin="0,0,0,12">
+                                <TextBlock Text="📍 Altyazı Konumu &amp; Hızlı Anahtarlar" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,10"/>
+
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Margin="0,0,8,0">
+                                        <TextBlock Text="Yeri (Yerleşim Modu)" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,4"/>
+                                        <ComboBox x:Name="CmbPlacementMode" SelectedIndex="0" SelectionChanged="OnPlacementModeChanged">
+                                            <ComboBoxItem Content="İngilizce altyazının üstünü örtsün"/>
+                                            <ComboBoxItem Content="İngilizce altyazının üstünde"/>
+                                            <ComboBoxItem Content="İngilizce altyazının altında"/>
+                                            <ComboBoxItem Content="Ekranda sabit yükseklikte"/>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Margin="8,0,0,0">
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock Text="Ekran Konumu (Alttan Yükseklik %)" FontSize="11" Foreground="#8F9BB3"/>
+                                            <TextBlock x:Name="TxtFixedBottomVal" Text="%7" FontSize="11" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right"/>
+                                        </DockPanel>
+                                        <Slider x:Name="SliderFixedBottomOffset" Minimum="0" Maximum="60" Value="7" VerticalAlignment="Center" Margin="0,6,0,0" ValueChanged="OnFixedBottomOffsetChanged"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <WrapPanel>
+                                    <CheckBox x:Name="ChkOverlayVisible" Content="PC Ekranında Altyazı (Şeffaf Katman)" Foreground="#ECEFF4" IsChecked="True" Margin="0,0,18,6"
+                                              Checked="OnQuickStyleToggleChanged" Unchecked="OnQuickStyleToggleChanged"/>
+                                    <CheckBox x:Name="ChkIsBold" Content="Kalın (Bold)" Foreground="#ECEFF4" IsChecked="True" Margin="0,0,18,6"
+                                              Checked="OnQuickStyleToggleChanged" Unchecked="OnQuickStyleToggleChanged"/>
+                                    <CheckBox x:Name="ChkColorizeSpeaker" Content="Konuşmacı adı renkli" Foreground="#38BDF8" IsChecked="True" Margin="0,0,18,6"
+                                              Checked="OnQuickStyleToggleChanged" Unchecked="OnQuickStyleToggleChanged"/>
+                                    <CheckBox x:Name="ChkQuickTts" Content="Türkçe Dublaj (TTS)" Foreground="#ECEFF4" IsChecked="False" Margin="0,0,0,6"
+                                              Checked="OnQuickTtsChanged" Unchecked="OnQuickTtsChanged"/>
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Typography & Quick Color Swatches -->
+                        <Border Background="#101520" CornerRadius="8" Padding="14" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="✍️ Yazı Tipi &amp; Renk Paleti" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,10"/>
+
+                                <!-- 5 Quick Color Swatches -->
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,10" VerticalAlignment="Center">
+                                    <TextBlock Text="Hızlı Renkler:  " FontSize="11" Foreground="#8F9BB3" VerticalAlignment="Center"/>
+                                    <Button Tag="#FFFFFF" Width="24" Height="24" Margin="0,0,8,0" Background="#FFFFFF" BorderBrush="#64748B" BorderThickness="1.5" Cursor="Hand" ToolTip="Beyaz (#FFFFFF)" Click="OnColorSwatchClicked">
+                                        <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="12"/></Style></Button.Resources>
+                                    </Button>
+                                    <Button Tag="#FFE600" Width="24" Height="24" Margin="0,0,8,0" Background="#FFE600" BorderBrush="#64748B" BorderThickness="1.5" Cursor="Hand" ToolTip="Sarı (#FFE600)" Click="OnColorSwatchClicked">
+                                        <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="12"/></Style></Button.Resources>
+                                    </Button>
+                                    <Button Tag="#38BDF8" Width="24" Height="24" Margin="0,0,8,0" Background="#38BDF8" BorderBrush="#64748B" BorderThickness="1.5" Cursor="Hand" ToolTip="Camgöbeği (#38BDF8)" Click="OnColorSwatchClicked">
+                                        <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="12"/></Style></Button.Resources>
+                                    </Button>
+                                    <Button Tag="#10B981" Width="24" Height="24" Margin="0,0,8,0" Background="#10B981" BorderBrush="#64748B" BorderThickness="1.5" Cursor="Hand" ToolTip="Yeşil (#10B981)" Click="OnColorSwatchClicked">
+                                        <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="12"/></Style></Button.Resources>
+                                    </Button>
+                                    <Button Tag="#FF9F0A" Width="24" Height="24" Margin="0,0,8,0" Background="#FF9F0A" BorderBrush="#64748B" BorderThickness="1.5" Cursor="Hand" ToolTip="Turuncu (#FF9F0A)" Click="OnColorSwatchClicked">
+                                        <Button.Resources><Style TargetType="Border"><Setter Property="CornerRadius" Value="12"/></Style></Button.Resources>
+                                    </Button>
+                                </StackPanel>
+
+                                <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="*"/>
@@ -653,12 +827,12 @@
                                 </Grid>
 
                                 <TextBlock Text="Yazı Boyutu" FontSize="12" Foreground="#8F9BB3" Margin="0,0,0,4"/>
-                                <Grid Margin="0,0,0,12">
+                                <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="60"/>
                                     </Grid.ColumnDefinitions>
-                                    <Slider x:Name="SliderFontSize" Minimum="16" Maximum="46" Value="23" VerticalAlignment="Center" ValueChanged="OnFontSizeChanged"/>
+                                    <Slider x:Name="SliderFontSize" Minimum="16" Maximum="52" Value="23" VerticalAlignment="Center" ValueChanged="OnFontSizeChanged"/>
                                     <TextBlock Grid.Column="1" x:Name="TxtFontSizeVal" Text="23 pt" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                 </Grid>
 
@@ -689,28 +863,70 @@
                             </StackPanel>
                         </Border>
 
-                        <Border Background="#101520" CornerRadius="8" Padding="16" BorderBrush="#1C2433" BorderThickness="1">
+                        <!-- PC Subtitle Bar (Frame, Box Padding, Width, Opacity, Test & Position) -->
+                        <Border Background="#101520" CornerRadius="8" Padding="14" BorderBrush="#1C2433" BorderThickness="1">
                             <StackPanel>
-                                <TextBlock Text="Katman Arka Planı &amp; Yuvarlaklık" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,10"/>
-                                <TextBlock Text="Katman Saydamlığı" FontSize="12" Foreground="#8F9BB3" Margin="0,0,0,4"/>
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="60"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <Slider x:Name="SliderOpacity" Minimum="0.1" Maximum="1.0" Value="0.95" VerticalAlignment="Center" ValueChanged="OnOpacityChanged"/>
+                                    <TextBlock Text="🖼️ PC Altyazı Barı (Çerçeve &amp; Kutu Özelleştirme)" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" VerticalAlignment="Center"/>
+                                    <CheckBox Grid.Column="1" x:Name="ChkShowBorderFrame" Content="Çerçeve" Foreground="#ECEFF4" IsChecked="True" VerticalAlignment="Center" Margin="0,0,12,0"
+                                              Checked="OnQuickStyleToggleChanged" Unchecked="OnQuickStyleToggleChanged"/>
+                                    <Button Grid.Column="2" Content="🔄 Sıfırla" Padding="10,4" Background="#1C2738" Foreground="#FF9F0A" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand"
+                                            Click="OnResetBarSettingsClicked"/>
+                                </Grid>
+
+                                <TextBlock Text="Opaklık (%)" FontSize="12" Foreground="#8F9BB3" Margin="0,0,0,4"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="70"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Slider x:Name="SliderOpacity" Minimum="0.0" Maximum="1.0" Value="0.95" VerticalAlignment="Center" ValueChanged="OnOpacityChanged"/>
                                     <TextBlock Grid.Column="1" x:Name="TxtOpacityVal" Text="%95" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                 </Grid>
 
-                                <TextBlock Text="Köşe Yuvarlaklığı" FontSize="12" Foreground="#8F9BB3" Margin="0,0,0,4"/>
-                                <Grid>
+                                <TextBlock Text="Genişlik (0 = Otomatik, 20-100%)" FontSize="12" Foreground="#8F9BB3" Margin="0,0,0,4"/>
+                                <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="60"/>
+                                        <ColumnDefinition Width="70"/>
                                     </Grid.ColumnDefinitions>
-                                    <Slider x:Name="SliderCornerRadius" Minimum="0" Maximum="24" Value="8" VerticalAlignment="Center" ValueChanged="OnCornerRadiusChanged"/>
+                                    <Slider x:Name="SliderBarWidth" Minimum="0" Maximum="100" Value="0" VerticalAlignment="Center" ValueChanged="OnBarWidthChanged"/>
+                                    <TextBlock Grid.Column="1" x:Name="TxtBarWidthVal" Text="Otomatik" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
+
+                                <TextBlock Text="Yükseklik (İç Boşluk / Padding px)" FontSize="12" Foreground="#8F9BB3" Margin="0,0,0,4"/>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="70"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Slider x:Name="SliderBarPadding" Minimum="4" Maximum="60" Value="12" VerticalAlignment="Center" ValueChanged="OnBarPaddingChanged"/>
+                                    <TextBlock Grid.Column="1" x:Name="TxtBarPaddingVal" Text="12 px" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </Grid>
+
+                                <TextBlock Text="Köşe Yuvarlaklığı (px)" FontSize="12" Foreground="#8F9BB3" Margin="0,0,0,4"/>
+                                <Grid Margin="0,0,0,12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="70"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Slider x:Name="SliderCornerRadius" Minimum="0" Maximum="30" Value="8" VerticalAlignment="Center" ValueChanged="OnCornerRadiusChanged"/>
                                     <TextBlock Grid.Column="1" x:Name="TxtCornerRadiusVal" Text="8 px" FontWeight="Bold" Foreground="#00E5FF" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                                 </Grid>
+
+                                <StackPanel Orientation="Horizontal">
+                                    <Button Content="🧪 Ekrana Test Gönder" Padding="14,8" Margin="0,0,10,0"
+                                            Background="#00E5FF" Foreground="#0A0E17" FontWeight="Bold" BorderThickness="0" Cursor="Hand"
+                                            Click="OnSendTestSubtitleClicked"/>
+                                    <Button Content="🖐️ Altyazıyı Konumlandır" Padding="14,8"
+                                            Background="#1C2738" Foreground="#00E5FF" FontWeight="Bold" BorderThickness="0" Cursor="Hand"
+                                            Click="OnToggleInteractiveOverlayClicked"/>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -818,12 +1034,18 @@
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
                         <TextBox x:Name="TxtLogSearch" Text="" ToolTip="Günlük içinde ara..." TextChanged="OnLogSearchChanged"/>
-                        <Button Grid.Column="1" Content="📋 Metinleri Kopyala" Margin="8,0,0,0" Padding="12,6"
-                                Background="#1C2738" Foreground="#00E5FF" BorderThickness="0" Click="OnCopyLogClicked"/>
-                        <Button Grid.Column="2" Content="🗑️ Günlüğü Temizle" Margin="8,0,0,0" Padding="12,6"
-                                Background="#1C2738" Foreground="#FF5252" BorderThickness="0" Click="OnClearLogClicked"/>
+                        <Button Grid.Column="1" Content="📄 TXT İndir" Margin="8,0,0,0" Padding="12,6"
+                                Background="#1C2738" Foreground="#10B981" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" Click="OnExportTxtLogClicked"/>
+                        <Button Grid.Column="2" Content="📋 JSON İndir" Margin="8,0,0,0" Padding="12,6"
+                                Background="#1C2738" Foreground="#38BDF8" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" Click="OnExportJsonLogClicked"/>
+                        <Button Grid.Column="3" Content="📋 Kopyala" Margin="8,0,0,0" Padding="12,6"
+                                Background="#1C2738" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand" Click="OnCopyLogClicked"/>
+                        <Button Grid.Column="4" Content="🗑️ Temizle" Margin="8,0,0,0" Padding="12,6"
+                                Background="#1C2738" Foreground="#FF5252" BorderThickness="0" Cursor="Hand" Click="OnClearLogClicked"/>
                     </Grid>
 
                     <ListBox Grid.Row="1" x:Name="LstTranslationLog" Background="#101520" BorderBrush="#1C2433" BorderThickness="1"

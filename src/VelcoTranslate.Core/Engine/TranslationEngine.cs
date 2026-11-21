@@ -284,6 +284,13 @@ public class TranslationEngine : IDisposable
                     continue;
                 }
 
+                // Ignore controller/HUD button prompts so they never overwrite active subtitles
+                if (OcrNoiseFilter.IsHudNoise(cleaned))
+                {
+                    await Task.Delay(LoopDelayMs, ct);
+                    continue;
+                }
+
                 consecutiveEmptyOcr = 0;
 
                 // If identical to what we already emitted, extend display time and continue
@@ -349,17 +356,21 @@ public class TranslationEngine : IDisposable
 
             if (result.IsSuccess && !activeCts.IsCancellationRequested)
             {
+                string finalTranslated = string.Equals(CurrentProfile.TargetLanguage, "tr", StringComparison.OrdinalIgnoreCase)
+                    ? TurkishPostEdit.Apply(result.OriginalText, result.TranslatedText)
+                    : result.TranslatedText;
+
                 _hasActiveTranslation = true;
                 _lastOcrBounds = ocrBounds;
-                ExtendDisplayDuration(result.TranslatedText);
+                ExtendDisplayDuration(finalTranslated);
 
-                SubtitleTranslated?.Invoke(result.OriginalText, result.TranslatedText, result.IsFromCache);
-                SubtitleTranslatedWithBounds?.Invoke(result.OriginalText, result.TranslatedText, result.IsFromCache, ocrBounds);
+                SubtitleTranslated?.Invoke(result.OriginalText, finalTranslated, result.IsFromCache);
+                SubtitleTranslatedWithBounds?.Invoke(result.OriginalText, finalTranslated, result.IsFromCache, ocrBounds);
                 LatencyUpdated?.Invoke(ocrMs, swTrans.ElapsedMilliseconds, result.IsFromCache);
 
                 if (CurrentProfile.TtsEnabled)
                 {
-                    _ = _ttsService.SpeakAsync(result.TranslatedText, ct);
+                    _ = _ttsService.SpeakAsync(finalTranslated, ct);
                 }
             }
         }

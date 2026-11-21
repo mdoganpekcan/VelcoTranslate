@@ -6,11 +6,14 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using VelcoTranslate.App.Views;
 using VelcoTranslate.Core.Engine;
 using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
+using VelcoTranslate.Core.Vision;
 
 namespace VelcoTranslate.App;
 
@@ -25,13 +28,17 @@ public partial class MainWindow : Window
     private const uint VK_F10 = 0x79;
 
     private readonly TranslationEngine _engine = new();
+    private readonly ScreenCaptureService _previewCaptureService = new();
+    private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private SubtitleOverlayWindow? _overlay;
     private HwndSource? _hwndSource;
     private readonly ObservableCollection<TranslationItemViewModel> _logItems = new();
     private readonly ObservableCollection<TranslationItemViewModel> _filteredLogItems = new();
     private readonly List<GameProfile> _profiles = new();
+    private readonly List<MonitorInfo> _monitors = new();
     private readonly List<WindowInfo> _windows = new();
     private bool _isInteractiveOverlayMode;
+    private bool _isUpdatingUi;
 
     public record TranslationItemViewModel(string OriginalText, string TranslatedText);
     public record GlossaryItem(string Key, string Value);
@@ -110,9 +117,23 @@ public partial class MainWindow : Window
 
     private void RefreshGameWindows()
     {
+        _monitors.Clear();
         _windows.Clear();
         CmbGameWindows.Items.Clear();
-        CmbGameWindows.Items.Add("🖥️ Tüm Ekran (Desktop / Tam Ekran)");
+
+        try
+        {
+            _monitors.AddRange(WindowHelper.GetMonitors());
+            foreach (var mon in _monitors)
+            {
+                CmbGameWindows.Items.Add(mon.DisplayLabel);
+            }
+        }
+        catch
+        {
+            _monitors.Add(new MonitorInfo(0, "DISPLAY1", true, 0, 0, 1920, 1080));
+            CmbGameWindows.Items.Add(_monitors[0].DisplayLabel);
+        }
 
         try
         {
@@ -141,6 +162,9 @@ public partial class MainWindow : Window
                 try
                 {
                     _overlay?.UpdateText(trans, fromCache, orig, ocrBounds);
+
+                    if (TxtLastOriginal != null) TxtLastOriginal.Text = orig;
+                    if (TxtLastTranslated != null) TxtLastTranslated.Text = trans;
 
                     var item = new TranslationItemViewModel(orig, trans);
                     if (_logItems.Count > 200) _logItems.RemoveAt(0);
@@ -230,7 +254,7 @@ public partial class MainWindow : Window
     private void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         _overlay = new SubtitleOverlayWindow();
-        _overlay.ApplyProfile(_engine.CurrentProfile);
+        ApplyProfileToOverlay();
 
         nint hwnd = new WindowInteropHelper(this).Handle;
         _hwndSource = HwndSource.FromHwnd(hwnd);
@@ -242,6 +266,17 @@ public partial class MainWindow : Window
 
         ScanPatches();
         UpdatePatchStats();
+
+        _previewTimer.Tick += (_, _) =>
+        {
+            if (IsVisible && WindowState != WindowState.Minimized && MainTabControl?.SelectedIndex == 0)
+            {
+                CaptureLivePreview();
+            }
+        };
+        _previewTimer.Start();
+        CaptureLivePreview();
+        UpdatePreviewRoiBox();
     }
 
     private nint HwndHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
@@ -284,6 +319,33 @@ public partial class MainWindow : Window
         RefreshGameWindows();
     }
 
+    private SubtitleRegion GetTargetScreenBounds()
+    {
+        if (_engine.TargetWindowHwnd != 0)
+        {
+            var rect = WindowHelper.GetActualWindowRect(_engine.TargetWindowHwnd);
+            if (rect.Width > 100 && rect.Height > 100)
+            {
+                return new SubtitleRegion(rect.Left, rect.Top, rect.Width, rect.Height);
+            }
+        }
+
+        int monIdx = _engine.CurrentProfile.SelectedMonitorIndex;
+        if (monIdx >= 0 && monIdx < _monitors.Count)
+        {
+            var m = _monitors[monIdx];
+            return new SubtitleRegion(m.Left, m.Top, m.Width, m.Height);
+        }
+
+        return new SubtitleRegion(0, 0, 1920, 1080);
+    }
+
+    private void ApplyProfileToOverlay()
+    {
+        if (_overlay == null || _engine?.CurrentProfile == null) return;
+        _overlay.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion(), GetTargetScreenBounds());
+    }
+
     private SubtitleRegion ComputeEffectiveRegion()
     {
         var region = _engine.CurrentProfile.Region;
@@ -304,6 +366,187 @@ public partial class MainWindow : Window
         return region;
     }
 
+    private void CaptureLivePreview()
+    {
+        try
+        {
+            var bounds = GetTargetScreenBounds();
+            if (!bounds.IsValid) return;
+
+            if (TxtPreviewResolution != null)
+            {
+                TxtPreviewResolution.Text = $"  ({bounds.Width}x{bounds.Height})";
+            }
+
+            var bgra = _previewCaptureService.CaptureRegionBgra(bounds, out int w, out int h);
+            if (bgra == null || w <= 0 || h <= 0) return;
+
+            var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, bgra, w * 4);
+            bmp.Freeze();
+            if (ImgLivePreview != null)
+            {
+                ImgLivePreview.Source = bmp;
+            }
+        }
+        catch
+        {
+            // Ignore transient capture errors
+        }
+    }
+
+    private void UpdatePreviewRoiBox()
+    {
+        if (PreviewOverlayCanvas == null || PreviewRoiBox == null || _engine?.CurrentProfile == null) return;
+
+        double cw = PreviewOverlayCanvas.ActualWidth;
+        double ch = PreviewOverlayCanvas.ActualHeight;
+        if (cw <= 1 || ch <= 1) return;
+
+        var p = _engine.CurrentProfile;
+        double left = Math.Clamp(p.RoiLeftPercent / 100.0, 0.0, 0.98) * cw;
+        double right = Math.Clamp(p.RoiRightPercent / 100.0, 0.02, 1.0) * cw;
+        double top = Math.Clamp(p.RoiTopPercent / 100.0, 0.0, 0.98) * ch;
+        double bottom = Math.Clamp(p.RoiBottomPercent / 100.0, 0.02, 1.0) * ch;
+
+        Canvas.SetLeft(PreviewRoiBox, left);
+        Canvas.SetTop(PreviewRoiBox, top);
+        PreviewRoiBox.Width = Math.Max(20.0, right - left);
+        PreviewRoiBox.Height = Math.Max(14.0, bottom - top);
+    }
+
+    private void ApplyNormalizedPercentToPixelRegion()
+    {
+        if (_engine?.CurrentProfile == null) return;
+
+        var p = _engine.CurrentProfile;
+        var bounds = GetTargetScreenBounds();
+
+        int relX = (int)Math.Round(bounds.Width * (p.RoiLeftPercent / 100.0));
+        int relY = (int)Math.Round(bounds.Height * (p.RoiTopPercent / 100.0));
+        int w = Math.Max(40, (int)Math.Round(bounds.Width * ((p.RoiRightPercent - p.RoiLeftPercent) / 100.0)));
+        int h = Math.Max(24, (int)Math.Round(bounds.Height * ((p.RoiBottomPercent - p.RoiTopPercent) / 100.0)));
+
+        // When targeting a monitor directly (TargetWindowHwnd == 0), include monitor origin
+        int finalX = _engine.TargetWindowHwnd != 0 ? relX : bounds.X + relX;
+        int finalY = _engine.TargetWindowHwnd != 0 ? relY : bounds.Y + relY;
+
+        p.Region = new SubtitleRegion(finalX, finalY, w, h);
+
+        if (TxtRoiX != null) TxtRoiX.Text = finalX.ToString();
+        if (TxtRoiY != null) TxtRoiY.Text = finalY.ToString();
+        if (TxtRoiW != null) TxtRoiW.Text = w.ToString();
+        if (TxtRoiH != null) TxtRoiH.Text = h.ToString();
+
+        UpdatePreviewRoiBox();
+        ApplyProfileToOverlay();
+    }
+
+    private void HighlightPresetButton(RoiPreset activePreset)
+    {
+        var buttons = new (Button? Btn, RoiPreset Preset)[]
+        {
+            (BtnPresetAuto, RoiPreset.Auto),
+            (BtnPresetBottomCenter, RoiPreset.BottomCenter),
+            (BtnPresetWideBottom, RoiPreset.WideBottom),
+            (BtnPresetBottomHalf, RoiPreset.BottomHalf),
+            (BtnPresetTopObjectives, RoiPreset.TopObjectives),
+            (BtnPresetCustom, RoiPreset.Custom)
+        };
+
+        var activeBg = new SolidColorBrush(Color.FromRgb(0, 229, 255));
+        var activeFg = new SolidColorBrush(Color.FromRgb(10, 14, 23));
+        var normalBg = new SolidColorBrush(Color.FromRgb(28, 39, 56));
+        var normalFg = new SolidColorBrush(Color.FromRgb(236, 239, 244));
+
+        foreach (var (btn, preset) in buttons)
+        {
+            if (btn == null) continue;
+            bool isSelected = preset == activePreset;
+            btn.Background = isSelected ? activeBg : normalBg;
+            btn.Foreground = isSelected ? activeFg : normalFg;
+            btn.FontWeight = isSelected ? FontWeights.Bold : FontWeights.SemiBold;
+        }
+    }
+
+    private void OnPresetClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string tag || _engine?.CurrentProfile == null) return;
+        if (!Enum.TryParse<RoiPreset>(tag, out var preset)) return;
+
+        _engine.CurrentProfile.ActivePreset = preset;
+        HighlightPresetButton(preset);
+
+        if (preset != RoiPreset.Custom)
+        {
+            var (top, bottom, left, right) = RoiPresetBounds.GetNormalizedBounds(preset);
+            _isUpdatingUi = true;
+            try
+            {
+                _engine.CurrentProfile.RoiTopPercent = Math.Round(top * 100.0);
+                _engine.CurrentProfile.RoiBottomPercent = Math.Round(bottom * 100.0);
+                _engine.CurrentProfile.RoiLeftPercent = Math.Round(left * 100.0);
+                _engine.CurrentProfile.RoiRightPercent = Math.Round(right * 100.0);
+
+                if (SliderRoiTop != null) SliderRoiTop.Value = _engine.CurrentProfile.RoiTopPercent;
+                if (SliderRoiBottom != null) SliderRoiBottom.Value = _engine.CurrentProfile.RoiBottomPercent;
+                if (SliderRoiLeft != null) SliderRoiLeft.Value = _engine.CurrentProfile.RoiLeftPercent;
+                if (SliderRoiRight != null) SliderRoiRight.Value = _engine.CurrentProfile.RoiRightPercent;
+
+                UpdateRoiPercentLabels();
+            }
+            finally
+            {
+                _isUpdatingUi = false;
+            }
+        }
+
+        ApplyNormalizedPercentToPixelRegion();
+    }
+
+    private void UpdateRoiPercentLabels()
+    {
+        if (_engine?.CurrentProfile == null) return;
+        if (TxtRoiTopVal != null) TxtRoiTopVal.Text = $"%{(int)_engine.CurrentProfile.RoiTopPercent}";
+        if (TxtRoiBottomVal != null) TxtRoiBottomVal.Text = $"%{(int)_engine.CurrentProfile.RoiBottomPercent}";
+        if (TxtRoiLeftVal != null) TxtRoiLeftVal.Text = $"%{(int)_engine.CurrentProfile.RoiLeftPercent}";
+        if (TxtRoiRightVal != null) TxtRoiRightVal.Text = $"%{(int)_engine.CurrentProfile.RoiRightPercent}";
+    }
+
+    private void OnRoiPercentSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+        if (SliderRoiTop == null || SliderRoiBottom == null || SliderRoiLeft == null || SliderRoiRight == null) return;
+
+        double top = SliderRoiTop.Value;
+        double bottom = SliderRoiBottom.Value;
+        double left = SliderRoiLeft.Value;
+        double right = SliderRoiRight.Value;
+
+        if (top >= bottom - 3.0) bottom = Math.Min(100.0, top + 3.0);
+        if (left >= right - 5.0) right = Math.Min(100.0, left + 5.0);
+
+        _engine.CurrentProfile.RoiTopPercent = top;
+        _engine.CurrentProfile.RoiBottomPercent = bottom;
+        _engine.CurrentProfile.RoiLeftPercent = left;
+        _engine.CurrentProfile.RoiRightPercent = right;
+        _engine.CurrentProfile.ActivePreset = RoiPreset.Custom;
+
+        UpdateRoiPercentLabels();
+        HighlightPresetButton(RoiPreset.Custom);
+        ApplyNormalizedPercentToPixelRegion();
+    }
+
+    private void OnRefreshPreviewClicked(object sender, RoutedEventArgs e)
+    {
+        CaptureLivePreview();
+        UpdatePreviewRoiBox();
+    }
+
+    private void OnPreviewCanvasSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        UpdatePreviewRoiBox();
+    }
+
     private void OnMaskModeChanged(object sender, RoutedEventArgs e)
     {
         if (_engine?.CurrentProfile == null || ChkMaskMode == null) return;
@@ -319,28 +562,35 @@ public partial class MainWindow : Window
             _engine.CurrentProfile.Region = new SubtitleRegion(rx, ry, rw, rh);
         }
 
-        _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
+        ApplyProfileToOverlay();
     }
 
     private void OnGameWindowSelected(object sender, SelectionChangedEventArgs e)
     {
         int idx = CmbGameWindows.SelectedIndex;
-        if (idx <= 0)
+        if (idx < 0) return;
+
+        if (idx < _monitors.Count)
         {
             _engine.TargetWindowHwnd = 0;
+            _engine.CurrentProfile.SelectedMonitorIndex = idx;
+            _engine.CurrentProfile.TargetWindowTitle = _monitors[idx].DisplayLabel;
+            _engine.CurrentProfile.TargetProcessName = "Monitor";
         }
-        else if (idx - 1 < _windows.Count)
+        else
         {
-            var win = _windows[idx - 1];
-            _engine.TargetWindowHwnd = win.Hwnd;
-            _engine.CurrentProfile.TargetWindowTitle = win.Title;
-            _engine.CurrentProfile.TargetProcessName = win.ProcessName;
+            int winIdx = idx - _monitors.Count;
+            if (winIdx >= 0 && winIdx < _windows.Count)
+            {
+                var win = _windows[winIdx];
+                _engine.TargetWindowHwnd = win.Hwnd;
+                _engine.CurrentProfile.TargetWindowTitle = win.Title;
+                _engine.CurrentProfile.TargetProcessName = win.ProcessName;
+            }
         }
 
-        if (_engine.CurrentProfile.MaskModeEnabled)
-        {
-            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
-        }
+        CaptureLivePreview();
+        ApplyNormalizedPercentToPixelRegion();
     }
 
     private void OnSelectRoiClicked(object sender, RoutedEventArgs e)
@@ -356,7 +606,40 @@ public partial class MainWindow : Window
                 TxtRoiH.Text = region.Height.ToString();
 
                 _engine.CurrentProfile.Region = region;
-                _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
+                _engine.CurrentProfile.ActivePreset = RoiPreset.Custom;
+
+                // Sync normalized percentages from drawn pixel region
+                var bounds = GetTargetScreenBounds();
+                if (bounds.Width > 0 && bounds.Height > 0)
+                {
+                    _isUpdatingUi = true;
+                    try
+                    {
+                        double relLeft = Math.Clamp((double)(region.X - bounds.X) / bounds.Width * 100.0, 0.0, 95.0);
+                        double relTop = Math.Clamp((double)(region.Y - bounds.Y) / bounds.Height * 100.0, 0.0, 95.0);
+                        double relRight = Math.Clamp(relLeft + ((double)region.Width / bounds.Width * 100.0), relLeft + 5.0, 100.0);
+                        double relBottom = Math.Clamp(relTop + ((double)region.Height / bounds.Height * 100.0), relTop + 3.0, 100.0);
+
+                        _engine.CurrentProfile.RoiLeftPercent = relLeft;
+                        _engine.CurrentProfile.RoiTopPercent = relTop;
+                        _engine.CurrentProfile.RoiRightPercent = relRight;
+                        _engine.CurrentProfile.RoiBottomPercent = relBottom;
+
+                        if (SliderRoiLeft != null) SliderRoiLeft.Value = relLeft;
+                        if (SliderRoiTop != null) SliderRoiTop.Value = relTop;
+                        if (SliderRoiRight != null) SliderRoiRight.Value = relRight;
+                        if (SliderRoiBottom != null) SliderRoiBottom.Value = relBottom;
+                        UpdateRoiPercentLabels();
+                    }
+                    finally
+                    {
+                        _isUpdatingUi = false;
+                    }
+                }
+
+                HighlightPresetButton(RoiPreset.Custom);
+                UpdatePreviewRoiBox();
+                ApplyProfileToOverlay();
             });
         };
         selector.ShowDialog();
@@ -605,13 +888,21 @@ public partial class MainWindow : Window
         _engine.CurrentProfile.TextStrokeThickness = SliderStroke.Value;
         _engine.CurrentProfile.OverlayOpacity = SliderOpacity.Value;
         _engine.CurrentProfile.OverlayCornerRadius = SliderCornerRadius.Value;
+        _engine.CurrentProfile.PlacementMode = (SubtitlePlacement)Math.Clamp(CmbPlacementMode?.SelectedIndex ?? 0, 0, 3);
+        _engine.CurrentProfile.FixedBottomOffsetPercent = SliderFixedBottomOffset?.Value ?? 7.0;
+        _engine.CurrentProfile.OverlayVisible = ChkOverlayVisible?.IsChecked ?? true;
+        _engine.CurrentProfile.IsBold = ChkIsBold?.IsChecked ?? true;
+        _engine.CurrentProfile.ColorizeSpeakerName = ChkColorizeSpeaker?.IsChecked ?? true;
+        _engine.CurrentProfile.ShowBorderFrame = ChkShowBorderFrame?.IsChecked ?? true;
+        _engine.CurrentProfile.BarWidthPercent = (int)(SliderBarWidth?.Value ?? 0);
+        _engine.CurrentProfile.BarPaddingPx = (int)(SliderBarPadding?.Value ?? 12);
 
         _engine.CurrentProfile.TtsEnabled = ChkTtsEnabled.IsChecked ?? false;
         _engine.CurrentProfile.TtsVolume = SliderTtsVolume.Value / 100.0;
         _engine.TtsService.IsEnabled = _engine.CurrentProfile.TtsEnabled;
         _engine.TtsService.Volume = _engine.CurrentProfile.TtsVolume;
 
-        _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
+        ApplyProfileToOverlay();
     }
 
     private void OnProfileChanged(object sender, SelectionChangedEventArgs e)
@@ -667,18 +958,44 @@ public partial class MainWindow : Window
                 if (RbProviderGemini != null) RbProviderGemini.IsChecked = true;
             }
 
-            SliderFontSize.Value = p.FontSize;
-            TxtTextColor.Text = p.TextColor;
-            TxtStrokeColor.Text = p.TextStrokeColor;
-            SliderStroke.Value = p.TextStrokeThickness;
-            SliderOpacity.Value = p.OverlayOpacity;
-            SliderCornerRadius.Value = p.OverlayCornerRadius;
+            _isUpdatingUi = true;
+            try
+            {
+                SliderFontSize.Value = p.FontSize;
+                TxtTextColor.Text = p.TextColor;
+                TxtStrokeColor.Text = p.TextStrokeColor;
+                SliderStroke.Value = p.TextStrokeThickness;
+                SliderOpacity.Value = p.OverlayOpacity;
+                SliderCornerRadius.Value = p.OverlayCornerRadius;
 
-            ChkTtsEnabled.IsChecked = p.TtsEnabled;
-            SliderTtsVolume.Value = p.TtsVolume * 100.0;
+                if (CmbPlacementMode != null) CmbPlacementMode.SelectedIndex = (int)p.PlacementMode;
+                if (SliderFixedBottomOffset != null) SliderFixedBottomOffset.Value = p.FixedBottomOffsetPercent;
+                if (ChkOverlayVisible != null) ChkOverlayVisible.IsChecked = p.OverlayVisible;
+                if (ChkIsBold != null) ChkIsBold.IsChecked = p.IsBold;
+                if (ChkColorizeSpeaker != null) ChkColorizeSpeaker.IsChecked = p.ColorizeSpeakerName;
+                if (ChkShowBorderFrame != null) ChkShowBorderFrame.IsChecked = p.ShowBorderFrame;
+                if (SliderBarWidth != null) SliderBarWidth.Value = p.BarWidthPercent;
+                if (SliderBarPadding != null) SliderBarPadding.Value = p.BarPaddingPx;
+                if (ChkQuickTts != null) ChkQuickTts.IsChecked = p.TtsEnabled;
+
+                if (SliderRoiTop != null) SliderRoiTop.Value = p.RoiTopPercent;
+                if (SliderRoiBottom != null) SliderRoiBottom.Value = p.RoiBottomPercent;
+                if (SliderRoiLeft != null) SliderRoiLeft.Value = p.RoiLeftPercent;
+                if (SliderRoiRight != null) SliderRoiRight.Value = p.RoiRightPercent;
+                UpdateRoiPercentLabels();
+                HighlightPresetButton(p.ActivePreset);
+
+                ChkTtsEnabled.IsChecked = p.TtsEnabled;
+                SliderTtsVolume.Value = p.TtsVolume * 100.0;
+            }
+            finally
+            {
+                _isUpdatingUi = false;
+            }
 
             RefreshGlossaryUi();
-            _overlay?.ApplyProfile(p, ComputeEffectiveRegion());
+            UpdatePreviewRoiBox();
+            ApplyProfileToOverlay();
         }
     }
 
@@ -798,7 +1115,7 @@ public partial class MainWindow : Window
         if (CmbFontFamily.SelectedItem is ComboBoxItem item && _engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.FontFamilyName = item.Content.ToString() ?? "Segoe UI";
-            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
+            ApplyProfileToOverlay();
         }
     }
 
@@ -807,7 +1124,7 @@ public partial class MainWindow : Window
         if (CmbFontWeight.SelectedItem is ComboBoxItem item && _engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.FontWeightName = item.Content.ToString() ?? "SemiBold";
-            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
+            ApplyProfileToOverlay();
         }
     }
 
@@ -817,7 +1134,7 @@ public partial class MainWindow : Window
         if (_engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.FontSize = e.NewValue;
-            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
+            ApplyProfileToOverlay();
         }
     }
 
@@ -827,7 +1144,7 @@ public partial class MainWindow : Window
         if (_engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.TextStrokeThickness = e.NewValue;
-            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
+            ApplyProfileToOverlay();
         }
     }
 
@@ -837,7 +1154,7 @@ public partial class MainWindow : Window
         if (_engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.OverlayOpacity = e.NewValue;
-            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
+            ApplyProfileToOverlay();
         }
     }
 
@@ -847,7 +1164,7 @@ public partial class MainWindow : Window
         if (_engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.OverlayCornerRadius = e.NewValue;
-            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
+            ApplyProfileToOverlay();
         }
     }
 
@@ -866,7 +1183,7 @@ public partial class MainWindow : Window
         {
             _engine.CurrentProfile.TextColor = TxtTextColor.Text.Trim();
             _engine.CurrentProfile.TextStrokeColor = TxtStrokeColor.Text.Trim();
-            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
+            ApplyProfileToOverlay();
         }
     }
 
@@ -883,6 +1200,183 @@ public partial class MainWindow : Window
             {
                 _filteredLogItems.Add(item);
             }
+        }
+    }
+
+    private void OnPlacementModeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingUi || _engine?.CurrentProfile == null || CmbPlacementMode == null) return;
+        _engine.CurrentProfile.PlacementMode = (SubtitlePlacement)Math.Clamp(CmbPlacementMode.SelectedIndex, 0, 3);
+        ApplyProfileToOverlay();
+    }
+
+    private void OnFixedBottomOffsetChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (TxtFixedBottomVal != null) TxtFixedBottomVal.Text = $"%{(int)e.NewValue}";
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+        _engine.CurrentProfile.FixedBottomOffsetPercent = e.NewValue;
+        ApplyProfileToOverlay();
+    }
+
+    private void OnQuickStyleToggleChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+        if (ChkOverlayVisible != null) _engine.CurrentProfile.OverlayVisible = ChkOverlayVisible.IsChecked ?? true;
+        if (ChkIsBold != null) _engine.CurrentProfile.IsBold = ChkIsBold.IsChecked ?? true;
+        if (ChkColorizeSpeaker != null) _engine.CurrentProfile.ColorizeSpeakerName = ChkColorizeSpeaker.IsChecked ?? true;
+        if (ChkShowBorderFrame != null) _engine.CurrentProfile.ShowBorderFrame = ChkShowBorderFrame.IsChecked ?? true;
+
+        if (_engine.CurrentProfile.OverlayVisible)
+        {
+            ApplyProfileToOverlay();
+            if (_engine.IsRunning) _overlay?.Show();
+        }
+        else
+        {
+            _overlay?.Hide();
+        }
+    }
+
+    private void OnQuickTtsChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || _engine?.CurrentProfile == null || ChkQuickTts == null) return;
+        bool enabled = ChkQuickTts.IsChecked ?? false;
+        _engine.CurrentProfile.TtsEnabled = enabled;
+        _engine.TtsService.IsEnabled = enabled;
+        if (ChkTtsEnabled != null) ChkTtsEnabled.IsChecked = enabled;
+    }
+
+    private void OnColorSwatchClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button btn || btn.Tag is not string hex || _engine?.CurrentProfile == null) return;
+        _engine.CurrentProfile.TextColor = hex;
+        if (TxtTextColor != null) TxtTextColor.Text = hex;
+        ApplyProfileToOverlay();
+    }
+
+    private void OnBarWidthChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        int val = (int)e.NewValue;
+        if (val > 0 && val < 20) val = 0;
+        if (TxtBarWidthVal != null) TxtBarWidthVal.Text = val == 0 ? "Otomatik" : $"%{val}";
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+        _engine.CurrentProfile.BarWidthPercent = val;
+        ApplyProfileToOverlay();
+    }
+
+    private void OnBarPaddingChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        int val = (int)e.NewValue;
+        if (TxtBarPaddingVal != null) TxtBarPaddingVal.Text = $"{val} px";
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+        _engine.CurrentProfile.BarPaddingPx = val;
+        ApplyProfileToOverlay();
+    }
+
+    private void OnResetBarSettingsClicked(object sender, RoutedEventArgs e)
+    {
+        if (_engine?.CurrentProfile == null) return;
+        var p = _engine.CurrentProfile;
+        _isUpdatingUi = true;
+        try
+        {
+            p.PlacementMode = SubtitlePlacement.Cover;
+            p.FixedBottomOffsetPercent = 7.0;
+            p.OverlayVisible = true;
+            p.IsBold = true;
+            p.ColorizeSpeakerName = true;
+            p.ShowBorderFrame = true;
+            p.OverlayOpacity = 0.95;
+            p.BarWidthPercent = 0;
+            p.BarPaddingPx = 12;
+            p.OverlayCornerRadius = 8.0;
+            p.FontSize = 23.0;
+            p.TextColor = "#FFFFFF";
+            p.TextStrokeColor = "#000000";
+            p.TextStrokeThickness = 2.0;
+
+            if (CmbPlacementMode != null) CmbPlacementMode.SelectedIndex = 0;
+            if (SliderFixedBottomOffset != null) SliderFixedBottomOffset.Value = 7.0;
+            if (ChkOverlayVisible != null) ChkOverlayVisible.IsChecked = true;
+            if (ChkIsBold != null) ChkIsBold.IsChecked = true;
+            if (ChkColorizeSpeaker != null) ChkColorizeSpeaker.IsChecked = true;
+            if (ChkShowBorderFrame != null) ChkShowBorderFrame.IsChecked = true;
+            if (SliderOpacity != null) SliderOpacity.Value = 0.95;
+            if (SliderBarWidth != null) SliderBarWidth.Value = 0;
+            if (SliderBarPadding != null) SliderBarPadding.Value = 12;
+            if (SliderCornerRadius != null) SliderCornerRadius.Value = 8.0;
+            if (SliderFontSize != null) SliderFontSize.Value = 23.0;
+            if (TxtTextColor != null) TxtTextColor.Text = "#FFFFFF";
+            if (TxtStrokeColor != null) TxtStrokeColor.Text = "#000000";
+            if (SliderStroke != null) SliderStroke.Value = 2.0;
+            if (TxtBarWidthVal != null) TxtBarWidthVal.Text = "Otomatik";
+            if (TxtBarPaddingVal != null) TxtBarPaddingVal.Text = "12 px";
+            if (TxtOpacityVal != null) TxtOpacityVal.Text = "%95";
+            if (TxtCornerRadiusVal != null) TxtCornerRadiusVal.Text = "8 px";
+            if (TxtFontSizeVal != null) TxtFontSizeVal.Text = "23 pt";
+            if (TxtFixedBottomVal != null) TxtFixedBottomVal.Text = "%7";
+        }
+        finally
+        {
+            _isUpdatingUi = false;
+        }
+
+        ApplyProfileToOverlay();
+    }
+
+    private void OnSendTestSubtitleClicked(object sender, RoutedEventArgs e)
+    {
+        if (_overlay == null || _engine?.CurrentProfile == null) return;
+        _engine.CurrentProfile.OverlayVisible = true;
+        if (ChkOverlayVisible != null) ChkOverlayVisible.IsChecked = true;
+
+        ApplyProfileToOverlay();
+        _overlay.Show();
+        const string orig = "Jason: Hello, this is a test subtitle — the bar will look like this.";
+        const string trans = "Jason: Merhaba, bu bir test altyazısı — çerçeve böyle görünecek.";
+        _overlay.UpdateText(trans, isFromCache: false, originalText: orig, ocrBounds: null);
+
+        if (TxtLastOriginal != null) TxtLastOriginal.Text = orig;
+        if (TxtLastTranslated != null) TxtLastTranslated.Text = trans;
+    }
+
+    private void OnExportTxtLogClicked(object sender, RoutedEventArgs e)
+    {
+        var sfd = new SaveFileDialog
+        {
+            Title = "Çeviri Günlüğünü TXT Olarak Kaydet",
+            Filter = "Metin Dosyası (*.txt)|*.txt",
+            FileName = $"VelcoTranslate-Gecmis-{DateTime.Now:yyyyMMdd-HHmm}.txt"
+        };
+
+        if (sfd.ShowDialog() == true)
+        {
+            var sb = new System.Text.StringBuilder();
+            foreach (var item in _filteredLogItems)
+            {
+                sb.AppendLine($"EN: {item.OriginalText}");
+                sb.AppendLine($"TR: {item.TranslatedText}");
+                sb.AppendLine();
+            }
+            File.WriteAllText(sfd.FileName, sb.ToString());
+            MessageBox.Show("Çeviri günlüğü TXT olarak kaydedildi!", "VelcoTranslate", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private void OnExportJsonLogClicked(object sender, RoutedEventArgs e)
+    {
+        var sfd = new SaveFileDialog
+        {
+            Title = "Çeviri Günlüğünü JSON Olarak Kaydet",
+            Filter = "JSON Dosyası (*.json)|*.json",
+            FileName = $"VelcoTranslate-Gecmis-{DateTime.Now:yyyyMMdd-HHmm}.json"
+        };
+
+        if (sfd.ShowDialog() == true)
+        {
+            string json = JsonSerializer.Serialize(_filteredLogItems, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(sfd.FileName, json);
+            MessageBox.Show("Çeviri günlüğü JSON olarak kaydedildi!", "VelcoTranslate", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 
@@ -909,6 +1403,8 @@ public partial class MainWindow : Window
 
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        _previewTimer.Stop();
+
         nint hwnd = new WindowInteropHelper(this).Handle;
         NativeMethods.UnregisterHotKey(hwnd, HOTKEY_ID_F8);
         NativeMethods.UnregisterHotKey(hwnd, HOTKEY_ID_F9);

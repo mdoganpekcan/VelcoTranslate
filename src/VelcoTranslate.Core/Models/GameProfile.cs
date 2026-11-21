@@ -1,16 +1,57 @@
 namespace VelcoTranslate.Core.Models;
 
+public enum RoiPreset
+{
+    Auto = 0,
+    BottomCenter = 1,
+    WideBottom = 2,
+    BottomHalf = 3,
+    TopObjectives = 4,
+    Custom = 5
+}
+
+public enum SubtitlePlacement
+{
+    Cover = 0,
+    Above = 1,
+    Below = 2,
+    Fixed = 3
+}
+
+public static class RoiPresetBounds
+{
+    /// <summary>
+    /// Returns normalized (Top, Bottom, Left, Right) fractions in [0..1] for each ROI preset.
+    /// </summary>
+    public static (double Top, double Bottom, double Left, double Right) GetNormalizedBounds(RoiPreset preset) => preset switch
+    {
+        RoiPreset.Auto => (0.72, 0.90, 0.12, 0.88),
+        RoiPreset.BottomCenter => (0.72, 0.85, 0.16, 0.84),
+        RoiPreset.WideBottom => (0.65, 0.94, 0.08, 0.92),
+        RoiPreset.BottomHalf => (0.50, 0.98, 0.02, 0.98),
+        RoiPreset.TopObjectives => (0.03, 0.22, 0.08, 0.92),
+        _ => (0.72, 0.85, 0.16, 0.84)
+    };
+}
+
 public class GameProfile
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
     public string GameName { get; set; } = "Genel Oyun";
 
-    // Target Window Tracking
+    // Target Window & Multi-Monitor Tracking
     public string TargetWindowTitle { get; set; } = "Tüm Ekran (Desktop)";
     public string TargetProcessName { get; set; } = "All";
     public bool TrackWindowPosition { get; set; } = true;
+    public int SelectedMonitorIndex { get; set; } = 0;
 
-    // Dual-Box: OCR Source Region vs Translation Overlay Region
+    // Dual-Box & Normalized ROI Presets
+    public RoiPreset ActivePreset { get; set; } = RoiPreset.BottomCenter;
+    public double RoiTopPercent { get; set; } = 72.0;
+    public double RoiBottomPercent { get; set; } = 85.0;
+    public double RoiLeftPercent { get; set; } = 16.0;
+    public double RoiRightPercent { get; set; } = 84.0;
+
     public SubtitleRegion Region { get; set; } = new(360, 850, 1200, 160);
     public int OverlayX { get; set; } = 360;
     public int OverlayY { get; set; } = 850;
@@ -43,9 +84,18 @@ public class GameProfile
 
     // Visual Customization & Styling
     public bool MaskModeEnabled { get; set; } = false;
+    public SubtitlePlacement PlacementMode { get; set; } = SubtitlePlacement.Cover;
+    public double FixedBottomOffsetPercent { get; set; } = 7.0;
+    public bool OverlayVisible { get; set; } = true;
     public string FontFamilyName { get; set; } = "Segoe UI";
     public double FontSize { get; set; } = 23.0;
     public string FontWeightName { get; set; } = "SemiBold";
+    public bool IsBold { get; set; } = true;
+    public bool ColorizeSpeakerName { get; set; } = true;
+    public string SpeakerNameColor { get; set; } = "#38BDF8";
+    public bool ShowBorderFrame { get; set; } = true;
+    public int BarWidthPercent { get; set; } = 0; // 0 = Otomatik, 20..100 = Manual %
+    public int BarPaddingPx { get; set; } = 12;
     public string TextColor { get; set; } = "#FFFFFF";
     public string TextStrokeColor { get; set; } = "#000000";
     public double TextStrokeThickness { get; set; } = 2.0;
