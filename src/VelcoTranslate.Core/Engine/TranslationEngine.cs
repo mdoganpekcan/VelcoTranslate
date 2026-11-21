@@ -25,7 +25,11 @@ public class TranslationEngine : IDisposable
     // Subtitle Presence & Intelligent Synchronized Disappearance
     private bool _hasActiveTranslation;
     private long _minDisplayEndTimestamp;
-    private long _lastScreenPresenceTimestamp;
+    private string _lastEmittedText = string.Empty;
+    private string? _pendingCandidate;
+    private long _candidateTimestamp;
+    private CancellationTokenSource? _activeTranslationCts;
+    private readonly object _translationLock = new();
     private readonly object _lock = new();
 
     public nint TargetWindowHwnd { get; set; } = 0;
@@ -75,9 +79,16 @@ public class TranslationEngine : IDisposable
             _debouncer.Reset();
             _hasActiveTranslation = false;
             _minDisplayEndTimestamp = 0;
-            _lastScreenPresenceTimestamp = 0;
+            _lastEmittedText = string.Empty;
+            _pendingCandidate = null;
 
-            _workerTask = Task.Run(() => ProcessingLoopAsync(_cts.Token));
+            _workerTask = Task.Factory.StartNew(
+                () => ProcessingLoopAsync(_cts.Token),
+                _cts.Token,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default
+            ).Unwrap();
+
             StateChanged?.Invoke(true);
         }
     }
@@ -90,6 +101,11 @@ public class TranslationEngine : IDisposable
 
             _isRunning = false;
             _cts?.Cancel();
+            lock (_translationLock)
+            {
+                _activeTranslationCts?.Cancel();
+            }
+
             try
             {
                 _workerTask?.Wait(500);
@@ -115,6 +131,14 @@ public class TranslationEngine : IDisposable
 
     private async Task ProcessingLoopAsync(CancellationToken ct)
     {
+        try
+        {
+            Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
+        }
+        catch { }
+
+        int consecutiveEmptyOcr = 0;
+
         while (!ct.IsCancellationRequested)
         {
             try
@@ -139,19 +163,50 @@ public class TranslationEngine : IDisposable
 
                 if (!effectiveRegion.IsValid)
                 {
-                    await Task.Delay(250, ct);
+                    await Task.Delay(200, ct);
                     continue;
                 }
 
-                // 1. Capture screen region (~2-3 ms)
+                long now = Stopwatch.GetTimestamp();
+
+                // 1. Check pending typewriter candidate:
+                // If a typewriter candidate has stayed unextended for >= StabilityDebounceMs, emit it immediately!
+                if (!string.IsNullOrEmpty(_pendingCandidate))
+                {
+                    double candidateAgeMs = (double)(now - _candidateTimestamp) / Stopwatch.Frequency * 1000.0;
+                    if (candidateAgeMs >= Math.Max(70, CurrentProfile.StabilityDebounceMs))
+                    {
+                        string candidateToEmit = _pendingCandidate;
+                        _pendingCandidate = null;
+                        _lastEmittedText = candidateToEmit;
+                        _ = DispatchTranslationAsync(candidateToEmit, ct);
+                    }
+                }
+
+                // 2. Active Subtitle Dismissal Check:
+                // If reading duration has elapsed AND OCR has seen empty frames (or max 2.5s timeout safety margin elapsed)
+                if (_hasActiveTranslation)
+                {
+                    if (now >= _minDisplayEndTimestamp)
+                    {
+                        double postTimeoutSeconds = (double)(now - _minDisplayEndTimestamp) / Stopwatch.Frequency;
+                        if (consecutiveEmptyOcr >= 2 || postTimeoutSeconds >= 2.0)
+                        {
+                            _hasActiveTranslation = false;
+                            SubtitleTimedOut?.Invoke();
+                        }
+                    }
+                }
+
+                // 3. Screen Capture (~1-2 ms)
                 var bgra = _captureService.CaptureRegionBgra(effectiveRegion, out int width, out int height);
                 if (bgra == null || width <= 0 || height <= 0)
                 {
-                    await Task.Delay(100, ct);
+                    await Task.Delay(40, ct);
                     continue;
                 }
 
-                // 2. Prepare mask buffer & apply luminance threshold (~1 ms)
+                // 4. Threshold & Luminance Filtering (~1 ms)
                 int pixelCount = width * height;
                 if (_maskBuffer.Length != pixelCount)
                 {
@@ -165,105 +220,58 @@ public class TranslationEngine : IDisposable
                     CurrentProfile.DetectYellowSubtitles
                 );
 
-                // Count active subtitle pixels on screen
-                int activePixels = 0;
-                for (int i = 0; i < pixelCount; i++)
+                // 5. Frame Diff Check
+                bool hasSignificantChange = _diffDetector.HasSignificantChange(_maskBuffer);
+
+                // If no frame change and no pending candidate, rest briefly
+                if (!hasSignificantChange)
                 {
-                    if (_maskBuffer[i] > 0) activePixels++;
+                    await Task.Delay(35, ct);
+                    continue;
                 }
 
-                // Subtitle is present if at least 0.25% of ROI pixels are subtitle color
-                bool isSubtitlePresentOnScreen = activePixels >= (pixelCount * 0.0025);
-                long now = Stopwatch.GetTimestamp();
+                // 6. Run WinRT OCR (~12-20 ms)
+                var swOcr = Stopwatch.StartNew();
+                string recognizedRaw = await _ocrEngine.RecognizeFromBgra32Async(bgra, width, height, ct);
+                swOcr.Stop();
 
-                if (isSubtitlePresentOnScreen)
+                string cleaned = TextStabilityDebouncer.CleanOcrText(recognizedRaw);
+
+                if (string.IsNullOrWhiteSpace(cleaned) || cleaned.Length < 2)
                 {
-                    _lastScreenPresenceTimestamp = now;
+                    consecutiveEmptyOcr++;
+                    await Task.Delay(35, ct);
+                    continue;
+                }
+
+                consecutiveEmptyOcr = 0;
+
+                // If identical to what we already emitted, extend display time and continue
+                if (string.Equals(cleaned, _lastEmittedText, StringComparison.OrdinalIgnoreCase))
+                {
+                    ExtendDisplayDuration(cleaned);
+                    await Task.Delay(35, ct);
+                    continue;
+                }
+
+                // Determine if sentence is complete or typewriter fragment
+                bool isCompleteSentence = IsCompleteSentence(cleaned);
+
+                if (isCompleteSentence)
+                {
+                    // Complete sentence or in database -> Translate immediately without delay!
+                    _pendingCandidate = null;
+                    _lastEmittedText = cleaned;
+                    _ = DispatchTranslationAsync(cleaned, ct, swOcr.ElapsedMilliseconds);
                 }
                 else
                 {
-                    // Subtitle is NO LONGER on screen in the game!
-                    // Check if we should synchronize dismissal
-                    if (_hasActiveTranslation)
-                    {
-                        // Check if minimum reading duration based on word count has elapsed
-                        if (now >= _minDisplayEndTimestamp)
-                        {
-                            // And confirm the screen has been clear for at least 150 ms
-                            double clearDuration = (double)(now - _lastScreenPresenceTimestamp) / Stopwatch.Frequency;
-                            if (clearDuration >= 0.15)
-                            {
-                                _hasActiveTranslation = false;
-                                SubtitleTimedOut?.Invoke();
-                            }
-                        }
-                    }
+                    // Short fragment (typewriter in progress) -> buffer candidate
+                    _pendingCandidate = cleaned;
+                    _candidateTimestamp = Stopwatch.GetTimestamp();
                 }
 
-                // 3. Masked Frame Diff: If subtitle region has NOT changed, skip OCR!
-                // As long as subtitle is static on screen, overlay STAYS VISIBLE (never disappears before the game's subtitle)!
-                if (!_diffDetector.HasSignificantChange(_maskBuffer))
-                {
-                    await Task.Delay(40, ct);
-                    continue;
-                }
-
-                // If pixels dropped to near zero, diff triggered because subtitle disappeared
-                if (!isSubtitlePresentOnScreen)
-                {
-                    await Task.Delay(40, ct);
-                    continue;
-                }
-
-                // 4. Run WinRT OCR (~15-25 ms)
-                var swOcr = Stopwatch.StartNew();
-                string recognizedText = await _ocrEngine.RecognizeFromBgra32Async(bgra, width, height, ct);
-                swOcr.Stop();
-
-                if (string.IsNullOrWhiteSpace(recognizedText))
-                {
-                    await Task.Delay(40, ct);
-                    continue;
-                }
-
-                // 5. Debounce & Typewriter Filter (130 ms stability check)
-                if (_debouncer.ProcessIncomingText(recognizedText, out string stabilizedText))
-                {
-                    // 6. Translate via Game Patch DB, Local Dictionary, Gemini, DeepL or Cache
-                    var swTrans = Stopwatch.StartNew();
-                    var result = await _translationManager.TranslateAsync(
-                        stabilizedText,
-                        CurrentProfile.SourceLanguage,
-                        CurrentProfile.TargetLanguage,
-                        ct
-                    );
-                    swTrans.Stop();
-
-                    if (result.IsSuccess)
-                    {
-                        _hasActiveTranslation = true;
-
-                        // Calculate dynamic reading duration based on sentence length / word count
-                        int wordCount = result.TranslatedText.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-                        double minSeconds = Math.Max(
-                            CurrentProfile.MinDisplayTimeBaseMs / 1000.0,
-                            1.2 + (wordCount * (CurrentProfile.MinDisplayTimePerWordMs / 1000.0))
-                        );
-
-                        _minDisplayEndTimestamp = now + (long)(minSeconds * Stopwatch.Frequency);
-
-                        SubtitleTranslated?.Invoke(result.OriginalText, result.TranslatedText, result.IsFromCache);
-                        LatencyUpdated?.Invoke(swOcr.ElapsedMilliseconds, swTrans.ElapsedMilliseconds, result.IsFromCache);
-
-                        // 7. Optional Text-To-Speech
-                        if (CurrentProfile.TtsEnabled)
-                        {
-                            _ = _ttsService.SpeakAsync(result.TranslatedText, ct);
-                        }
-                    }
-                }
-
-                await Task.Delay(25, ct);
+                await Task.Delay(30, ct);
             }
             catch (OperationCanceledException)
             {
@@ -271,9 +279,83 @@ public class TranslationEngine : IDisposable
             }
             catch
             {
-                await Task.Delay(120, ct);
+                await Task.Delay(100, ct);
             }
         }
+    }
+
+    private async Task DispatchTranslationAsync(string text, CancellationToken ct, long ocrMs = 15)
+    {
+        CancellationTokenSource activeCts;
+        lock (_translationLock)
+        {
+            _activeTranslationCts?.Cancel();
+            _activeTranslationCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            activeCts = _activeTranslationCts;
+        }
+
+        try
+        {
+            var swTrans = Stopwatch.StartNew();
+            var result = await _translationManager.TranslateAsync(
+                text,
+                CurrentProfile.SourceLanguage,
+                CurrentProfile.TargetLanguage,
+                activeCts.Token
+            );
+            swTrans.Stop();
+
+            if (result.IsSuccess && !activeCts.IsCancellationRequested)
+            {
+                _hasActiveTranslation = true;
+                ExtendDisplayDuration(result.TranslatedText);
+
+                SubtitleTranslated?.Invoke(result.OriginalText, result.TranslatedText, result.IsFromCache);
+                LatencyUpdated?.Invoke(ocrMs, swTrans.ElapsedMilliseconds, result.IsFromCache);
+
+                if (CurrentProfile.TtsEnabled)
+                {
+                    _ = _ttsService.SpeakAsync(result.TranslatedText, ct);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Newer subtitle superseded this one
+        }
+        catch (Exception ex)
+        {
+            Debug.WriteLine($"[VelcoTranslate] Translation error: {ex.Message}");
+        }
+    }
+
+    private void ExtendDisplayDuration(string text)
+    {
+        int wordCount = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+        double minSeconds = Math.Max(
+            CurrentProfile.MinDisplayTimeBaseMs / 1000.0,
+            1.2 + (wordCount * (CurrentProfile.MinDisplayTimePerWordMs / 1000.0))
+        );
+        _minDisplayEndTimestamp = Stopwatch.GetTimestamp() + (long)(minSeconds * Stopwatch.Frequency);
+    }
+
+    private bool IsCompleteSentence(string text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+
+        // Check if in patch DB or local dictionary -> always complete!
+        if (_translationManager.PatchDatabase.TryFindDialogue(text, out _)) return true;
+
+        // Check sentence ending punctuation
+        char lastChar = text[^1];
+        if (lastChar == '.' || lastChar == '!' || lastChar == '?' || lastChar == '"' || lastChar == '\'' || text.EndsWith("..."))
+        {
+            return true;
+        }
+
+        // More than 3 words is considered a full line
+        int words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+        return words >= 3;
     }
 
     public async Task<TranslationResult?> SnipAndTranslateAsync(SubtitleRegion customRegion, CancellationToken ct = default)

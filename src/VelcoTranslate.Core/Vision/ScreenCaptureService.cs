@@ -39,11 +39,13 @@ public class ScreenCaptureService
 
             try
             {
-                // BitBlt capture from screen into memory DC
+                // BitBlt capture from screen into memory DC.
+                // Using SRCCOPY without CAPTUREBLT ensures transparent layered overlay windows
+                // (e.g. SubtitleOverlayWindow) are never captured into the OCR buffer.
                 NativeMethods.BitBlt(
                     hdcDest, 0, 0, actualWidth, actualHeight,
                     hdcSrc, region.X, region.Y,
-                    NativeMethods.SRCCOPY | NativeMethods.CAPTUREBLT
+                    NativeMethods.SRCCOPY
                 );
 
                 // Configure BITMAPINFO for top-down 32-bit BGRA (negative height specifies top-down)

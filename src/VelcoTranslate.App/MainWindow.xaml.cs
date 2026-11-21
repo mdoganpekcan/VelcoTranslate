@@ -136,62 +136,81 @@ public partial class MainWindow : Window
     {
         _engine.SubtitleTranslated += (orig, trans, fromCache) =>
         {
-            Dispatcher.Invoke(() =>
+            Dispatcher.BeginInvoke(() =>
             {
-                _overlay?.UpdateText(trans, fromCache);
-
-                var item = new TranslationItemViewModel(orig, trans);
-                if (_logItems.Count > 200) _logItems.RemoveAt(0);
-                _logItems.Add(item);
-
-                if (string.IsNullOrWhiteSpace(TxtLogSearch.Text) ||
-                    orig.Contains(TxtLogSearch.Text, StringComparison.OrdinalIgnoreCase) ||
-                    trans.Contains(TxtLogSearch.Text, StringComparison.OrdinalIgnoreCase))
+                try
                 {
-                    _filteredLogItems.Add(item);
-                    LstTranslationLog.ScrollIntoView(item);
+                    _overlay?.UpdateText(trans, fromCache);
+
+                    var item = new TranslationItemViewModel(orig, trans);
+                    if (_logItems.Count > 200) _logItems.RemoveAt(0);
+                    _logItems.Add(item);
+
+                    if (string.IsNullOrWhiteSpace(TxtLogSearch.Text) ||
+                        orig.Contains(TxtLogSearch.Text, StringComparison.OrdinalIgnoreCase) ||
+                        trans.Contains(TxtLogSearch.Text, StringComparison.OrdinalIgnoreCase))
+                    {
+                        _filteredLogItems.Add(item);
+                        if (WindowState != WindowState.Minimized)
+                        {
+                            LstTranslationLog.ScrollIntoView(item);
+                        }
+                    }
                 }
+                catch { }
             });
         };
 
         _engine.LatencyUpdated += (ocrMs, transMs, fromCache) =>
         {
-            Dispatcher.Invoke(() =>
+            Dispatcher.BeginInvoke(() =>
             {
-                TxtOcrLatency.Text = $"{ocrMs} ms";
-                TxtTransLatency.Text = $"{transMs} ms";
-                TxtCacheHit.Text = fromCache ? "⚡ 0 ms (Önbellek)" : "Miss";
-                TxtCacheHit.Foreground = fromCache ? new SolidColorBrush(Color.FromRgb(0, 230, 118)) : new SolidColorBrush(Color.FromRgb(143, 155, 179));
+                try
+                {
+                    TxtOcrLatency.Text = $"{ocrMs} ms";
+                    TxtTransLatency.Text = $"{transMs} ms";
+                    TxtCacheHit.Text = fromCache ? "⚡ 0 ms (Önbellek)" : "Miss";
+                    TxtCacheHit.Foreground = fromCache ? new SolidColorBrush(Color.FromRgb(0, 230, 118)) : new SolidColorBrush(Color.FromRgb(143, 155, 179));
+                }
+                catch { }
             });
         };
 
         _engine.SubtitleTimedOut += () =>
         {
-            Dispatcher.Invoke(() =>
+            Dispatcher.BeginInvoke(() =>
             {
-                _overlay?.FadeOut();
+                try
+                {
+                    _overlay?.FadeOut();
+                }
+                catch { }
             });
         };
 
         _engine.StateChanged += running =>
         {
-            Dispatcher.Invoke(() =>
+            Dispatcher.BeginInvoke(() =>
             {
-                if (running)
+                try
                 {
-                    StatusPill.Text = "● ÇALIŞIYOR";
-                    StatusPill.Foreground = new SolidColorBrush(Color.FromRgb(0, 230, 118));
-                    BtnToggleEngine.Content = "⏸ ÇEVİRİYİ DURDUR (F8)";
-                    BtnToggleEngine.Background = new SolidColorBrush(Color.FromRgb(213, 0, 0));
-                    _overlay?.Show();
+                    if (running)
+                    {
+                        StatusPill.Text = "● ÇALIŞIYOR";
+                        StatusPill.Foreground = new SolidColorBrush(Color.FromRgb(0, 230, 118));
+                        BtnToggleEngine.Content = "⏸ ÇEVİRİYİ DURDUR (F8)";
+                        BtnToggleEngine.Background = new SolidColorBrush(Color.FromRgb(213, 0, 0));
+                        _overlay?.Show();
+                    }
+                    else
+                    {
+                        StatusPill.Text = "● DURDURULDU";
+                        StatusPill.Foreground = new SolidColorBrush(Color.FromRgb(255, 82, 82));
+                        BtnToggleEngine.Content = "▶ ÇEVİRİYİ BAŞLAT (F8)";
+                        BtnToggleEngine.Background = new SolidColorBrush(Color.FromRgb(0, 200, 83));
+                    }
                 }
-                else
-                {
-                    StatusPill.Text = "● DURDURULDU";
-                    StatusPill.Foreground = new SolidColorBrush(Color.FromRgb(255, 82, 82));
-                    BtnToggleEngine.Content = "▶ ÇEVİRİYİ BAŞLAT (F8)";
-                    BtnToggleEngine.Background = new SolidColorBrush(Color.FromRgb(0, 200, 83));
-                }
+                catch { }
             });
         };
     }
