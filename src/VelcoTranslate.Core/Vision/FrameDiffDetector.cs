@@ -5,7 +5,7 @@ public class FrameDiffDetector
     private byte[]? _previousMask;
     private readonly object _lock = new();
 
-    public double ChangeThresholdPercent { get; set; } = 0.5; // 0.5% changed pixels triggers OCR
+    public double ChangeThresholdPercent { get; set; } = 0.15; // 0.15% changed pixels triggers OCR
 
     /// <summary>
     /// Compares the current binary mask against the previous mask.
@@ -13,6 +13,8 @@ public class FrameDiffDetector
     /// </summary>
     public bool HasSignificantChange(ReadOnlySpan<byte> currentMask)
     {
+        if (currentMask.IsEmpty) return false;
+
         lock (_lock)
         {
             if (_previousMask == null || _previousMask.Length != currentMask.Length)
@@ -24,7 +26,8 @@ public class FrameDiffDetector
                 {
                     if (currentMask[i] > 0) activePixels++;
                 }
-                return activePixels > (currentMask.Length * 0.005);
+                double activePercent = ((double)activePixels / currentMask.Length) * 100.0;
+                return activePercent >= ChangeThresholdPercent;
             }
 
             int diffCount = 0;

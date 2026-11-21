@@ -4,6 +4,7 @@ using System.Windows.Media;
 using System.Windows.Media.Animation;
 using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
+using VelcoTranslate.Core.Text;
 
 namespace VelcoTranslate.App.Views;
 
@@ -11,6 +12,8 @@ public partial class SubtitleOverlayWindow : Window
 {
     private nint _hwnd;
     private bool _isClickThrough = true;
+    private double _baseFontSize = 23.0;
+    private bool _maskModeEnabled;
 
     public SubtitleOverlayWindow()
     {
@@ -75,23 +78,29 @@ public partial class SubtitleOverlayWindow : Window
         }
     }
 
-    public void ApplyProfile(GameProfile profile)
+    public void ApplyProfile(GameProfile profile, SubtitleRegion? effectiveRegionOverride = null)
     {
         Dispatcher.Invoke(() =>
         {
-            // Position & Dimensions
-            Left = profile.OverlayX > 0 ? profile.OverlayX : profile.Region.X;
-            Top = profile.OverlayY > 0 ? profile.OverlayY : profile.Region.Y;
-            Width = profile.OverlayWidth > 0 ? profile.OverlayWidth : profile.Region.Width;
-            Height = Math.Max(profile.OverlayHeight > 0 ? profile.OverlayHeight : profile.Region.Height, 80);
+            _baseFontSize = profile.FontSize;
+            _maskModeEnabled = profile.MaskModeEnabled;
+
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double dpiX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+            double dpiY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
 
             // Font & Typography
             var fontFamily = new FontFamily(profile.FontFamilyName ?? "Segoe UI");
             SubtitleText.FontFamily = fontFamily;
             SubtitleOutline.FontFamily = fontFamily;
 
-            SubtitleText.FontSize = profile.FontSize;
-            SubtitleOutline.FontSize = profile.FontSize;
+            double targetFontSize = SubtitleFontScaler.CalculateAdaptiveFontSize(
+                _baseFontSize,
+                SubtitleText.Text?.Length ?? 0,
+                _maskModeEnabled
+            );
+            SubtitleText.FontSize = targetFontSize;
+            SubtitleOutline.FontSize = targetFontSize;
 
             var weight = profile.FontWeightName == "Bold" ? FontWeights.Bold : FontWeights.SemiBold;
             SubtitleText.FontWeight = weight;
@@ -114,15 +123,31 @@ public partial class SubtitleOverlayWindow : Window
             TextStrokeGlow.BlurRadius = profile.TextStrokeThickness * 3.0;
             SubtitleOutline.Visibility = profile.TextStrokeThickness > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-            // Background & Masking
-            if (profile.MaskModeEnabled)
+            // Position, Dimensions, Background & True Opaque Masking
+            if (_maskModeEnabled)
             {
-                OverlayBorder.Background = new SolidColorBrush(Color.FromRgb(4, 6, 8));
+                var roi = effectiveRegionOverride ?? profile.Region;
+                Left = roi.X / dpiX;
+                Top = roi.Y / dpiY;
+                Width = Math.Max(roi.Width / dpiX, 40.0);
+                Height = Math.Max(roi.Height / dpiY, 32.0);
+
+                OverlayBorder.HorizontalAlignment = HorizontalAlignment.Stretch;
+                OverlayBorder.VerticalAlignment = VerticalAlignment.Stretch;
+                OverlayBorder.Background = new SolidColorBrush(Color.FromArgb(0xFF, 0x04, 0x06, 0x08));
                 OverlayBorder.Opacity = 1.0;
                 OverlayBorder.CornerRadius = new CornerRadius(profile.OverlayCornerRadius);
             }
             else
             {
+                Left = profile.OverlayX > 0 ? profile.OverlayX : profile.Region.X / dpiX;
+                Top = profile.OverlayY > 0 ? profile.OverlayY : profile.Region.Y / dpiY;
+                Width = profile.OverlayWidth > 0 ? profile.OverlayWidth : Math.Max(profile.Region.Width / dpiX, 40.0);
+                Height = Math.Max(profile.OverlayHeight > 0 ? profile.OverlayHeight : profile.Region.Height / dpiY, 80.0);
+
+                OverlayBorder.HorizontalAlignment = HorizontalAlignment.Center;
+                OverlayBorder.VerticalAlignment = VerticalAlignment.Center;
+
                 try
                 {
                     OverlayBorder.Background = (Brush)new BrushConverter().ConvertFromString(profile.BackgroundColor)!;
@@ -137,10 +162,35 @@ public partial class SubtitleOverlayWindow : Window
         });
     }
 
+    public void UpdateMaskPosition(SubtitleRegion effectiveRegion)
+    {
+        Dispatcher.Invoke(() =>
+        {
+            if (!_maskModeEnabled || !effectiveRegion.IsValid) return;
+
+            var dpi = VisualTreeHelper.GetDpi(this);
+            double dpiX = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+            double dpiY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+
+            Left = effectiveRegion.X / dpiX;
+            Top = effectiveRegion.Y / dpiY;
+            Width = Math.Max(effectiveRegion.Width / dpiX, 40.0);
+            Height = Math.Max(effectiveRegion.Height / dpiY, 32.0);
+        });
+    }
+
     public void UpdateText(string text, bool isFromCache)
     {
         Dispatcher.Invoke(() =>
         {
+            double targetFontSize = SubtitleFontScaler.CalculateAdaptiveFontSize(
+                _baseFontSize,
+                text?.Length ?? 0,
+                _maskModeEnabled
+            );
+            SubtitleText.FontSize = targetFontSize;
+            SubtitleOutline.FontSize = targetFontSize;
+
             SubtitleText.Text = text;
             SubtitleOutline.Text = text;
 

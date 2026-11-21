@@ -188,6 +188,18 @@ public partial class MainWindow : Window
             });
         };
 
+        _engine.EffectiveRegionChanged += region =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    _overlay?.UpdateMaskPosition(region);
+                }
+                catch { }
+            });
+        };
+
         _engine.StateChanged += running =>
         {
             Dispatcher.BeginInvoke(() =>
@@ -272,6 +284,44 @@ public partial class MainWindow : Window
         RefreshGameWindows();
     }
 
+    private SubtitleRegion ComputeEffectiveRegion()
+    {
+        var region = _engine.CurrentProfile.Region;
+        if (_engine.TargetWindowHwnd != 0 && _engine.CurrentProfile.TrackWindowPosition)
+        {
+            var rect = WindowHelper.GetActualWindowRect(_engine.TargetWindowHwnd);
+            if (rect.Width > 100 && rect.Height > 100)
+            {
+                return new SubtitleRegion(
+                    rect.Left + region.X,
+                    rect.Top + region.Y,
+                    region.Width,
+                    region.Height,
+                    region.ScaleFactor
+                );
+            }
+        }
+        return region;
+    }
+
+    private void OnMaskModeChanged(object sender, RoutedEventArgs e)
+    {
+        if (_engine?.CurrentProfile == null || ChkMaskMode == null) return;
+
+        _engine.CurrentProfile.MaskModeEnabled = ChkMaskMode.IsChecked ?? false;
+
+        if (TxtRoiX != null && TxtRoiY != null && TxtRoiW != null && TxtRoiH != null &&
+            int.TryParse(TxtRoiX.Text, out int rx) &&
+            int.TryParse(TxtRoiY.Text, out int ry) &&
+            int.TryParse(TxtRoiW.Text, out int rw) &&
+            int.TryParse(TxtRoiH.Text, out int rh))
+        {
+            _engine.CurrentProfile.Region = new SubtitleRegion(rx, ry, rw, rh);
+        }
+
+        _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
+    }
+
     private void OnGameWindowSelected(object sender, SelectionChangedEventArgs e)
     {
         int idx = CmbGameWindows.SelectedIndex;
@@ -285,6 +335,11 @@ public partial class MainWindow : Window
             _engine.TargetWindowHwnd = win.Hwnd;
             _engine.CurrentProfile.TargetWindowTitle = win.Title;
             _engine.CurrentProfile.TargetProcessName = win.ProcessName;
+        }
+
+        if (_engine.CurrentProfile.MaskModeEnabled)
+        {
+            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
         }
     }
 
@@ -301,7 +356,7 @@ public partial class MainWindow : Window
                 TxtRoiH.Text = region.Height.ToString();
 
                 _engine.CurrentProfile.Region = region;
-                _overlay?.ApplyProfile(_engine.CurrentProfile);
+                _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
             });
         };
         selector.ShowDialog();
@@ -556,7 +611,7 @@ public partial class MainWindow : Window
         _engine.TtsService.IsEnabled = _engine.CurrentProfile.TtsEnabled;
         _engine.TtsService.Volume = _engine.CurrentProfile.TtsVolume;
 
-        _overlay?.ApplyProfile(_engine.CurrentProfile);
+        _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
     }
 
     private void OnProfileChanged(object sender, SelectionChangedEventArgs e)
@@ -623,7 +678,7 @@ public partial class MainWindow : Window
             SliderTtsVolume.Value = p.TtsVolume * 100.0;
 
             RefreshGlossaryUi();
-            _overlay?.ApplyProfile(p);
+            _overlay?.ApplyProfile(p, ComputeEffectiveRegion());
         }
     }
 
@@ -743,7 +798,7 @@ public partial class MainWindow : Window
         if (CmbFontFamily.SelectedItem is ComboBoxItem item && _engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.FontFamilyName = item.Content.ToString() ?? "Segoe UI";
-            _overlay?.ApplyProfile(_engine.CurrentProfile);
+            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
         }
     }
 
@@ -752,7 +807,7 @@ public partial class MainWindow : Window
         if (CmbFontWeight.SelectedItem is ComboBoxItem item && _engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.FontWeightName = item.Content.ToString() ?? "SemiBold";
-            _overlay?.ApplyProfile(_engine.CurrentProfile);
+            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
         }
     }
 
@@ -762,7 +817,7 @@ public partial class MainWindow : Window
         if (_engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.FontSize = e.NewValue;
-            _overlay?.ApplyProfile(_engine.CurrentProfile);
+            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
         }
     }
 
@@ -772,7 +827,7 @@ public partial class MainWindow : Window
         if (_engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.TextStrokeThickness = e.NewValue;
-            _overlay?.ApplyProfile(_engine.CurrentProfile);
+            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
         }
     }
 
@@ -782,7 +837,7 @@ public partial class MainWindow : Window
         if (_engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.OverlayOpacity = e.NewValue;
-            _overlay?.ApplyProfile(_engine.CurrentProfile);
+            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
         }
     }
 
@@ -792,7 +847,7 @@ public partial class MainWindow : Window
         if (_engine?.CurrentProfile != null)
         {
             _engine.CurrentProfile.OverlayCornerRadius = e.NewValue;
-            _overlay?.ApplyProfile(_engine.CurrentProfile);
+            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
         }
     }
 
@@ -811,7 +866,7 @@ public partial class MainWindow : Window
         {
             _engine.CurrentProfile.TextColor = TxtTextColor.Text.Trim();
             _engine.CurrentProfile.TextStrokeColor = TxtStrokeColor.Text.Trim();
-            _overlay?.ApplyProfile(_engine.CurrentProfile);
+            _overlay?.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion());
         }
     }
 

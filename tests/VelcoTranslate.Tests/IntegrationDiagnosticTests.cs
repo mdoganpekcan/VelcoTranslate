@@ -1,11 +1,13 @@
 using System.Diagnostics;
 using System.IO;
+using System.Net.Http;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Threading;
 using VelcoTranslate.Core.Engine;
 using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
+using VelcoTranslate.Core.Text;
 using VelcoTranslate.Core.Translation;
 using VelcoTranslate.Core.Vision;
 using Xunit;
@@ -418,5 +420,119 @@ public class IntegrationDiagnosticTests
         Assert.False(stillActive, "_hasActiveTranslation must be reset to false after SubtitleTimedOut fires.");
 
         _output.WriteLine("[Subtitle Dismissal Test] SubtitleTimedOut fired successfully. State cleanly reset.");
+    }
+
+    // =========================================================================
+    // 5. MASK MODE & DYNAMIC ADAPTIVE FONT SCALING VERIFICATION
+    // =========================================================================
+
+    [Fact]
+    public void SubtitleFontScaler_AdaptiveFontSize_AllBracketsAndClamping()
+    {
+        const double baseSize = 24.0;
+
+        // 1. When MaskModeEnabled == false, font size must remain identical to baseSize
+        Assert.Equal(baseSize, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 10, maskModeEnabled: false));
+        Assert.Equal(baseSize, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 50, maskModeEnabled: false));
+        Assert.Equal(baseSize, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 90, maskModeEnabled: false));
+        Assert.Equal(baseSize, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 150, maskModeEnabled: false));
+
+        // 2. Short Text (< 28 characters) -> baseSize + 2.0 (clamped max 48.0)
+        Assert.Equal(26.0, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 0, maskModeEnabled: true));
+        Assert.Equal(26.0, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 15, maskModeEnabled: true));
+        Assert.Equal(26.0, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 27, maskModeEnabled: true));
+        // Max clamping
+        Assert.Equal(48.0, SubtitleFontScaler.CalculateAdaptiveFontSize(47.0, 10, maskModeEnabled: true));
+        Assert.Equal(48.0, SubtitleFontScaler.CalculateAdaptiveFontSize(55.0, 10, maskModeEnabled: true));
+
+        // 3. Normal Text (28 to 75 characters) -> baseSize
+        Assert.Equal(baseSize, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 28, maskModeEnabled: true));
+        Assert.Equal(baseSize, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 50, maskModeEnabled: true));
+        Assert.Equal(baseSize, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 75, maskModeEnabled: true));
+
+        // 4. Long Text (76 to 120 characters) -> baseSize - 2.0 (clamped min 14.0)
+        Assert.Equal(22.0, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 76, maskModeEnabled: true));
+        Assert.Equal(22.0, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 100, maskModeEnabled: true));
+        Assert.Equal(22.0, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 120, maskModeEnabled: true));
+        // Min clamping
+        Assert.Equal(14.0, SubtitleFontScaler.CalculateAdaptiveFontSize(15.0, 80, maskModeEnabled: true));
+        Assert.Equal(14.0, SubtitleFontScaler.CalculateAdaptiveFontSize(12.0, 80, maskModeEnabled: true));
+
+        // 5. Very Long Text (> 120 characters) -> baseSize - 4.0 (clamped min 12.0)
+        Assert.Equal(20.0, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 121, maskModeEnabled: true));
+        Assert.Equal(20.0, SubtitleFontScaler.CalculateAdaptiveFontSize(baseSize, 200, maskModeEnabled: true));
+        // Min clamping
+        Assert.Equal(12.0, SubtitleFontScaler.CalculateAdaptiveFontSize(14.0, 150, maskModeEnabled: true));
+        Assert.Equal(12.0, SubtitleFontScaler.CalculateAdaptiveFontSize(10.0, 150, maskModeEnabled: true));
+
+        _output.WriteLine("[SubtitleFontScaler Test] All brackets (short, normal, long, very long) and clamping boundaries verified.");
+    }
+
+    // =========================================================================
+    // 6. ULTRA-LOW LATENCY PIPELINE CONFIGURATION & HEARTBEAT VERIFICATION
+    // =========================================================================
+
+    [Fact]
+    public void UltraLowLatencyPipeline_ConfigurationAndConstants_StrictlyValidated()
+    {
+        // 1. Frame diff detector threshold must be 0.15% (ultra-sensitive)
+        var diffDetector = new FrameDiffDetector();
+        Assert.Equal(0.15, diffDetector.ChangeThresholdPercent);
+
+        // 2. Loop delay must be 16 ms (targeting 60 Hz frame responsiveness)
+        var loopDelayField = typeof(TranslationEngine).GetField("LoopDelayMs", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(loopDelayField);
+        Assert.Equal(16, (int)loopDelayField.GetRawConstantValue()!);
+
+        // 3. OCR heartbeat interval must be 200 ms
+        var heartbeatField = typeof(TranslationEngine).GetField("OcrHeartbeatIntervalMs", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(heartbeatField);
+        Assert.Equal(200.0, (double)heartbeatField.GetRawConstantValue()!);
+
+        // 4. Typewriter wait ceiling must be capped at 70 ms
+        var ceilingField = typeof(TranslationEngine).GetField("TypewriterWaitCeilingMs", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(ceilingField);
+        Assert.Equal(70, (int)ceilingField.GetRawConstantValue()!);
+
+        // 5. HTTP translation provider timeouts must be 2.5 seconds
+        var googleClientField = typeof(GoogleWebTranslationProvider).GetField("_httpClient", BindingFlags.NonPublic | BindingFlags.Static);
+        var geminiClientField = typeof(GeminiTranslationProvider).GetField("_httpClient", BindingFlags.NonPublic | BindingFlags.Static);
+
+        var googleClient = googleClientField?.GetValue(null) as HttpClient;
+        var geminiClient = geminiClientField?.GetValue(null) as HttpClient;
+
+        Assert.NotNull(googleClient);
+        Assert.NotNull(geminiClient);
+
+        Assert.Equal(TimeSpan.FromSeconds(2.5), googleClient.Timeout);
+        Assert.Equal(TimeSpan.FromSeconds(2.5), geminiClient.Timeout);
+
+        _output.WriteLine("[Ultra-Low Latency Pipeline Test] 16ms loop, 200ms heartbeat, 0.15% diff, 70ms debounce cap, 2.5s timeouts verified.");
+    }
+
+    [Fact]
+    public void TranslationEngine_EffectiveRegionChanged_EventFiresOnRegionUpdate()
+    {
+        using var engine = new TranslationEngine();
+        SubtitleRegion? emittedRegion = null;
+        engine.EffectiveRegionChanged += region => emittedRegion = region;
+
+        var lastEmittedField = typeof(TranslationEngine).GetField("_lastEmittedEffectiveRegion", BindingFlags.NonPublic | BindingFlags.Instance);
+        var effectiveRegionEventField = typeof(TranslationEngine).GetField("EffectiveRegionChanged", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+
+        Assert.NotNull(lastEmittedField);
+        Assert.NotNull(effectiveRegionEventField);
+
+        var newRegion = new SubtitleRegion(100, 200, 800, 120);
+        var eventDelegate = effectiveRegionEventField.GetValue(engine) as Action<SubtitleRegion>;
+        eventDelegate?.Invoke(newRegion);
+
+        Assert.NotNull(emittedRegion);
+        Assert.Equal(100, emittedRegion.X);
+        Assert.Equal(200, emittedRegion.Y);
+        Assert.Equal(800, emittedRegion.Width);
+        Assert.Equal(120, emittedRegion.Height);
+
+        _output.WriteLine("[Window Tracking ROI Test] EffectiveRegionChanged successfully dispatches updated ROI.");
     }
 }

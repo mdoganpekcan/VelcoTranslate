@@ -22,9 +22,16 @@ public class TranslationEngine : IDisposable
     private Task? _workerTask;
     private bool _isRunning;
 
+    // Ultra-Low Latency Pipeline Tunings
+    private const int LoopDelayMs = 16;
+    private const double OcrHeartbeatIntervalMs = 200.0;
+    private const int TypewriterWaitCeilingMs = 70;
+
     // Subtitle Presence & Intelligent Synchronized Disappearance
     private bool _hasActiveTranslation;
     private long _minDisplayEndTimestamp;
+    private long _lastOcrTimestamp;
+    private SubtitleRegion? _lastEmittedEffectiveRegion;
     private string _lastEmittedText = string.Empty;
     private string? _pendingCandidate;
     private long _candidateTimestamp;
@@ -42,6 +49,7 @@ public class TranslationEngine : IDisposable
     public event Action<long, long, bool>? LatencyUpdated; // (ocrMs, translateMs, isFromCache)
     public event Action<bool>? StateChanged;
     public event Action? SubtitleTimedOut; // Synchronized disappear trigger
+    public event Action<SubtitleRegion>? EffectiveRegionChanged; // Live window-tracked ROI sync
 
     public bool IsRunning => _isRunning;
 
@@ -79,6 +87,8 @@ public class TranslationEngine : IDisposable
             _debouncer.Reset();
             _hasActiveTranslation = false;
             _minDisplayEndTimestamp = 0;
+            _lastOcrTimestamp = 0;
+            _lastEmittedEffectiveRegion = null;
             _lastEmittedText = string.Empty;
             _pendingCandidate = null;
 
@@ -167,14 +177,21 @@ public class TranslationEngine : IDisposable
                     continue;
                 }
 
+                if (effectiveRegion != _lastEmittedEffectiveRegion)
+                {
+                    _lastEmittedEffectiveRegion = effectiveRegion;
+                    EffectiveRegionChanged?.Invoke(effectiveRegion);
+                }
+
                 long now = Stopwatch.GetTimestamp();
 
                 // 1. Check pending typewriter candidate:
-                // If a typewriter candidate has stayed unextended for >= StabilityDebounceMs, emit it immediately!
+                // Emit quickly once unextended for min(70ms, StabilityDebounceMs)
                 if (!string.IsNullOrEmpty(_pendingCandidate))
                 {
                     double candidateAgeMs = (double)(now - _candidateTimestamp) / Stopwatch.Frequency * 1000.0;
-                    if (candidateAgeMs >= Math.Max(70, CurrentProfile.StabilityDebounceMs))
+                    int waitLimitMs = Math.Min(TypewriterWaitCeilingMs, Math.Max(0, CurrentProfile.StabilityDebounceMs));
+                    if (candidateAgeMs >= waitLimitMs)
                     {
                         string candidateToEmit = _pendingCandidate;
                         _pendingCandidate = null;
@@ -220,17 +237,32 @@ public class TranslationEngine : IDisposable
                     CurrentProfile.DetectYellowSubtitles
                 );
 
-                // 5. Frame Diff Check
+                // 5. Frame Diff Check + Periodic OCR Heartbeat (~200 ms)
                 bool hasSignificantChange = _diffDetector.HasSignificantChange(_maskBuffer);
+                bool shouldRunHeartbeat = false;
 
-                // If no frame change and no pending candidate, rest briefly
                 if (!hasSignificantChange)
                 {
-                    await Task.Delay(35, ct);
+                    double msSinceLastOcr = _lastOcrTimestamp == 0
+                        ? double.MaxValue
+                        : (double)(now - _lastOcrTimestamp) / Stopwatch.Frequency * 1000.0;
+
+                    if (msSinceLastOcr >= OcrHeartbeatIntervalMs &&
+                        (_hasActiveTranslation || HasActiveMaskPixels(_maskBuffer)))
+                    {
+                        shouldRunHeartbeat = true;
+                    }
+                }
+
+                // If neither frame change nor heartbeat trigger, rest briefly (16 ms)
+                if (!hasSignificantChange && !shouldRunHeartbeat)
+                {
+                    await Task.Delay(LoopDelayMs, ct);
                     continue;
                 }
 
                 // 6. Run WinRT OCR (~12-20 ms)
+                _lastOcrTimestamp = Stopwatch.GetTimestamp();
                 var swOcr = Stopwatch.StartNew();
                 string recognizedRaw = await _ocrEngine.RecognizeFromBgra32Async(bgra, width, height, ct);
                 swOcr.Stop();
@@ -240,7 +272,7 @@ public class TranslationEngine : IDisposable
                 if (string.IsNullOrWhiteSpace(cleaned) || cleaned.Length < 2)
                 {
                     consecutiveEmptyOcr++;
-                    await Task.Delay(35, ct);
+                    await Task.Delay(LoopDelayMs, ct);
                     continue;
                 }
 
@@ -250,7 +282,7 @@ public class TranslationEngine : IDisposable
                 if (string.Equals(cleaned, _lastEmittedText, StringComparison.OrdinalIgnoreCase))
                 {
                     ExtendDisplayDuration(cleaned);
-                    await Task.Delay(35, ct);
+                    await Task.Delay(LoopDelayMs, ct);
                     continue;
                 }
 
@@ -271,7 +303,7 @@ public class TranslationEngine : IDisposable
                     _candidateTimestamp = Stopwatch.GetTimestamp();
                 }
 
-                await Task.Delay(30, ct);
+                await Task.Delay(LoopDelayMs, ct);
             }
             catch (OperationCanceledException)
             {
@@ -356,6 +388,22 @@ public class TranslationEngine : IDisposable
         // More than 3 words is considered a full line
         int words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
         return words >= 3;
+    }
+
+    private static bool HasActiveMaskPixels(ReadOnlySpan<byte> mask)
+    {
+        if (mask.IsEmpty) return false;
+        int minPixels = Math.Max(8, (int)(mask.Length * 0.0005)); // >= 0.05% or 8 pixels
+        int active = 0;
+        for (int i = 0; i < mask.Length; i++)
+        {
+            if (mask[i] > 0)
+            {
+                active++;
+                if (active >= minPixels) return true;
+            }
+        }
+        return false;
     }
 
     public async Task<TranslationResult?> SnipAndTranslateAsync(SubtitleRegion customRegion, CancellationToken ct = default)

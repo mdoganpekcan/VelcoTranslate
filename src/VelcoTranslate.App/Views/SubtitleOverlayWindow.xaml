@@ -25,7 +25,7 @@
                 <DropShadowEffect x:Name="BorderShadow" BlurRadius="12" ShadowDepth="2" Direction="270" Color="#000000" Opacity="0.8"/>
             </Border.Effect>
 
-            <StackPanel HorizontalAlignment="Center">
+            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                 <!-- Dual Text Layer for Crisp Text Outline / Stroke Effect -->
                 <Grid HorizontalAlignment="Center">
                     <!-- Outline / Stroke Shadow Layer -->

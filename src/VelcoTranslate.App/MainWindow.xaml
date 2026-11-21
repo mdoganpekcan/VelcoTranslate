@@ -427,7 +427,8 @@
                                 <CheckBox x:Name="ChkYellowSubtitles" Content="Sarı &amp; Amber Altyazı Algılama (Witcher 3, Cyberpunk vb.)"
                                           Foreground="#ECEFF4" IsChecked="True" Margin="0,0,0,10"/>
                                 <CheckBox x:Name="ChkMaskMode" Content="Maskeleme Modu: Orijinal İngilizce altyazıyı tamamen siyah kutuyla ört"
-                                          Foreground="#ECEFF4" IsChecked="False" Margin="0,0,0,4"/>
+                                          Foreground="#ECEFF4" IsChecked="False" Margin="0,0,0,4"
+                                          Checked="OnMaskModeChanged" Unchecked="OnMaskModeChanged"/>
                             </StackPanel>
                         </Border>
 

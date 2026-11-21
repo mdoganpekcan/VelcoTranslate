@@ -11,7 +11,7 @@ namespace VelcoTranslate.Core.Translation;
 /// </summary>
 public class GeminiTranslationProvider : ITranslationProvider
 {
-    private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(2.5) };
 
     public string Name => "Google Gemini (En İyi Çeviri Kalitesi)";
     public string ApiKey { get; set; } = string.Empty;
