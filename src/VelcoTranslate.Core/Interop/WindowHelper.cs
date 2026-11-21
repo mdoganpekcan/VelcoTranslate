@@ -76,11 +76,64 @@ public static class WindowHelper
     public const int SW_RESTORE = 9;
     public const int SW_SHOW = 5;
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool IsIconic(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool BringWindowToTop(nint hWnd);
+
+    [DllImport("user32.dll")]
+    public static extern void SwitchToThisWindow(nint hWnd, bool fAltTab);
+
+    [DllImport("user32.dll")]
+    public static extern nint GetForegroundWindow();
+
+    [DllImport("kernel32.dll")]
+    public static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, nuint dwExtraInfo);
+
     public static void BringWindowToFront(nint hwnd)
     {
         if (hwnd == 0) return;
-        ShowWindow(hwnd, SW_RESTORE);
-        SetForegroundWindow(hwnd);
+
+        if (IsIconic(hwnd))
+            ShowWindow(hwnd, SW_RESTORE);
+        else
+            ShowWindow(hwnd, SW_SHOW);
+
+        nint foreground = GetForegroundWindow();
+        uint currentThreadId = GetCurrentThreadId();
+        uint foregroundThreadId = GetWindowThreadProcessId(foreground, out _);
+
+        if (currentThreadId != foregroundThreadId && foregroundThreadId != 0)
+        {
+            AttachThreadInput(currentThreadId, foregroundThreadId, true);
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+            AttachThreadInput(currentThreadId, foregroundThreadId, false);
+        }
+        else
+        {
+            BringWindowToTop(hwnd);
+            SetForegroundWindow(hwnd);
+        }
+
+        SwitchToThisWindow(hwnd, true);
+
+        if (GetForegroundWindow() != hwnd)
+        {
+            keybd_event(0x12, 0, 0, 0);
+            keybd_event(0x12, 0, 2, 0);
+            SetForegroundWindow(hwnd);
+        }
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]

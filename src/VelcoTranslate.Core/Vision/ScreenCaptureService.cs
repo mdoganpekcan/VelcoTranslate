@@ -131,15 +131,6 @@ public class ScreenCaptureService
 
             try
             {
-                // PrintWindow with PW_RENDERFULLCONTENT captures the window's own drawing context,
-                // excluding layered/transparent overlay windows on top of it.
-                bool printed = WindowHelper.PrintWindow(hwnd, hdcDest, WindowHelper.PW_RENDERFULLCONTENT);
-
-                if (!printed)
-                {
-                    return null;
-                }
-
                 var bmi = new NativeMethods.BITMAPINFO();
                 bmi.bmiHeader.biSize = (uint)Marshal.SizeOf<NativeMethods.BITMAPINFOHEADER>();
                 bmi.bmiHeader.biWidth = width;
@@ -148,17 +139,42 @@ public class ScreenCaptureService
                 bmi.bmiHeader.biBitCount = 32;
                 bmi.bmiHeader.biCompression = NativeMethods.BI_RGB;
 
-                int lines = NativeMethods.GetDIBits(
-                    hdcDest,
-                    hBitmap,
-                    0,
-                    (uint)height,
-                    _pixelBuffer,
-                    ref bmi,
-                    NativeMethods.DIB_RGB_COLORS
-                );
+                int lines = 0;
 
-                if (lines > 0)
+                // Tier 1: PrintWindow with PW_RENDERFULLCONTENT
+                if (WindowHelper.PrintWindow(hwnd, hdcDest, WindowHelper.PW_RENDERFULLCONTENT))
+                {
+                    lines = NativeMethods.GetDIBits(
+                        hdcDest, hBitmap, 0, (uint)height, _pixelBuffer, ref bmi, NativeMethods.DIB_RGB_COLORS);
+                    if (lines > 0 && !IsFrameBlack(_pixelBuffer, width, height))
+                    {
+                        actualWidth = width;
+                        actualHeight = height;
+                        return _pixelBuffer;
+                    }
+                }
+
+                // Tier 2: PrintWindow with default flags (0)
+                if (WindowHelper.PrintWindow(hwnd, hdcDest, 0))
+                {
+                    lines = NativeMethods.GetDIBits(
+                        hdcDest, hBitmap, 0, (uint)height, _pixelBuffer, ref bmi, NativeMethods.DIB_RGB_COLORS);
+                    if (lines > 0 && !IsFrameBlack(_pixelBuffer, width, height))
+                    {
+                        actualWidth = width;
+                        actualHeight = height;
+                        return _pixelBuffer;
+                    }
+                }
+
+                // Tier 3: Direct window DC BitBlt
+                NativeMethods.BitBlt(
+                    hdcDest, 0, 0, width, height,
+                    hdcWindow, 0, 0,
+                    NativeMethods.SRCCOPY);
+                lines = NativeMethods.GetDIBits(
+                    hdcDest, hBitmap, 0, (uint)height, _pixelBuffer, ref bmi, NativeMethods.DIB_RGB_COLORS);
+                if (lines > 0 && !IsFrameBlack(_pixelBuffer, width, height))
                 {
                     actualWidth = width;
                     actualHeight = height;
@@ -181,6 +197,27 @@ public class ScreenCaptureService
         }
     }
 
+    private static bool IsFrameBlack(byte[] buffer, int width, int height)
+    {
+        if (buffer == null || buffer.Length < width * height * 4) return true;
+        int stride = width * 4;
+        for (int y = 0; y < height; y++)
+        {
+            int rowOffset = y * stride;
+            for (int x = 0; x < stride; x += 4)
+            {
+                // BGRA layout: B, G, R, A — any non-zero channel means the frame is not black.
+                if (buffer[rowOffset + x] != 0 ||
+                    buffer[rowOffset + x + 1] != 0 ||
+                    buffer[rowOffset + x + 2] != 0)
+                {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
         /// <summary>
         /// Captures the target window's client area and crops to the subtitle ROI so WinRT OCR
         /// reads only the subtitle region instead of the full 1080p window.
@@ -198,7 +235,7 @@ public class ScreenCaptureService
             var full = CaptureWindowBgra(hwnd, out int fullWidth, out int fullHeight);
             if (full == null || full.Length == 0)
             {
-                return null;
+                return CaptureRegionBgra(region, out w, out h);
             }
 
             // Clamp region to the captured client area bounds.

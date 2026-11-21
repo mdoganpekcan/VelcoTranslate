@@ -735,7 +735,7 @@ public partial class MainWindow : Window
         ApplyProfileToOverlay();
     }
 
-    private void OnGameWindowSelected(object sender, SelectionChangedEventArgs e)
+    private async void OnGameWindowSelected(object sender, SelectionChangedEventArgs e)
     {
         int idx = CmbGameWindows.SelectedIndex;
         if (idx < 0) return;
@@ -757,6 +757,7 @@ public partial class MainWindow : Window
                 _engine.CurrentProfile.TargetWindowTitle = win.Title;
                 _engine.CurrentProfile.TargetProcessName = win.ProcessName;
                 WindowHelper.BringWindowToFront(win.Hwnd);
+                await Task.Delay(200);
             }
         }
 
@@ -764,11 +765,13 @@ public partial class MainWindow : Window
         ApplyNormalizedPercentToPixelRegion();
     }
 
-    private void OnFocusWindowClicked(object sender, RoutedEventArgs e)
+    private async void OnFocusWindowClicked(object sender, RoutedEventArgs e)
     {
         if (_engine.TargetWindowHwnd != 0)
         {
             WindowHelper.BringWindowToFront(_engine.TargetWindowHwnd);
+            await Task.Delay(200);
+            CaptureLivePreview();
         }
     }
 
