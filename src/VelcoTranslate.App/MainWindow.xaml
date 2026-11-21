@@ -767,6 +767,8 @@
                                 <WrapPanel>
                                     <CheckBox x:Name="ChkOverlayVisible" Content="PC Ekranında Altyazı (Şeffaf Katman)" Foreground="#ECEFF4" IsChecked="True" Margin="0,0,18,6"
                                               Checked="OnQuickStyleToggleChanged" Unchecked="OnQuickStyleToggleChanged"/>
+                                    <CheckBox x:Name="ChkShowInCapture" Content="OBS &amp; Ekran Alıntılarında Göster" Foreground="#10B981" IsChecked="True" Margin="0,0,18,6"
+                                              Checked="OnQuickStyleToggleChanged" Unchecked="OnQuickStyleToggleChanged"/>
                                     <CheckBox x:Name="ChkIsBold" Content="Kalın (Bold)" Foreground="#ECEFF4" IsChecked="True" Margin="0,0,18,6"
                                               Checked="OnQuickStyleToggleChanged" Unchecked="OnQuickStyleToggleChanged"/>
                                     <CheckBox x:Name="ChkColorizeSpeaker" Content="Konuşmacı adı renkli" Foreground="#38BDF8" IsChecked="True" Margin="0,0,18,6"

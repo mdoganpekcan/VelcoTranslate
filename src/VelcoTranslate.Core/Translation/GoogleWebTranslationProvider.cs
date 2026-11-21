@@ -6,7 +6,12 @@ namespace VelcoTranslate.Core.Translation;
 
 public class GoogleWebTranslationProvider : ITranslationProvider
 {
-    private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(4.0) };
+    private static readonly HttpClient _httpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectTimeout = TimeSpan.FromSeconds(3)
+    })
+    { Timeout = TimeSpan.FromSeconds(4.0) };
 
     public string Name => "Google Translate (Web)";
 

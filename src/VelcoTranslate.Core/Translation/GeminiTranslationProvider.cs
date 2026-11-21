@@ -18,7 +18,12 @@ public partial class GeminiTranslationProvider : ITranslationProvider
     [GeneratedRegex(@"^```[a-zA-Z]*\s*|\s*```$", RegexOptions.Singleline)]
     private static partial Regex MarkdownFenceRegex();
 
-    private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(2.5) };
+    private static readonly HttpClient _httpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectTimeout = TimeSpan.FromSeconds(3)
+    })
+    { Timeout = TimeSpan.FromSeconds(2.5) };
 
     public string Name => "Google Gemini (En İyi Çeviri Kalitesi)";
     public string ApiKey { get; set; } = string.Empty;

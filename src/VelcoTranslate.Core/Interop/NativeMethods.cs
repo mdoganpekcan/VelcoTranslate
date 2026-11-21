@@ -145,4 +145,9 @@ public static class NativeMethods
     {
         return SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
     }
+
+    public static bool SetCaptureVisibility(nint hwnd, bool visibleInCapture)
+    {
+        return SetWindowDisplayAffinity(hwnd, visibleInCapture ? WDA_NONE : WDA_EXCLUDEFROMCAPTURE);
+    }
 }

@@ -26,6 +26,11 @@ public class TranslationEngine : IDisposable
     private const int LoopDelayMs = 16;
     private const double OcrHeartbeatIntervalMs = 200.0;
     private const int TypewriterWaitCeilingMs = 70;
+    private const int OcrTimeoutMs = 1500;
+
+    // Self-Healing & Watchdog Telemetry
+    public DateTime LastHeartbeatUtc { get; private set; } = DateTime.MinValue;
+    public int ConsecutiveErrors { get; private set; }
 
     // Subtitle Presence & Intelligent Synchronized Disappearance
     private bool _hasActiveTranslation;
@@ -119,7 +124,9 @@ public class TranslationEngine : IDisposable
             _cts?.Cancel();
             lock (_translationLock)
             {
-                _activeTranslationCts?.Cancel();
+                try { _activeTranslationCts?.Cancel(); } catch { }
+                try { _activeTranslationCts?.Dispose(); } catch { }
+                _activeTranslationCts = null;
             }
 
             try
@@ -157,6 +164,7 @@ public class TranslationEngine : IDisposable
 
         while (!ct.IsCancellationRequested)
         {
+            LastHeartbeatUtc = DateTime.UtcNow;
             try
             {
                 SubtitleRegion effectiveRegion = CurrentProfile.Region;
@@ -267,11 +275,32 @@ public class TranslationEngine : IDisposable
                     continue;
                 }
 
-                // 6. Run WinRT OCR (~12-20 ms) with exact word bounding box
+                // 6. Run WinRT OCR (~12-20 ms) with exact word bounding box & 1500ms anti-freeze watchdog
                 _lastOcrTimestamp = Stopwatch.GetTimestamp();
                 var swOcr = Stopwatch.StartNew();
-                var ocrResult = await _ocrEngine.RecognizeWithBoundsFromBgra32Async(bgra, width, height, ct);
+                OcrRecognitionResult ocrResult;
+                using (var ocrCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    ocrCts.CancelAfter(OcrTimeoutMs);
+                    try
+                    {
+                        ocrResult = await _ocrEngine.RecognizeWithBoundsFromBgra32Async(bgra, width, height, ocrCts.Token);
+                    }
+                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                    {
+                        Debug.WriteLine($"[VelcoTranslate] OCR watchdog timeout ({OcrTimeoutMs}ms) — recovering loop.");
+                        ConsecutiveErrors++;
+                        if (ConsecutiveErrors >= 10)
+                        {
+                            _diffDetector.Reset();
+                            ConsecutiveErrors = 0;
+                        }
+                        await Task.Delay(LoopDelayMs, ct);
+                        continue;
+                    }
+                }
                 swOcr.Stop();
+                ConsecutiveErrors = 0;
 
                 string dialogueOnly = OcrNoiseFilter.CleanDialogueLines(ocrResult.Text);
                 string cleaned = TextStabilityDebouncer.CleanOcrText(dialogueOnly);
@@ -321,13 +350,20 @@ public class TranslationEngine : IDisposable
 
                 await Task.Delay(LoopDelayMs, ct);
             }
-            catch (OperationCanceledException)
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
                 break;
             }
-            catch
+            catch (Exception ex)
             {
-                await Task.Delay(100, ct);
+                Debug.WriteLine($"[VelcoTranslate] Processing loop recovered from error: {ex.Message}");
+                ConsecutiveErrors++;
+                if (ConsecutiveErrors >= 10)
+                {
+                    _diffDetector.Reset();
+                    ConsecutiveErrors = 0;
+                }
+                try { await Task.Delay(100, ct); } catch (OperationCanceledException) { break; }
             }
         }
     }
@@ -335,11 +371,18 @@ public class TranslationEngine : IDisposable
     private async Task DispatchTranslationAsync(string text, CancellationToken ct, long ocrMs = 15, OcrBounds? ocrBounds = null)
     {
         CancellationTokenSource activeCts;
+        CancellationTokenSource? previousCts;
         lock (_translationLock)
         {
-            _activeTranslationCts?.Cancel();
+            previousCts = _activeTranslationCts;
             _activeTranslationCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             activeCts = _activeTranslationCts;
+        }
+
+        if (previousCts != null)
+        {
+            try { previousCts.Cancel(); } catch { }
+            try { previousCts.Dispose(); } catch { }
         }
 
         try

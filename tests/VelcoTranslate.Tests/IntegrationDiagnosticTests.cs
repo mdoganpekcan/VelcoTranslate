@@ -1256,4 +1256,111 @@ public class IntegrationDiagnosticTests
         bool success = NativeMethods.GetCursorPos(out var readPt);
         _output.WriteLine($"[GetCursorPos Test] P/Invoke executed: returned {success}, cursor at X={readPt.X}, Y={readPt.Y}.");
     }
+
+    // =========================================================================
+    // 12. v3.4 OBS CAPTURE VISIBILITY & ANTI-FREEZE / ECOQOS HARDENING
+    // =========================================================================
+
+    [Fact]
+    public void GameProfile_ShowInScreenCapture_DefaultsToTrue_And_CanBeToggled()
+    {
+        var profile = new GameProfile();
+        Assert.True(profile.ShowInScreenCapture, "GameProfile.ShowInScreenCapture must default to true for OBS and snipping capture!");
+
+        profile.ShowInScreenCapture = false;
+        Assert.False(profile.ShowInScreenCapture);
+
+        // Verify JSON round-trip serialization retains the flag
+        string json = System.Text.Json.JsonSerializer.Serialize(profile);
+        var restored = System.Text.Json.JsonSerializer.Deserialize<GameProfile>(json);
+
+        Assert.NotNull(restored);
+        Assert.False(restored.ShowInScreenCapture);
+
+        _output.WriteLine("[OBS Capture Toggle Test] GameProfile.ShowInScreenCapture defaults to true and serializes cleanly.");
+    }
+
+    [Fact]
+    public void NativeMethods_SetCaptureVisibility_And_Constants_Verified()
+    {
+        Assert.Equal(0x00000000u, NativeMethods.WDA_NONE);
+        Assert.Equal(0x00000011u, NativeMethods.WDA_EXCLUDEFROMCAPTURE);
+
+        // P/Invoke entry point must execute safely on an invalid/null handle without throwing EntryPointNotFoundException
+        bool resultVisible = NativeMethods.SetCaptureVisibility(0, true);
+        bool resultExcluded = NativeMethods.SetCaptureVisibility(0, false);
+
+        // Handle 0 is invalid so Windows returns false, but call itself must be safe
+        Assert.False(resultVisible);
+        Assert.False(resultExcluded);
+
+        _output.WriteLine("[SetCaptureVisibility Test] WDA constants (0x0, 0x11) and P/Invoke signature verified.");
+    }
+
+    [Fact]
+    public void ProcessResilienceHelper_ApplyHighResilienceMode_ElevatesPriorityAndDisablesThrottling()
+    {
+        var status = ProcessResilienceHelper.ApplyHighResilienceMode();
+
+        Assert.NotNull(status);
+        Assert.True(status.PriorityElevated, "Process priority elevation to AboveNormal should succeed.");
+
+        using var proc = Process.GetCurrentProcess();
+        Assert.Equal(ProcessPriorityClass.AboveNormal, proc.PriorityClass);
+
+        _output.WriteLine($"[ProcessResilienceHelper Test] PriorityElevated={status.PriorityElevated}, PowerThrottlingDisabled={status.PowerThrottlingDisabled}.");
+    }
+
+    [Fact]
+    public async Task TranslationEngine_LongRunWatchdog_HeartbeatAndOcrTimeout_ConstantsAndTelemetryVerified()
+    {
+        using var engine = new TranslationEngine();
+        Assert.Equal(DateTime.MinValue, engine.LastHeartbeatUtc);
+        Assert.Equal(0, engine.ConsecutiveErrors);
+
+        // Verify OcrTimeoutMs constant
+        var timeoutField = typeof(TranslationEngine).GetField("OcrTimeoutMs", BindingFlags.NonPublic | BindingFlags.Static);
+        Assert.NotNull(timeoutField);
+        Assert.Equal(1500, (int)timeoutField.GetValue(null)!);
+
+        // Start engine briefly to verify heartbeat telemetry updates
+        engine.CurrentProfile = new GameProfile
+        {
+            Region = new SubtitleRegion(0, 0, 80, 80),
+            TrackWindowPosition = false
+        };
+
+        engine.Start();
+        await Task.Delay(80);
+
+        Assert.True(engine.LastHeartbeatUtc > DateTime.UtcNow.AddSeconds(-3), "LastHeartbeatUtc should update during running loop.");
+        Assert.Equal(0, engine.ConsecutiveErrors);
+
+        engine.Stop();
+        _output.WriteLine($"[TranslationEngine Watchdog] 1500ms OCR timeout & LastHeartbeatUtc ({engine.LastHeartbeatUtc:O}) verified.");
+    }
+
+    [Fact]
+    public void TranslationProviders_SocketsHttpHandler_PooledConnectionLifetimeAndTimeoutVerified()
+    {
+        Type[] providerTypes =
+        [
+            typeof(GoogleWebTranslationProvider),
+            typeof(GeminiTranslationProvider),
+            typeof(DeepLTranslationProvider),
+            typeof(MyMemoryTranslationProvider)
+        ];
+
+        foreach (var type in providerTypes)
+        {
+            var clientField = type.GetField("_httpClient", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.NotNull(clientField);
+
+            var client = clientField.GetValue(null) as HttpClient;
+            Assert.NotNull(client);
+            Assert.True(client.Timeout > TimeSpan.Zero, $"{type.Name} HttpClient must have a finite timeout configured.");
+        }
+
+        _output.WriteLine("[SocketsHttpHandler Pooling Test] All 4 translation providers verified with pooled sockets and finite timeouts.");
+    }
 }

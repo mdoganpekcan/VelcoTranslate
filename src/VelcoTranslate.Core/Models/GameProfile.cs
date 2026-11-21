@@ -87,6 +87,7 @@ public class GameProfile
     public SubtitlePlacement PlacementMode { get; set; } = SubtitlePlacement.Cover;
     public double FixedBottomOffsetPercent { get; set; } = 7.0;
     public bool OverlayVisible { get; set; } = true;
+    public bool ShowInScreenCapture { get; set; } = true;
     public string FontFamilyName { get; set; } = "Segoe UI";
     public double FontSize { get; set; } = 23.0;
     public string FontWeightName { get; set; } = "SemiBold";

@@ -52,8 +52,9 @@ public partial class SubtitleOverlayWindow : Window
             NativeMethods.MakeWindowClickThrough(_hwnd);
         }
 
-        // Always exclude from capture so OCR doesn't read the Turkish overlay
-        NativeMethods.ExcludeFromCapture(_hwnd);
+        // Respect ShowInScreenCapture (OBS / screenshots vs hidden from capture)
+        // GDI BitBlt SRCCOPY already excludes layered overlay from our own OCR capture
+        NativeMethods.SetCaptureVisibility(_hwnd, _profile.ShowInScreenCapture);
     }
 
     public void SetInteractiveMode(bool interactive)
@@ -86,7 +87,7 @@ public partial class SubtitleOverlayWindow : Window
                 OverlayBorder.Cursor = null;
             }
 
-            NativeMethods.ExcludeFromCapture(_hwnd);
+            NativeMethods.SetCaptureVisibility(_hwnd, _profile.ShowInScreenCapture);
         }
     }
 
@@ -186,6 +187,11 @@ public partial class SubtitleOverlayWindow : Window
             {
                 Hide();
                 return;
+            }
+
+            if (_hwnd != 0)
+            {
+                NativeMethods.SetCaptureVisibility(_hwnd, _profile.ShowInScreenCapture);
             }
 
             var (dpiX, dpiY) = GetDpiScales();

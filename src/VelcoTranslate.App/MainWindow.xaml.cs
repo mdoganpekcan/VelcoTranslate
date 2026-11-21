@@ -946,6 +946,7 @@ public partial class MainWindow : Window
         _engine.CurrentProfile.PlacementMode = (SubtitlePlacement)Math.Clamp(CmbPlacementMode?.SelectedIndex ?? 0, 0, 3);
         _engine.CurrentProfile.FixedBottomOffsetPercent = SliderFixedBottomOffset?.Value ?? 7.0;
         _engine.CurrentProfile.OverlayVisible = ChkOverlayVisible?.IsChecked ?? true;
+        _engine.CurrentProfile.ShowInScreenCapture = ChkShowInCapture?.IsChecked ?? true;
         _engine.CurrentProfile.IsBold = ChkIsBold?.IsChecked ?? true;
         _engine.CurrentProfile.ColorizeSpeakerName = ChkColorizeSpeaker?.IsChecked ?? true;
         _engine.CurrentProfile.ShowBorderFrame = ChkShowBorderFrame?.IsChecked ?? true;
@@ -1026,6 +1027,7 @@ public partial class MainWindow : Window
                 if (CmbPlacementMode != null) CmbPlacementMode.SelectedIndex = (int)p.PlacementMode;
                 if (SliderFixedBottomOffset != null) SliderFixedBottomOffset.Value = p.FixedBottomOffsetPercent;
                 if (ChkOverlayVisible != null) ChkOverlayVisible.IsChecked = p.OverlayVisible;
+                if (ChkShowInCapture != null) ChkShowInCapture.IsChecked = p.ShowInScreenCapture;
                 if (ChkIsBold != null) ChkIsBold.IsChecked = p.IsBold;
                 if (ChkColorizeSpeaker != null) ChkColorizeSpeaker.IsChecked = p.ColorizeSpeakerName;
                 if (ChkShowBorderFrame != null) ChkShowBorderFrame.IsChecked = p.ShowBorderFrame;
@@ -1277,6 +1279,7 @@ public partial class MainWindow : Window
     {
         if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
         if (ChkOverlayVisible != null) _engine.CurrentProfile.OverlayVisible = ChkOverlayVisible.IsChecked ?? true;
+        if (ChkShowInCapture != null) _engine.CurrentProfile.ShowInScreenCapture = ChkShowInCapture.IsChecked ?? true;
         if (ChkIsBold != null) _engine.CurrentProfile.IsBold = ChkIsBold.IsChecked ?? true;
         if (ChkColorizeSpeaker != null) _engine.CurrentProfile.ColorizeSpeakerName = ChkColorizeSpeaker.IsChecked ?? true;
         if (ChkShowBorderFrame != null) _engine.CurrentProfile.ShowBorderFrame = ChkShowBorderFrame.IsChecked ?? true;
@@ -1338,6 +1341,7 @@ public partial class MainWindow : Window
             p.PlacementMode = SubtitlePlacement.Cover;
             p.FixedBottomOffsetPercent = 7.0;
             p.OverlayVisible = true;
+            p.ShowInScreenCapture = true;
             p.IsBold = true;
             p.ColorizeSpeakerName = true;
             p.ShowBorderFrame = true;
@@ -1353,6 +1357,7 @@ public partial class MainWindow : Window
             if (CmbPlacementMode != null) CmbPlacementMode.SelectedIndex = 0;
             if (SliderFixedBottomOffset != null) SliderFixedBottomOffset.Value = 7.0;
             if (ChkOverlayVisible != null) ChkOverlayVisible.IsChecked = true;
+            if (ChkShowInCapture != null) ChkShowInCapture.IsChecked = true;
             if (ChkIsBold != null) ChkIsBold.IsChecked = true;
             if (ChkColorizeSpeaker != null) ChkColorizeSpeaker.IsChecked = true;
             if (ChkShowBorderFrame != null) ChkShowBorderFrame.IsChecked = true;

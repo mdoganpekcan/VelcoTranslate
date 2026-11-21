@@ -6,7 +6,12 @@ namespace VelcoTranslate.Core.Translation;
 
 public class MyMemoryTranslationProvider : ITranslationProvider
 {
-    private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(4) };
+    private static readonly HttpClient _httpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectTimeout = TimeSpan.FromSeconds(3)
+    })
+    { Timeout = TimeSpan.FromSeconds(4) };
 
     public string Name => "MyMemory (Fallback)";
 

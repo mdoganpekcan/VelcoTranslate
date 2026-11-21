@@ -6,7 +6,12 @@ namespace VelcoTranslate.Core.Translation;
 
 public class DeepLTranslationProvider : ITranslationProvider
 {
-    private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(4) };
+    private static readonly HttpClient _httpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectTimeout = TimeSpan.FromSeconds(3)
+    })
+    { Timeout = TimeSpan.FromSeconds(4) };
 
     public string Name => "DeepL API (Ücretsiz / Pro)";
     public string ApiKey { get; set; } = string.Empty;
