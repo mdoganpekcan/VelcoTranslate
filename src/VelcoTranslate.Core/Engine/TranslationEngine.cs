@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Threading.Channels;
 using VelcoTranslate.Core.Audio;
 using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
@@ -19,8 +20,15 @@ public class TranslationEngine : IDisposable
 
     private byte[] _maskBuffer = Array.Empty<byte>();
     private CancellationTokenSource? _cts;
-    private Task? _workerTask;
+    private Task? _workerTask;          // Producer: OCR capture loop
+    private Task? _translationWorkerTask; // Consumer: translation worker loop
     private bool _isRunning;
+
+    // Async producer-consumer channel: OCR capture (producer) -> translation (consumer)
+    private readonly Channel<OcrJobPayload> _translationChannel = Channel.CreateBounded<OcrJobPayload>(new BoundedChannelOptions(5)
+    {
+        FullMode = BoundedChannelFullMode.DropOldest
+    });
 
     // Ultra-Low Latency Pipeline Tunings
     private const int LoopDelayMs = 16;
@@ -42,8 +50,6 @@ public class TranslationEngine : IDisposable
     private string _lastEmittedText = string.Empty;
     private string? _pendingCandidate;
     private long _candidateTimestamp;
-    private CancellationTokenSource? _activeTranslationCts;
-    private readonly object _translationLock = new();
     private readonly object _lock = new();
 
     // Self-OCR Loop guard (Kendi Çevirisini Görmeme Kuralı):
@@ -70,6 +76,11 @@ public class TranslationEngine : IDisposable
     public event Action<SubtitleRegion>? EffectiveRegionChanged; // Live window-tracked ROI sync
 
     public bool IsRunning => _isRunning;
+
+    /// <summary>
+    /// Payload carried from the OCR capture producer to the translation consumer.
+    /// </summary>
+    private record OcrJobPayload(string Text, OcrBounds? Bounds, SubtitleRegion Region);
 
     public TranslationEngine(IOcrEngine? ocrEngine = null, TranslationManager? translationManager = null)
     {
@@ -112,12 +123,16 @@ public class TranslationEngine : IDisposable
             _lastEmittedText = string.Empty;
             _pendingCandidate = null;
 
+            // Producer: OCR capture loop (screen capture -> luminance -> diff -> OCR -> debounce -> channel write)
             _workerTask = Task.Factory.StartNew(
-                () => ProcessingLoopAsync(_cts.Token),
+                () => OcrCaptureLoopAsync(_cts.Token),
                 _cts.Token,
                 TaskCreationOptions.LongRunning,
                 TaskScheduler.Default
             ).Unwrap();
+
+            // Consumer: translation worker loop (channel read -> cache check -> translate -> events)
+            _translationWorkerTask = Task.Run(() => TranslationWorkerLoopAsync(_cts.Token));
 
             StateChanged?.Invoke(true);
         }
@@ -130,13 +145,10 @@ public class TranslationEngine : IDisposable
             if (!_isRunning) return;
 
             _isRunning = false;
+
+            // Complete the channel so the consumer can drain remaining items, then cancel
+            _translationChannel.Writer.TryComplete();
             _cts?.Cancel();
-            lock (_translationLock)
-            {
-                try { _activeTranslationCts?.Cancel(); } catch { }
-                try { _activeTranslationCts?.Dispose(); } catch { }
-                _activeTranslationCts = null;
-            }
 
             try
             {
@@ -147,9 +159,19 @@ public class TranslationEngine : IDisposable
                 // Task cancelled
             }
 
+            try
+            {
+                _translationWorkerTask?.Wait(500);
+            }
+            catch
+            {
+                // Task cancelled
+            }
+
             _cts?.Dispose();
             _cts = null;
             _workerTask = null;
+            _translationWorkerTask = null;
             _ttsService.Stop();
             StateChanged?.Invoke(false);
         }
@@ -169,7 +191,12 @@ public class TranslationEngine : IDisposable
         _translationManager.ClearCache();
     }
 
-    private async Task ProcessingLoopAsync(CancellationToken ct)
+    /// <summary>
+    /// PRODUCER: OCR capture loop. Runs at high frequency, captures screen,
+    /// applies luminance + diff filtering, runs OCR, debounces, and writes
+    /// stable non-empty text to the translation channel. Never blocks on translation.
+    /// </summary>
+    private async Task OcrCaptureLoopAsync(CancellationToken ct)
     {
         try
         {
@@ -227,7 +254,7 @@ public class TranslationEngine : IDisposable
                         _pendingCandidate = null;
                         _pendingCandidateBounds = null;
                         _lastEmittedText = candidateToEmit;
-                        _ = DispatchTranslationAsync(candidateToEmit, ct, 15, boundsToEmit);
+                        _translationChannel.Writer.TryWrite(new OcrJobPayload(candidateToEmit, boundsToEmit, effectiveRegion));
                     }
                 }
 
@@ -374,11 +401,11 @@ public class TranslationEngine : IDisposable
 
                 if (isCompleteSentence)
                 {
-                    // Complete sentence or in database -> Translate immediately without delay!
+                    // Complete sentence or in database -> write to channel immediately without delay!
                     _pendingCandidate = null;
                     _pendingCandidateBounds = null;
                     _lastEmittedText = cleaned;
-                    _ = DispatchTranslationAsync(cleaned, ct, swOcr.ElapsedMilliseconds, ocrResult.Bounds);
+                    _translationChannel.Writer.TryWrite(new OcrJobPayload(cleaned, ocrResult.Bounds, effectiveRegion));
                 }
                 else
                 {
@@ -396,7 +423,7 @@ public class TranslationEngine : IDisposable
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[VelcoTranslate] Processing loop recovered from error: {ex.Message}");
+                Debug.WriteLine($"[VelcoTranslate] OCR capture loop recovered from error: {ex.Message}");
                 ConsecutiveErrors++;
                 if (ConsecutiveErrors >= 10)
                 {
@@ -408,65 +435,70 @@ public class TranslationEngine : IDisposable
         }
     }
 
-    private async Task DispatchTranslationAsync(string text, CancellationToken ct, long ocrMs = 15, OcrBounds? ocrBounds = null)
+    /// <summary>
+    /// CONSUMER: Translation worker loop. Reads jobs from the channel, checks
+    /// all cache layers (patch DB, memory, dictionary, disk) via TranslationManager,
+    /// translates via the selected provider, and fires subtitle events.
+    /// </summary>
+    private async Task TranslationWorkerLoopAsync(CancellationToken ct)
     {
-        CancellationTokenSource activeCts;
-        CancellationTokenSource? previousCts;
-        lock (_translationLock)
-        {
-            previousCts = _activeTranslationCts;
-            _activeTranslationCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            activeCts = _activeTranslationCts;
-        }
-
-        if (previousCts != null)
-        {
-            try { previousCts.Cancel(); } catch { }
-            try { previousCts.Dispose(); } catch { }
-        }
-
         try
         {
-            var swTrans = Stopwatch.StartNew();
-            var result = await _translationManager.TranslateAsync(
-                text,
-                CurrentProfile.SourceLanguage,
-                CurrentProfile.TargetLanguage,
-                activeCts.Token
-            );
-            swTrans.Stop();
-
-            if (result.IsSuccess && !activeCts.IsCancellationRequested)
+            await foreach (var job in _translationChannel.Reader.ReadAllAsync(ct))
             {
-                string finalTranslated = string.Equals(CurrentProfile.TargetLanguage, "tr", StringComparison.OrdinalIgnoreCase)
-                    ? TurkishPostEdit.Apply(result.OriginalText, result.TranslatedText)
-                    : result.TranslatedText;
+                if (ct.IsCancellationRequested) break;
 
-                // Record the translated text in the self-OCR guard queue so our own overlay
-                // text is never re-OCR'd and re-translated endlessly in desktop mode.
-                RecordRecentTranslation(finalTranslated);
-
-                _hasActiveTranslation = true;
-                _lastOcrBounds = ocrBounds;
-                ExtendDisplayDuration(finalTranslated);
-
-                SubtitleTranslated?.Invoke(result.OriginalText, finalTranslated, result.IsFromCache);
-                SubtitleTranslatedWithBounds?.Invoke(result.OriginalText, finalTranslated, result.IsFromCache, ocrBounds);
-                LatencyUpdated?.Invoke(ocrMs, swTrans.ElapsedMilliseconds, result.IsFromCache);
-
-                if (CurrentProfile.TtsEnabled)
+                try
                 {
-                    _ = _ttsService.SpeakAsync(finalTranslated, ct);
+                    var swTrans = Stopwatch.StartNew();
+                    var result = await _translationManager.TranslateAsync(
+                        job.Text,
+                        CurrentProfile.SourceLanguage,
+                        CurrentProfile.TargetLanguage,
+                        ct);
+                    swTrans.Stop();
+
+                    if (result.IsSuccess && !ct.IsCancellationRequested)
+                    {
+                        string finalTranslated = string.Equals(CurrentProfile.TargetLanguage, "tr", StringComparison.OrdinalIgnoreCase)
+                            ? TurkishPostEdit.Apply(job.Text, result.TranslatedText)
+                            : result.TranslatedText;
+
+                        // Record the translated text in the self-OCR guard queue so our own overlay
+                        // text is never re-OCR'd and re-translated endlessly in desktop mode.
+                        RecordRecentTranslation(finalTranslated);
+
+                        _hasActiveTranslation = true;
+                        _lastOcrBounds = job.Bounds;
+                        ExtendDisplayDuration(finalTranslated);
+
+                        SubtitleTranslated?.Invoke(job.Text, finalTranslated, result.IsFromCache);
+                        SubtitleTranslatedWithBounds?.Invoke(job.Text, finalTranslated, result.IsFromCache, job.Bounds);
+                        LatencyUpdated?.Invoke(0, swTrans.ElapsedMilliseconds, result.IsFromCache);
+
+                        if (CurrentProfile.TtsEnabled)
+                        {
+                            _ = _ttsService.SpeakAsync(finalTranslated, ct);
+                        }
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    // Newer subtitle superseded this one or shutdown
+                }
+                catch (Exception ex)
+                {
+                    Debug.WriteLine($"[VelcoTranslate] Translation error: {ex.Message}");
                 }
             }
         }
         catch (OperationCanceledException)
         {
-            // Newer subtitle superseded this one
+            // Channel completed or cancellation requested — normal shutdown
         }
         catch (Exception ex)
         {
-            Debug.WriteLine($"[VelcoTranslate] Translation error: {ex.Message}");
+            Debug.WriteLine($"[VelcoTranslate] Translation worker loop error: {ex.Message}");
         }
     }
 
