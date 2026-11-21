@@ -65,6 +65,24 @@ public static class WindowHelper
     public const uint PW_RENDERFULLCONTENT = 0x00000002;
     private const uint MONITORINFOF_PRIMARY = 0x00000001;
 
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetForegroundWindow(nint hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ShowWindow(nint hWnd, int nCmdShow);
+
+    public const int SW_RESTORE = 9;
+    public const int SW_SHOW = 5;
+
+    public static void BringWindowToFront(nint hwnd)
+    {
+        if (hwnd == 0) return;
+        ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+    }
+
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct MONITORINFOEX
     {

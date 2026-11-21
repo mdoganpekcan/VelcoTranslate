@@ -180,4 +180,52 @@ public class ScreenCaptureService
             }
         }
     }
-}
+
+        /// <summary>
+        /// Captures the target window's client area and crops to the subtitle ROI so WinRT OCR
+        /// reads only the subtitle region instead of the full 1080p window.
+        /// </summary>
+        public byte[]? CaptureWindowRegionBgra(nint hwnd, SubtitleRegion region, out int w, out int h)
+        {
+            w = 0;
+            h = 0;
+
+            if (hwnd == 0 || !region.IsValid)
+            {
+                return null;
+            }
+
+            var full = CaptureWindowBgra(hwnd, out int fullWidth, out int fullHeight);
+            if (full == null || full.Length == 0)
+            {
+                return null;
+            }
+
+            // Clamp region to the captured client area bounds.
+            int x = Math.Clamp(region.X, 0, fullWidth);
+            int y = Math.Clamp(region.Y, 0, fullHeight);
+            int right = Math.Clamp(region.X + region.Width, 0, fullWidth);
+            int bottom = Math.Clamp(region.Y + region.Height, 0, fullHeight);
+
+            int cropWidth = right - x;
+            int cropHeight = bottom - y;
+            if (cropWidth <= 0 || cropHeight <= 0)
+            {
+                return null;
+            }
+
+            int stride = fullWidth * 4; // 32-bit BGRA
+            var cropped = new byte[cropWidth * cropHeight * 4];
+
+            for (int row = 0; row < cropHeight; row++)
+            {
+                int srcOffset = ((y + row) * stride) + (x * 4);
+                int dstOffset = row * cropWidth * 4;
+                Array.Copy(full, srcOffset, cropped, dstOffset, cropWidth * 4);
+            }
+
+            w = cropWidth;
+            h = cropHeight;
+            return cropped;
+        }
+    }

@@ -39,7 +39,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
 
     public string Name => "Google Gemini (En İyi Çeviri Kalitesi)";
     public string ApiKey { get; set; } = string.Empty;
-    public string ModelName { get; set; } = "gemini-2.5-flash";
+    public string ModelName { get; set; } = "gemini-3.5-flash-lite";
 
     public async Task<TranslationResult> TranslateAsync(string text, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
     {
@@ -149,9 +149,10 @@ public partial class GeminiTranslationProvider : ITranslationProvider
     {
         return new List<GeminiModelItem>
         {
-            new("gemini-2.5-flash", "gemini-2.5-flash (En İyi / Önerilen)", true, "En yeni, en hızlı ve en yüksek kaliteli oyun çeviri modeli (Varsayılan)"),
-            new("gemini-2.0-flash", "gemini-2.0-flash (Hızlı / Kararlı)", false, "Ultra hızlı ve kararlı yeni nesil model"),
-            new("gemini-1.5-flash", "gemini-1.5-flash (Hafif / Klasik)", false, "Düşük kaynak tüketimli klasik model")
+            new("gemini-3.5-flash-lite", "gemini-3.5-flash-lite (En Hızlı / Önerilen - Oyun İçin İdeal)", true, "En düşük gecikmeli oyun altyazı çeviri modeli (Önerilen)"),
+            new("gemini-2.5-flash", "gemini-2.5-flash", false, "Yüksek kalite flash modeli"),
+            new("gemini-2.0-flash", "gemini-2.0-flash", false, "Ultra hızlı ve kararlı yeni nesil model"),
+            new("gemini-1.5-flash", "gemini-1.5-flash", false, "Düşük kaynak tüketimli klasik model")
         };
     }
 
@@ -211,7 +212,9 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                 string lowerId = modelId.ToLowerInvariant();
                 if (lowerId.Contains("lyria") || lowerId.Contains("robotics") || lowerId.Contains("banana")
                     || lowerId.Contains("clip") || lowerId.Contains("embed") || lowerId.Contains("imagen")
-                    || lowerId.Contains("audio") || lowerId.Contains("tts"))
+                    || lowerId.Contains("audio") || lowerId.Contains("tts")
+                    || lowerId.Contains("transcribe") || lowerId.Contains("computer-use")
+                    || lowerId.Contains("deep-research"))
                 {
                     continue;
                 }
@@ -220,41 +223,25 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                     ? descElem.GetString() ?? string.Empty
                     : string.Empty;
 
-                bool isRecommended = false;
-                string displayName;
-
-                if (string.Equals(modelId, "gemini-2.5-flash", StringComparison.OrdinalIgnoreCase))
+                int priority = GetPriority(modelId);
+                bool isRecommended = priority == 0;
+                string displayName = priority switch
                 {
-                    displayName = "gemini-2.5-flash (En İyi / Önerilen)";
-                    isRecommended = true;
-                    if (string.IsNullOrWhiteSpace(desc))
+                    0 => $"{modelId} (En Hızlı / Önerilen - Oyun İçin İdeal)",
+                    1 => $"{modelId} (Yüksek Kalite)",
+                    3 => $"{modelId} (Yavaş / Ağır Çeviri)",
+                    _ => modelId
+                };
+                if (string.IsNullOrWhiteSpace(desc))
+                {
+                    desc = priority switch
                     {
-                        desc = "En yeni, en hızlı ve en yüksek kaliteli oyun çeviri modeli (Varsayılan)";
-                    }
-                }
-                else if (string.Equals(modelId, "gemini-2.0-flash", StringComparison.OrdinalIgnoreCase))
-                {
-                    displayName = "gemini-2.0-flash (Hızlı / Kararlı)";
-                    if (string.IsNullOrWhiteSpace(desc))
-                    {
-                        desc = "Ultra hızlı ve kararlı yeni nesil model";
-                    }
-                }
-                else if (string.Equals(modelId, "gemini-1.5-flash", StringComparison.OrdinalIgnoreCase))
-                {
-                    displayName = "gemini-1.5-flash (Hafif / Klasik)";
-                    if (string.IsNullOrWhiteSpace(desc))
-                    {
-                        desc = "Düşük kaynak tüketimli klasik model";
-                    }
-                }
-                else if (string.Equals(modelId, "gemini-1.5-pro", StringComparison.OrdinalIgnoreCase))
-                {
-                    displayName = "gemini-1.5-pro (Ağır / Yüksek Kalite)";
-                }
-                else
-                {
-                    displayName = modelId;
+                        0 => "En düşük gecikmeli oyun altyazı çeviri modeli (Önerilen)",
+                        1 => "Yüksek kalite flash çeviri modeli",
+                        2 => "Diğer flash çeviri modeli",
+                        3 => "Yavaş ama ağır kaliteli çeviri modeli",
+                        _ => "Metin çeviri modeli"
+                    };
                 }
 
                 result.Add(new GeminiModelItem(modelId, displayName, isRecommended, desc));
@@ -267,12 +254,21 @@ public partial class GeminiTranslationProvider : ITranslationProvider
 
             int GetPriority(string id)
             {
-                if (id.Equals("gemini-2.5-flash", StringComparison.OrdinalIgnoreCase)) return 0;
-                if (id.Equals("gemini-2.0-flash", StringComparison.OrdinalIgnoreCase)) return 1;
-                if (id.Equals("gemini-1.5-flash", StringComparison.OrdinalIgnoreCase)) return 2;
-                if (id.Equals("gemini-1.5-pro", StringComparison.OrdinalIgnoreCase)) return 3;
-                if (id.Contains("flash", StringComparison.OrdinalIgnoreCase)) return 4;
-                return 5;
+                string lower = id.ToLowerInvariant();
+                // Öncelik 0: En hızlı / önerilen (oyun için ideal) — sadece belirtilen iki model
+                if (lower.Equals("gemini-3.5-flash-lite") || lower.Equals("gemini-flash-lite-latest"))
+                    return 0;
+                // gemini-2.5-flash özel: diğer flash grubundan ayrı (Öncelik 2)
+                if (lower.Equals("gemini-2.5-flash"))
+                    return 2;
+                // Yüksek kalite flash modelleri (Öncelik 1) — flash-lite de buraya düşer
+                if (lower.Contains("flash"))
+                    return 1;
+                // Pro modelleri (Öncelik 3)
+                if (lower.Contains("pro"))
+                    return 3;
+                // Diğer metin modelleri (Öncelik 4)
+                return 4;
             }
 
             var sorted = result
@@ -280,13 +276,13 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                 .ThenBy(m => m.ModelId, StringComparer.OrdinalIgnoreCase)
                 .ToList();
 
-            if (!sorted.Any(m => string.Equals(m.ModelId, "gemini-2.5-flash", StringComparison.OrdinalIgnoreCase)))
+            if (!sorted.Any(m => m.IsRecommended))
             {
                 sorted.Insert(0, new GeminiModelItem(
-                    "gemini-2.5-flash",
-                    "gemini-2.5-flash (En İyi / Önerilen)",
+                    "gemini-3.5-flash-lite",
+                    "gemini-3.5-flash-lite (En Hızlı / Önerilen - Oyun İçin İdeal)",
                     true,
-                    "En yeni, en hızlı ve en yüksek kaliteli oyun çeviri modeli (Varsayılan)"
+                    "En düşük gecikmeli oyun altyazı çeviri modeli (Önerilen)"
                 ));
             }
 

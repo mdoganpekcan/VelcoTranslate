@@ -31,6 +31,7 @@ public partial class MainWindow : Window
 
     private readonly TranslationEngine _engine = new();
     private readonly ProfileStorageService _profileStorage = new();
+    private readonly AppSettingsService _appSettingsService = new();
     private readonly ScreenCaptureService _previewCaptureService = new();
     private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private SubtitleOverlayWindow? _overlay;
@@ -141,6 +142,43 @@ public partial class MainWindow : Window
             var idx = _profiles.FindIndex(p => p.GameName.Equals(lastProfileName, StringComparison.OrdinalIgnoreCase));
             if (idx >= 0) CmbProfiles.SelectedIndex = idx;
         }
+
+        // Global ayarları (API anahtarları, model, provider) diske kaydedilmişse yükle
+        var appSettings = _appSettingsService.LoadAsync().GetAwaiter().GetResult();
+        if (appSettings != null)
+        {
+            if (!string.IsNullOrWhiteSpace(appSettings.GeminiApiKey))
+            {
+                TxtGeminiApiKeyVisible.Text = appSettings.GeminiApiKey;
+                PwdGeminiApiKey.Password = appSettings.GeminiApiKey;
+            }
+            if (!string.IsNullOrWhiteSpace(appSettings.DeepLApiKey))
+            {
+                TxtDeepLApiKeyVisible.Text = appSettings.DeepLApiKey;
+                PwdDeepLApiKey.Password = appSettings.DeepLApiKey;
+            }
+            if (!string.IsNullOrWhiteSpace(appSettings.OpenAiBaseUrl)) TxtOpenAiUrl.Text = appSettings.OpenAiBaseUrl;
+            if (!string.IsNullOrWhiteSpace(appSettings.OpenAiModel)) TxtOpenAiModel.Text = appSettings.OpenAiModel;
+            if (!string.IsNullOrWhiteSpace(appSettings.PreferredProvider))
+            {
+                switch (appSettings.PreferredProvider)
+                {
+                    case "LocalDictionary": if (RbProviderLocal != null) RbProviderLocal.IsChecked = true; break;
+                    case "DeepL": if (RbProviderDeepL != null) RbProviderDeepL.IsChecked = true; break;
+                    case "GoogleWeb": if (RbProviderGoogleWeb != null) RbProviderGoogleWeb.IsChecked = true; break;
+                    case "CustomAi": if (RbProviderCustomAi != null) RbProviderCustomAi.IsChecked = true; break;
+                    default: if (RbProviderGemini != null) RbProviderGemini.IsChecked = true; break;
+                }
+            }
+            if (!string.IsNullOrWhiteSpace(appSettings.LastSelectedProfileName))
+            {
+                var idx = _profiles.FindIndex(p => p.GameName.Equals(appSettings.LastSelectedProfileName, StringComparison.OrdinalIgnoreCase));
+                if (idx >= 0) CmbProfiles.SelectedIndex = idx;
+            }
+        }
+
+        _engine.CurrentProfile = _profiles[CmbProfiles.SelectedIndex];
+
     }
 
     private string? LoadLastSelectedProfileName()
@@ -460,7 +498,16 @@ public partial class MainWindow : Window
                 TxtPreviewResolution.Text = $"  ({bounds.Width}x{bounds.Height})";
             }
 
-            var bgra = _previewCaptureService.CaptureRegionBgra(bounds, out int w, out int h);
+            byte[]? bgra = null;
+            int w = 0, h = 0;
+            if (_engine.TargetWindowHwnd != 0)
+            {
+                bgra = _previewCaptureService.CaptureWindowBgra(_engine.TargetWindowHwnd, out w, out h);
+            }
+            if (bgra == null || w <= 0 || h <= 0)
+            {
+                bgra = _previewCaptureService.CaptureRegionBgra(bounds, out w, out h);
+            }
             if (bgra == null || w <= 0 || h <= 0) return;
 
             var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Bgra32, null, bgra, w * 4);
@@ -681,11 +728,20 @@ public partial class MainWindow : Window
                 _engine.TargetWindowHwnd = win.Hwnd;
                 _engine.CurrentProfile.TargetWindowTitle = win.Title;
                 _engine.CurrentProfile.TargetProcessName = win.ProcessName;
+                WindowHelper.BringWindowToFront(win.Hwnd);
             }
         }
 
         CaptureLivePreview();
         ApplyNormalizedPercentToPixelRegion();
+    }
+
+    private void OnFocusWindowClicked(object sender, RoutedEventArgs e)
+    {
+        if (_engine.TargetWindowHwnd != 0)
+        {
+            WindowHelper.BringWindowToFront(_engine.TargetWindowHwnd);
+        }
     }
 
     private void OnSelectRoiClicked(object sender, RoutedEventArgs e)
@@ -988,6 +1044,22 @@ public partial class MainWindow : Window
             }
         }
 
+        _engine.CurrentProfile.PreferredProvider = "Gemini";
+        SaveLastSelectedProfileName(_engine.CurrentProfile.GameName);
+
+        // Global ayarları diske kalıcı yaz (uygulama kapanıp açılınca kayıp olmasın)
+        var globalSettings = new AppSettings
+        {
+            GeminiApiKey = key,
+            GeminiModel = model,
+            DeepLApiKey = _engine.CurrentProfile.DeepLApiKey,
+            OpenAiBaseUrl = _engine.CurrentProfile.OpenAiBaseUrl,
+            OpenAiModel = _engine.CurrentProfile.OpenAiModel,
+            PreferredProvider = "Gemini",
+            LastSelectedProfileName = _engine.CurrentProfile.GameName
+        };
+        _ = _appSettingsService.SaveAsync(globalSettings);
+
         MessageBox.Show("Google AI Studio Gemini API anahtarı ve modeli başarıyla kaydedildi ve aktif çeviri motoru yapıldı!", "Google Gemini", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
@@ -1008,6 +1080,19 @@ public partial class MainWindow : Window
 
         if (RbProviderDeepL != null) RbProviderDeepL.IsChecked = true;
         _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.DeepLProvider;
+
+        // Global ayarları diske kalıcı yaz (uygulama kapanıp açılınca kayıp olmasın)
+        var dlSettings = new AppSettings
+        {
+            GeminiApiKey = _engine.CurrentProfile.GeminiApiKey,
+            GeminiModel = _engine.CurrentProfile.GeminiModel,
+            DeepLApiKey = key,
+            OpenAiBaseUrl = _engine.CurrentProfile.OpenAiBaseUrl,
+            OpenAiModel = _engine.CurrentProfile.OpenAiModel,
+            PreferredProvider = "DeepL",
+            LastSelectedProfileName = _engine.CurrentProfile.GameName
+        };
+        _ = _appSettingsService.SaveAsync(dlSettings);
 
         MessageBox.Show("DeepL API anahtarı başarıyla kaydedildi ve aktif çeviri motoru yapıldı!", "DeepL", MessageBoxButton.OK, MessageBoxImage.Information);
     }
@@ -1115,12 +1200,22 @@ public partial class MainWindow : Window
         _engine.CurrentProfile.MinDisplayTimeBaseMs = (int)SliderMinBaseMs.Value;
         _engine.CurrentProfile.MinDisplayTimePerWordMs = (int)SliderPerWordMs.Value;
 
-        _engine.CurrentProfile.GeminiApiKey = PwdGeminiApiKey.Password.Trim();
+        string geminiKey = PwdGeminiApiKey.Visibility == Visibility.Visible
+            ? PwdGeminiApiKey.Password.Trim()
+            : TxtGeminiApiKeyVisible.Text.Trim();
+        _engine.CurrentProfile.GeminiApiKey = geminiKey;
+        TxtGeminiApiKeyVisible.Text = geminiKey;
+        PwdGeminiApiKey.Password = geminiKey;
         _engine.CurrentProfile.GeminiModel = GetSelectedGeminiModelId();
         _engine.TranslationManager.GeminiProvider.ApiKey = _engine.CurrentProfile.GeminiApiKey;
         _engine.TranslationManager.GeminiProvider.ModelName = _engine.CurrentProfile.GeminiModel;
 
-        _engine.CurrentProfile.DeepLApiKey = PwdDeepLApiKey.Password.Trim();
+        string deepLKey = PwdDeepLApiKey.Visibility == Visibility.Visible
+            ? PwdDeepLApiKey.Password.Trim()
+            : TxtDeepLApiKeyVisible.Text.Trim();
+        _engine.CurrentProfile.DeepLApiKey = deepLKey;
+        TxtDeepLApiKeyVisible.Text = deepLKey;
+        PwdDeepLApiKey.Password = deepLKey;
         _engine.TranslationManager.DeepLProvider.ApiKey = _engine.CurrentProfile.DeepLApiKey;
 
         _engine.CurrentProfile.OpenAiBaseUrl = TxtOpenAiUrl.Text.Trim();
@@ -1666,6 +1761,19 @@ public partial class MainWindow : Window
         // Son seçili profil ve ayarları diske kaydet
         SyncProfileFromUi();
         _profileStorage.SaveAsync(_engine.CurrentProfile).GetAwaiter().GetResult();
+
+        // Global ayarları (API anahtarları, model, provider, son profil) diske kalıcı yaz
+        _ = _appSettingsService.SaveAsync(new AppSettings
+        {
+            GeminiApiKey = _engine.CurrentProfile.GeminiApiKey,
+            GeminiModel = _engine.CurrentProfile.GeminiModel,
+            DeepLApiKey = _engine.CurrentProfile.DeepLApiKey,
+            OpenAiBaseUrl = _engine.CurrentProfile.OpenAiBaseUrl,
+            OpenAiModel = _engine.CurrentProfile.OpenAiModel,
+            PreferredProvider = _engine.CurrentProfile.PreferredProvider,
+            LastSelectedProfileName = _engine.CurrentProfile.GameName
+        });
+
         SaveLastSelectedProfileName(_engine.CurrentProfile.GameName);
 
         nint hwnd = new WindowInteropHelper(this).Handle;

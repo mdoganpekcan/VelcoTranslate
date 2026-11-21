@@ -256,7 +256,7 @@ public class TranslationEngine : IDisposable
                 int height;
                 if (TargetWindowHwnd != 0)
                 {
-                    bgra = _captureService.CaptureWindowBgra(TargetWindowHwnd, out width, out height);
+                    bgra = _captureService.CaptureWindowRegionBgra(TargetWindowHwnd, effectiveRegion, out width, out height);
                 }
                 else
                 {

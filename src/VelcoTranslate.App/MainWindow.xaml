@@ -272,10 +272,13 @@
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <ComboBox x:Name="CmbGameWindows" SelectionChanged="OnGameWindowSelected"/>
                                     <Button Grid.Column="1" Content="🔄 Pencereleri Yenile" Margin="10,0,0,0" Padding="14,6"
                                             Background="#1C2738" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand" Click="OnRefreshWindowsClicked"/>
+                                    <Button Grid.Column="2" x:Name="BtnFocusWindow" Content="🎯 Pencereye Odaklan" Margin="10,0,0,0" Padding="14,6"
+                                            Background="#1C2738" Foreground="#FFD700" BorderThickness="0" Cursor="Hand" Click="OnFocusWindowClicked"/>
                                 </Grid>
                                 <CheckBox x:Name="ChkTrackWindowPosition" Content="Pencere Taşıma Takibi (Oyun penceresi ekranda taşındığında altyazı alanını otomatik güncelle)"
                                           Foreground="#ECEFF4" IsChecked="True" Margin="0,8,0,0"/>
