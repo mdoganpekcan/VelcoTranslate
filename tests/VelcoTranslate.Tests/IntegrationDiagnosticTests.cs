@@ -1262,22 +1262,22 @@ public class IntegrationDiagnosticTests
     // =========================================================================
 
     [Fact]
-    public void GameProfile_ShowInScreenCapture_DefaultsToTrue_And_CanBeToggled()
+    public void GameProfile_ShowInScreenCapture_DefaultsToFalse_And_CanBeToggled()
     {
         var profile = new GameProfile();
-        Assert.True(profile.ShowInScreenCapture, "GameProfile.ShowInScreenCapture must default to true for OBS and snipping capture!");
+        Assert.False(profile.ShowInScreenCapture, "GameProfile.ShowInScreenCapture must default to false — overlay is excluded from screen capture to prevent self-OCR loops!");
 
-        profile.ShowInScreenCapture = false;
-        Assert.False(profile.ShowInScreenCapture);
+        profile.ShowInScreenCapture = true;
+        Assert.True(profile.ShowInScreenCapture);
 
         // Verify JSON round-trip serialization retains the flag
         string json = System.Text.Json.JsonSerializer.Serialize(profile);
         var restored = System.Text.Json.JsonSerializer.Deserialize<GameProfile>(json);
 
         Assert.NotNull(restored);
-        Assert.False(restored.ShowInScreenCapture);
+        Assert.True(restored.ShowInScreenCapture);
 
-        _output.WriteLine("[OBS Capture Toggle Test] GameProfile.ShowInScreenCapture defaults to true and serializes cleanly.");
+        _output.WriteLine("[OBS Capture Toggle Test] GameProfile.ShowInScreenCapture defaults to false and serializes cleanly.");
     }
 
     [Fact]

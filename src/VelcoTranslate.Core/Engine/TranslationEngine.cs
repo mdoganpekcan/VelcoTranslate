@@ -409,12 +409,21 @@ public class TranslationEngine : IDisposable
                     continue;
                 }
 
-                // Self-OCR Loop guard (desktop mode only): drop text that is >= 0.80 similar
+                // Self-OCR Loop guard (all modes): drop text that is >= 0.80 similar
                 // to a recently emitted translation — prevents overlay text from being re-OCR'd
-                // and re-translated endlessly when WDA_EXCLUDEFROMCAPTURE is not active.
-                if (TargetWindowHwnd == 0 && IsSelfOcrCandidate(cleaned))
+                // and re-translated endlessly.
+                // Türkçe kalkanı: Kaynak dil İngilizce iken OCR metni Türkçe'ye özgü
+                // karakterler içeriyorsa kendi altyazı sızıntımız olduğu için reddedilir.
+                if (IsSelfOcrCandidate(cleaned) || (CurrentProfile.SourceLanguage == "en" && IsTurkishOverlayLeak(cleaned)))
                 {
-                    Log.Debug("OCR_NOISE", $"Self-OCR candidate discarded: {cleaned}");
+                    if (IsTurkishOverlayLeak(cleaned))
+                    {
+                        Log.Warn("SELF_OCR", $"Detected Turkish overlay leak in OCR: '{cleaned}' — rejected!");
+                    }
+                    else
+                    {
+                        Log.Debug("OCR_NOISE", $"Self-OCR candidate discarded: {cleaned}");
+                    }
                     await Task.Delay(LoopDelayMs, ct);
                     continue;
                 }
@@ -598,6 +607,24 @@ public class TranslationEngine : IDisposable
             {
                 active++;
                 if (active >= minPixels) return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Türkçe Kalkanı: Kaynak dil İngilizce iken OCR metni Türkçe'ye özgü karakterler
+    /// (ç, ğ, ı, ö, ş, ü ve büyük harfleri) içeriyorsa, bu metnin kendi altyazı pencemizin
+    /// sızıntısı olduğu anlamına gelir — OCR tekrar çevrilmeden reddedilir.
+    /// </summary>
+    private static bool IsTurkishOverlayLeak(string text)
+    {
+        foreach (var c in text)
+        {
+            switch (c)
+            {
+                case 'ç' or 'Ç' or 'ğ' or 'Ğ' or 'ı' or 'İ' or 'ö' or 'Ö' or 'ş' or 'Ş' or 'ü' or 'Ü':
+                    return true;
             }
         }
         return false;

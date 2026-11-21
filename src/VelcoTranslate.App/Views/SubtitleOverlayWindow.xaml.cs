@@ -52,9 +52,9 @@ public partial class SubtitleOverlayWindow : Window
             NativeMethods.MakeWindowClickThrough(_hwnd);
         }
 
-        // Respect ShowInScreenCapture (OBS / screenshots vs hidden from capture)
-        // GDI BitBlt SRCCOPY already excludes layered overlay from our own OCR capture
-        NativeMethods.SetCaptureVisibility(_hwnd, _profile.ShowInScreenCapture);
+        // Kural 4: Altyazı penceresini DAİMA ekran yakalamadan hariç tut (WDA_EXCLUDEFROMCAPTURE).
+        // Bu sayede kendi Türkçe çevirimiz OCR tarafından tekrar yakalanmaz ve sonsuz döngü önlenir.
+        NativeMethods.ExcludeFromCapture(_hwnd);
     }
 
     public void SetInteractiveMode(bool interactive)
@@ -87,7 +87,7 @@ public partial class SubtitleOverlayWindow : Window
                 OverlayBorder.Cursor = null;
             }
 
-            NativeMethods.SetCaptureVisibility(_hwnd, _profile.ShowInScreenCapture);
+            NativeMethods.ExcludeFromCapture(_hwnd);
         }
     }
 
@@ -191,7 +191,7 @@ public partial class SubtitleOverlayWindow : Window
 
             if (_hwnd != 0)
             {
-                NativeMethods.SetCaptureVisibility(_hwnd, _profile.ShowInScreenCapture);
+                NativeMethods.ExcludeFromCapture(_hwnd);
             }
 
             var (dpiX, dpiY) = GetDpiScales();

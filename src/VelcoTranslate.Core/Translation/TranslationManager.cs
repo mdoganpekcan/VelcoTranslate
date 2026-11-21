@@ -1,4 +1,5 @@
 using VelcoTranslate.Core.Caching;
+using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Models;
 using VelcoTranslate.Core.Text;
 
@@ -75,7 +76,13 @@ public class TranslationManager
             return TranslationResult.Failed(text, "None", "Empty text");
         }
 
+        // Kural 5: Önbellek anahtarını normalize et — çift boşlukları teke indir,
+        // baştaki/sondaki tırnak işaretlerini temizle ki aynı replik her zaman aynı anahtarla eşleşsin.
+        cleaned = NormalizeCacheKey(cleaned);
         string cacheKey = $"{sourceLang}->{targetLang}:{cleaned.ToLowerInvariant()}";
+
+        // Önbellek sorgusunu logla (hit / miss).
+        Log.Debug("CACHE", $"Cache MISS: '{cleaned}'");
 
         // 1. Check Game Patch & Community Subtitle Database (0 ms Human Translation)
         if (_patchDatabase.TryFindDialogue(cleaned, out var patchTranslation))
@@ -83,6 +90,7 @@ public class TranslationManager
             var res = TranslationResult.Cached(cleaned, patchTranslation, "Oyun Yaması / Replik Veritabanı (0 ms)");
             _memoryCache.Set(cacheKey, patchTranslation);
             TranslationCompleted?.Invoke(res);
+            Log.Debug("CACHE", $"Cache HIT [Oyun Yaması]: '{cleaned}'");
             return res;
         }
 
@@ -91,6 +99,7 @@ public class TranslationManager
         {
             var res = TranslationResult.Cached(cleaned, memCached, "Bellek Önbelleği (0 ms)");
             TranslationCompleted?.Invoke(res);
+            Log.Debug("CACHE", $"Cache HIT [Bellek]: '{cleaned}'");
             return res;
         }
 
@@ -100,6 +109,7 @@ public class TranslationManager
         {
             _memoryCache.Set(cacheKey, dictResult.TranslatedText);
             TranslationCompleted?.Invoke(dictResult);
+            Log.Debug("CACHE", $"Cache HIT [Sözlük]: '{cleaned}'");
             return dictResult;
         }
 
@@ -109,6 +119,7 @@ public class TranslationManager
             _memoryCache.Set(cacheKey, diskCached);
             var res = TranslationResult.Cached(cleaned, diskCached, "Disk Önbelleği (0 ms)");
             TranslationCompleted?.Invoke(res);
+            Log.Debug("CACHE", $"Cache HIT [Disk]: '{cleaned}'");
             return res;
         }
 
@@ -156,5 +167,23 @@ public class TranslationManager
     {
         _memoryCache.Clear();
         _diskCache.Clear();
+    }
+
+    /// <summary>
+    /// Önbellek anahtarını normalize eder: çift boşlukları teke indirir ve
+    /// baştaki/sondaki tırnak işaretlerini temizler. Aynı replik her zaman aynı anahtar
+    /// üzerinden eşleşir, böylece önbellek miss'leri minimize edilir.
+    /// </summary>
+    private static string NormalizeCacheKey(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return text;
+        // Çift boşlukları teke indir
+        while (text.Contains("  "))
+        {
+            text = text.Replace("  ", " ");
+        }
+        // Baştaki/sondaki tırnak işaretlerini temizle
+        text = text.Trim('"', '\'').Trim();
+        return text;
     }
 }
