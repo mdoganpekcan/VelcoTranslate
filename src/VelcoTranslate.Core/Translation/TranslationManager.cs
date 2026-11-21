@@ -148,4 +148,13 @@ public class TranslationManager
         TranslationCompleted?.Invoke(result);
         return result;
     }
+
+    /// <summary>
+    /// Tüm çeviri önbelleğini temizler: bellek (LRU) ve disk önbelleği.
+    /// </summary>
+    public void ClearCache()
+    {
+        _memoryCache.Clear();
+        _diskCache.Clear();
+    }
 }

@@ -161,6 +161,14 @@ public class TranslationEngine : IDisposable
         else Start();
     }
 
+    /// <summary>
+    /// Tüm çeviri önbelleğini temizler (bellek + disk).
+    /// </summary>
+    public void ClearCache()
+    {
+        _translationManager.ClearCache();
+    }
+
     private async Task ProcessingLoopAsync(CancellationToken ct)
     {
         try

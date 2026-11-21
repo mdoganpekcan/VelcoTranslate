@@ -93,4 +93,27 @@ public class DiskCacheService
             }
         }
     }
+
+    /// <summary>
+    /// Tüm önbelleği temizler: RAM'deki dictionary ve diskteki translations_cache.json dosyası.
+    /// </summary>
+    public void Clear()
+    {
+        lock (_lock)
+        {
+            _diskCache.Clear();
+            _isDirty = true;
+            try
+            {
+                if (File.Exists(_cacheFilePath))
+                {
+                    File.Delete(_cacheFilePath);
+                }
+            }
+            catch
+            {
+                // Non-critical; memory already cleared
+            }
+        }
+    }
 }

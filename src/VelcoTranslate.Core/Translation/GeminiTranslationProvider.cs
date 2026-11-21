@@ -207,6 +207,15 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                     ? rawName["models/".Length..]
                     : rawName;
 
+                // Kara liste filtresi: render/imaj/ses/muzik modellerini dışla
+                string lowerId = modelId.ToLowerInvariant();
+                if (lowerId.Contains("lyria") || lowerId.Contains("robotics") || lowerId.Contains("banana")
+                    || lowerId.Contains("clip") || lowerId.Contains("embed") || lowerId.Contains("imagen")
+                    || lowerId.Contains("audio") || lowerId.Contains("tts"))
+                {
+                    continue;
+                }
+
                 string desc = item.TryGetProperty("description", out var descElem)
                     ? descElem.GetString() ?? string.Empty
                     : string.Empty;

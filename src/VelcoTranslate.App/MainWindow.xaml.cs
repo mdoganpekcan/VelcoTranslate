@@ -10,6 +10,7 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using VelcoTranslate.App.Views;
+using VelcoTranslate.Core.Caching;
 using VelcoTranslate.Core.Engine;
 using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
@@ -29,6 +30,7 @@ public partial class MainWindow : Window
     private const uint VK_F10 = 0x79;
 
     private readonly TranslationEngine _engine = new();
+    private readonly ProfileStorageService _profileStorage = new();
     private readonly ScreenCaptureService _previewCaptureService = new();
     private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private SubtitleOverlayWindow? _overlay;
@@ -59,54 +61,71 @@ public partial class MainWindow : Window
 
     private void InitProfiles()
     {
-        _profiles.Add(new GameProfile
-        {
-            GameName = "Genel Oyun (Varsayılan)",
-            Region = new SubtitleRegion(360, 850, 1200, 160),
-            OverlayX = 360, OverlayY = 850, OverlayWidth = 1200, OverlayHeight = 160,
-            LuminanceThreshold = 185
-        });
+        // Diskten kayıtlı profilleri yükle
+        var saved = _profileStorage.GetAllProfilesAsync().GetAwaiter().GetResult();
 
-        _profiles.Add(new GameProfile
+        if (saved != null && saved.Count > 0)
         {
-            GameName = "The Witcher 3: Wild Hunt",
-            Region = new SubtitleRegion(400, 880, 1120, 140),
-            OverlayX = 400, OverlayY = 880, OverlayWidth = 1120, OverlayHeight = 140,
-            LuminanceThreshold = 200,
-            DetectYellowSubtitles = true,
-            GlossaryTerms = new(StringComparer.OrdinalIgnoreCase)
+            _profiles.Clear();
+            _profiles.AddRange(saved);
+        }
+        else
+        {
+            // Diskte hiç profil yoksa varsayılan 4 profili oluştur ve kaydet
+            _profiles.Add(new GameProfile
             {
-                ["Geralt"] = "Geralt",
-                ["Ciri"] = "Ciri",
-                ["Yennefer"] = "Yennefer",
-                ["Novigrad"] = "Novigrad",
-                ["Witcher"] = "Efsunger"
-            }
-        });
+                GameName = "Genel Oyun (Varsayılan)",
+                Region = new SubtitleRegion(360, 850, 1200, 160),
+                OverlayX = 360, OverlayY = 850, OverlayWidth = 1200, OverlayHeight = 160,
+                LuminanceThreshold = 185
+            });
 
-        _profiles.Add(new GameProfile
-        {
-            GameName = "Cyberpunk 2077",
-            Region = new SubtitleRegion(450, 860, 1020, 150),
-            OverlayX = 450, OverlayY = 860, OverlayWidth = 1020, OverlayHeight = 150,
-            LuminanceThreshold = 190,
-            DetectYellowSubtitles = true,
-            GlossaryTerms = new(StringComparer.OrdinalIgnoreCase)
+            _profiles.Add(new GameProfile
             {
-                ["Night City"] = "Night City",
-                ["Arasaka"] = "Arasaka",
-                ["Johnny"] = "Johnny",
-                ["Fixer"] = "Fixer"
-            }
-        });
+                GameName = "The Witcher 3: Wild Hunt",
+                Region = new SubtitleRegion(400, 880, 1120, 140),
+                OverlayX = 400, OverlayY = 880, OverlayWidth = 1120, OverlayHeight = 140,
+                LuminanceThreshold = 200,
+                DetectYellowSubtitles = true,
+                GlossaryTerms = new(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Geralt"] = "Geralt",
+                    ["Ciri"] = "Ciri",
+                    ["Yennefer"] = "Yennefer",
+                    ["Novigrad"] = "Novigrad",
+                    ["Witcher"] = "Efsunger"
+                }
+            });
 
-        _profiles.Add(new GameProfile
-        {
-            GameName = "Baldur's Gate 3",
-            Region = new SubtitleRegion(300, 820, 1320, 180),
-            OverlayX = 300, OverlayY = 820, OverlayWidth = 1320, OverlayHeight = 180,
-            LuminanceThreshold = 180
-        });
+            _profiles.Add(new GameProfile
+            {
+                GameName = "Cyberpunk 2077",
+                Region = new SubtitleRegion(450, 860, 1020, 150),
+                OverlayX = 450, OverlayY = 860, OverlayWidth = 1020, OverlayHeight = 150,
+                LuminanceThreshold = 190,
+                DetectYellowSubtitles = true,
+                GlossaryTerms = new(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Night City"] = "Night City",
+                    ["Arasaka"] = "Arasaka",
+                    ["Johnny"] = "Johnny",
+                    ["Fixer"] = "Fixer"
+                }
+            });
+
+            _profiles.Add(new GameProfile
+            {
+                GameName = "Baldur's Gate 3",
+                Region = new SubtitleRegion(300, 820, 1320, 180),
+                OverlayX = 300, OverlayY = 820, OverlayWidth = 1320, OverlayHeight = 180,
+                LuminanceThreshold = 180
+            });
+
+            foreach (var p in _profiles)
+            {
+                _profileStorage.SaveAsync(p).GetAwaiter().GetResult();
+            }
+        }
 
         CmbProfiles.Items.Clear();
         foreach (var p in _profiles)
@@ -114,6 +133,42 @@ public partial class MainWindow : Window
             CmbProfiles.Items.Add(p.GameName);
         }
         CmbProfiles.SelectedIndex = 0;
+
+        // Açılışta son seçili profili aktif yap (diskte kaydedilmişsa)
+        var lastProfileName = LoadLastSelectedProfileName();
+        if (!string.IsNullOrEmpty(lastProfileName))
+        {
+            var idx = _profiles.FindIndex(p => p.GameName.Equals(lastProfileName, StringComparison.OrdinalIgnoreCase));
+            if (idx >= 0) CmbProfiles.SelectedIndex = idx;
+        }
+    }
+
+    private string? LoadLastSelectedProfileName()
+    {
+        try
+        {
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string stateFile = Path.Combine(appData, "VelcoTranslate", "last_profile.txt");
+            if (File.Exists(stateFile))
+            {
+                return File.ReadAllText(stateFile).Trim();
+            }
+        }
+        catch { return null; }
+        return null;
+    }
+
+    private void SaveLastSelectedProfileName(string? gameName)
+    {
+        if (string.IsNullOrEmpty(gameName)) return;
+        try
+        {
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string dir = Path.Combine(appData, "VelcoTranslate");
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "last_profile.txt"), gameName);
+        }
+        catch { }
     }
 
     private void RefreshGameWindows()
@@ -900,7 +955,7 @@ public partial class MainWindow : Window
 
     private async void OnSaveGeminiKeyClicked(object sender, RoutedEventArgs e)
     {
-        string key = TxtGeminiApiKey.Text.Trim();
+        string key = PwdGeminiApiKey.Password.Trim();
         string model = GetSelectedGeminiModelId();
 
         _engine.CurrentProfile.GeminiApiKey = key;
@@ -947,7 +1002,7 @@ public partial class MainWindow : Window
 
     private void OnSaveDeepLKeyClicked(object sender, RoutedEventArgs e)
     {
-        string key = TxtDeepLApiKey.Text.Trim();
+        string key = PwdDeepLApiKey.Password.Trim();
         _engine.CurrentProfile.DeepLApiKey = key;
         _engine.TranslationManager.DeepLProvider.ApiKey = key;
 
@@ -957,6 +1012,44 @@ public partial class MainWindow : Window
         MessageBox.Show("DeepL API anahtarı başarıyla kaydedildi ve aktif çeviri motoru yapıldı!", "DeepL", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
+    private void OnToggleGeminiVisibilityClicked(object sender, RoutedEventArgs e)
+    {
+        bool hidden = PwdGeminiApiKey.Visibility == Visibility.Visible;
+        if (hidden)
+        {
+            TxtGeminiApiKeyVisible.Text = PwdGeminiApiKey.Password;
+            TxtGeminiApiKeyVisible.Visibility = Visibility.Visible;
+            PwdGeminiApiKey.Visibility = Visibility.Collapsed;
+            (sender as Button)!.Content = "🙈";
+        }
+        else
+        {
+            PwdGeminiApiKey.Password = TxtGeminiApiKeyVisible.Text;
+            PwdGeminiApiKey.Visibility = Visibility.Visible;
+            TxtGeminiApiKeyVisible.Visibility = Visibility.Collapsed;
+            (sender as Button)!.Content = "👁️";
+        }
+    }
+
+    private void OnToggleDeepLVisibilityClicked(object sender, RoutedEventArgs e)
+    {
+        bool hidden = PwdDeepLApiKey.Visibility == Visibility.Visible;
+        if (hidden)
+        {
+            TxtDeepLApiKeyVisible.Text = PwdDeepLApiKey.Password;
+            TxtDeepLApiKeyVisible.Visibility = Visibility.Visible;
+            PwdDeepLApiKey.Visibility = Visibility.Collapsed;
+            (sender as Button)!.Content = "🙈";
+        }
+        else
+        {
+            PwdDeepLApiKey.Password = TxtDeepLApiKeyVisible.Text;
+            PwdDeepLApiKey.Visibility = Visibility.Visible;
+            TxtDeepLApiKeyVisible.Visibility = Visibility.Collapsed;
+            (sender as Button)!.Content = "👁️";
+        }
+    }
+
     private void OnOpenDeepLLinkClicked(object sender, RoutedEventArgs e)
     {
         try
@@ -964,6 +1057,13 @@ public partial class MainWindow : Window
             Process.Start(new ProcessStartInfo("https://www.deepl.com/pro-api") { UseShellExecute = true });
         }
         catch { }
+    }
+
+    private void OnClearCacheClicked(object sender, RoutedEventArgs e)
+    {
+        _engine.ClearCache();
+        TxtCacheHit.Text = "Temizlendi (0 ms)";
+        MessageBox.Show("Çeviri önbelleği (bellek ve disk) başarıyla temizlendi.", "VelcoTranslate", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void OnMinBaseMsChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -1015,12 +1115,12 @@ public partial class MainWindow : Window
         _engine.CurrentProfile.MinDisplayTimeBaseMs = (int)SliderMinBaseMs.Value;
         _engine.CurrentProfile.MinDisplayTimePerWordMs = (int)SliderPerWordMs.Value;
 
-        _engine.CurrentProfile.GeminiApiKey = TxtGeminiApiKey.Text.Trim();
+        _engine.CurrentProfile.GeminiApiKey = PwdGeminiApiKey.Password.Trim();
         _engine.CurrentProfile.GeminiModel = GetSelectedGeminiModelId();
         _engine.TranslationManager.GeminiProvider.ApiKey = _engine.CurrentProfile.GeminiApiKey;
         _engine.TranslationManager.GeminiProvider.ModelName = _engine.CurrentProfile.GeminiModel;
 
-        _engine.CurrentProfile.DeepLApiKey = TxtDeepLApiKey.Text.Trim();
+        _engine.CurrentProfile.DeepLApiKey = PwdDeepLApiKey.Password.Trim();
         _engine.TranslationManager.DeepLProvider.ApiKey = _engine.CurrentProfile.DeepLApiKey;
 
         _engine.CurrentProfile.OpenAiBaseUrl = TxtOpenAiUrl.Text.Trim();
@@ -1079,11 +1179,11 @@ public partial class MainWindow : Window
             SliderMinBaseMs.Value = p.MinDisplayTimeBaseMs;
             SliderPerWordMs.Value = p.MinDisplayTimePerWordMs;
 
-            TxtGeminiApiKey.Text = p.GeminiApiKey;
+            PwdGeminiApiKey.Password = p.GeminiApiKey;
             SetSelectedGeminiModel(p.GeminiModel);
             _engine.TranslationManager.GeminiProvider.ApiKey = p.GeminiApiKey;
             _engine.TranslationManager.GeminiProvider.ModelName = p.GeminiModel;
-            TxtDeepLApiKey.Text = p.DeepLApiKey;
+            PwdDeepLApiKey.Password = p.DeepLApiKey;
             TxtOpenAiUrl.Text = p.OpenAiBaseUrl;
             TxtOpenAiModel.Text = p.OpenAiModel;
 
@@ -1147,6 +1247,8 @@ public partial class MainWindow : Window
             RefreshGlossaryUi();
             UpdatePreviewRoiBox();
             ApplyProfileToOverlay();
+
+            SaveLastSelectedProfileName(p.GameName);
         }
     }
 
@@ -1203,7 +1305,9 @@ public partial class MainWindow : Window
     private void OnSaveProfileClicked(object sender, RoutedEventArgs e)
     {
         SyncProfileFromUi();
-        MessageBox.Show("Oyun profili başarıyla güncellendi ve kaydedildi!", "VelcoTranslate", MessageBoxButton.OK, MessageBoxImage.Information);
+        _profileStorage.SaveAsync(_engine.CurrentProfile).GetAwaiter().GetResult();
+        SaveLastSelectedProfileName(_engine.CurrentProfile.GameName);
+        MessageBox.Show("Oyun profili başarıyla güncellendi ve diske kaydedildi!", "VelcoTranslate", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
     private void OnExportProfileClicked(object sender, RoutedEventArgs e)
@@ -1558,6 +1662,11 @@ public partial class MainWindow : Window
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         _previewTimer.Stop();
+
+        // Son seçili profil ve ayarları diske kaydet
+        SyncProfileFromUi();
+        _profileStorage.SaveAsync(_engine.CurrentProfile).GetAwaiter().GetResult();
+        SaveLastSelectedProfileName(_engine.CurrentProfile.GameName);
 
         nint hwnd = new WindowInteropHelper(this).Handle;
         NativeMethods.UnregisterHotKey(hwnd, HOTKEY_ID_F8);

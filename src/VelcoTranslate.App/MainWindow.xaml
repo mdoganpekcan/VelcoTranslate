@@ -245,6 +245,9 @@
                     <TextBlock x:Name="TxtTransLatency" Text="-- ms" FontSize="12" FontWeight="SemiBold" Foreground="#FFD600"/>
                     <TextBlock Text="   |   💾 Önbellek: " FontSize="12" Foreground="#8F9BB3"/>
                     <TextBlock x:Name="TxtCacheHit" Text="Hazır (0 ms)" FontSize="12" FontWeight="SemiBold" Foreground="#00E676"/>
+                    <Button x:Name="BtnClearCache" Content="🗑️ Çeviri Önbelleğini Temizle" Margin="12,0,0,0"
+                            Padding="10,2" FontSize="11" BorderThickness="0" Background="#1C2738" Foreground="#FF5252"
+                            Cursor="Hand" Click="OnClearCacheClicked"/>
                 </StackPanel>
                 <TextBlock Grid.Column="1" Text="💡 Kısayollar: F8 (Aç/Kapa) | F9 (Tek Seferlik Çevir) | F10 (Gizle/Göster)"
                            FontSize="11" Foreground="#64748B" VerticalAlignment="Center"/>
@@ -655,7 +658,15 @@
                                         <ColumnDefinition Width="260"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="TxtGeminiApiKey" Text="" ToolTip="Google AI Studio Gemini API Key"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <PasswordBox x:Name="PwdGeminiApiKey" Password="" ToolTip="Google AI Studio Gemini API Key"/>
+                                        <TextBox x:Name="TxtGeminiApiKeyVisible" Visibility="Collapsed" ToolTip="Google AI Studio Gemini API Key"/>
+                                        <Button Grid.Column="1" x:Name="BtnToggleGeminiVisibility" Content="👁️" Padding="10,4" BorderThickness="0" Background="#1C2738" Foreground="#00E5FF" Cursor="Hand" Click="OnToggleGeminiVisibilityClicked"/>
+                                    </Grid>
                                     <ComboBox Grid.Column="1" x:Name="CmbGeminiModel" Margin="8,0,0,0" SelectedIndex="0"
                                               DisplayMemberPath="DisplayName" SelectedValuePath="ModelId"/>
                                     <Button Grid.Column="2" x:Name="BtnSaveGeminiKey" Content="💾 Kaydet ve Aktif Et" Margin="8,0,0,0"
@@ -678,10 +689,19 @@
                                 <Grid Margin="24,0,0,6">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="260"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="TxtDeepLApiKey" Text="" ToolTip="DeepL Auth Key"/>
-                                    <Button Grid.Column="1" x:Name="BtnSaveDeepLKey" Content="💾 Kaydet ve Aktif Et" Margin="8,0,0,0"
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <PasswordBox x:Name="PwdDeepLApiKey" Password="" ToolTip="DeepL Auth Key"/>
+                                        <TextBox x:Name="TxtDeepLApiKeyVisible" Visibility="Collapsed" ToolTip="DeepL Auth Key"/>
+                                        <Button Grid.Column="1" x:Name="BtnToggleDeepLVisibility" Content="👁️" Padding="10,4" BorderThickness="0" Background="#1C2738" Foreground="#00E5FF" Cursor="Hand" Click="OnToggleDeepLVisibilityClicked"/>
+                                    </Grid>
+                                    <Button Grid.Column="2" x:Name="BtnSaveDeepLKey" Content="💾 Kaydet ve Aktif Et" Margin="8,0,0,0"
                                             Background="#1C2738" Foreground="#00E5FF" FontWeight="Bold" Padding="14,6" BorderThickness="0"
                                             Cursor="Hand" Click="OnSaveDeepLKeyClicked"/>
                                 </Grid>
