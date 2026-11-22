@@ -42,6 +42,8 @@ public static class Log
     public static void Warn(string category, string message) => Write(LogLevel.Warn, category, message);
     public static void Error(string category, string message) => Write(LogLevel.Error, category, message);
     public static void Debug(string category, string message) => Write(LogLevel.Debug, category, message);
+    public static void Timing(string stage, long elapsedMs, string engine, string detail = "")
+        => Write(LogLevel.Info, "TIMING", $"stage={stage} ms={elapsedMs} engine={engine} {detail}".TrimEnd());
 
     private static void Write(LogLevel level, string category, string message)
     {
