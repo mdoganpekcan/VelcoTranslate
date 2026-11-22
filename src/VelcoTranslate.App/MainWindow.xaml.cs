@@ -71,6 +71,11 @@ public partial class MainWindow : Window
 
     private void InitProfiles()
     {
+        // Task 5: Eski Profiles/*.json dosyalarındaki düz-metin API anahtarlarını tek şifreli appsettings.json'a topla
+        string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string profilesDir = Path.Combine(appData, "VelcoTranslate", "Profiles");
+        _appSettingsService.MigrateLegacyProfileKeys(profilesDir);
+
         // Diskten kayıtlı profilleri yükle
         var saved = _profileStorage.GetAllProfilesAsync().GetAwaiter().GetResult();
 
@@ -217,6 +222,34 @@ public partial class MainWindow : Window
                 var idx = _profiles.FindIndex(p => p.GameName.Equals(appSettings.LastSelectedProfileName, StringComparison.OrdinalIgnoreCase));
                 if (idx >= 0) CmbProfiles.SelectedIndex = idx;
             }
+
+            // Ön işleme profili, stabilizasyon ve geri dönüş ayarlarını yükle (Task 5)
+            _isUpdatingUi = true;
+            try
+            {
+                if (Enum.TryParse<OcrPreprocessPreset>(appSettings.PreprocessPreset.ToString(), out var preset))
+                {
+                    CmbPreprocessPreset.SelectedIndex = (int)preset;
+                    _engine.CurrentProfile.PreprocessPreset = preset;
+                }
+                ChkEnableStabilization.IsChecked = appSettings.EnableTextStabilization;
+                ChkForceWinRtOcr.IsChecked = appSettings.ForceWinRtOcr;
+                _engine.CurrentProfile.EnableTextStabilization = appSettings.EnableTextStabilization;
+                _engine.CurrentProfile.ForceWinRtOcr = appSettings.ForceWinRtOcr;
+            }
+            finally
+            {
+                _isUpdatingUi = false;
+            }
+
+            // DPAPI yeniden giriş uyarısı (Task 5)
+            if (appSettings.NeedsKeyReentry)
+            {
+                TxtKeyReentryBanner.Visibility = Visibility.Visible;
+            }
+
+            // Aktif OCR motoru rozeti (Task 5)
+            UpdateActiveOcrBadge();
         }
 
         _engine.CurrentProfile = _profiles[CmbProfiles.SelectedIndex];
@@ -387,7 +420,7 @@ public partial class MainWindow : Window
         };
     }
 
-    private void OnWindowLoaded(object sender, RoutedEventArgs e)
+    private async void OnWindowLoaded(object sender, RoutedEventArgs e)
     {
         _overlay = new SubtitleOverlayWindow();
         ApplyProfileToOverlay();
@@ -440,6 +473,35 @@ public partial class MainWindow : Window
         _previewTimer.Start();
         CaptureLivePreview();
         UpdatePreviewRoiBox();
+
+        // v5.5 Task 5: Arayüz ayarlarını uygulama ayarlarından yükle
+        try
+        {
+            var appSettings = await _appSettingsService.LoadAsync();
+            ChkEnableStabilization.IsChecked = appSettings.EnableTextStabilization;
+            ChkForceWinRtOcr.IsChecked = appSettings.ForceWinRtOcr;
+            TxtKeyReentryBanner.Visibility = appSettings.NeedsKeyReentry ? Visibility.Visible : Visibility.Collapsed;
+
+            if (_engine.CurrentProfile != null)
+            {
+                _engine.CurrentProfile.EnableTextStabilization = appSettings.EnableTextStabilization;
+                _engine.CurrentProfile.ForceWinRtOcr = appSettings.ForceWinRtOcr;
+                if (!appSettings.PreprocessPreset.Equals(default(OcrPreprocessPreset)))
+                {
+                    _engine.CurrentProfile.PreprocessPreset = appSettings.PreprocessPreset;
+                }
+            }
+
+            if (CmbPreprocessPreset != null && !_isUpdatingUi && _engine.CurrentProfile != null)
+            {
+                _isUpdatingUi = true;
+                CmbPreprocessPreset.SelectedIndex = (int)_engine.CurrentProfile.PreprocessPreset;
+                _isUpdatingUi = false;
+            }
+
+            UpdateActiveOcrBadge();
+        }
+        catch { }
     }
 
     private nint HwndHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
@@ -1054,6 +1116,83 @@ public partial class MainWindow : Window
         SaveAppSettingsAsync();
     }
 
+    private void OnPreprocessPresetChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingUi || CmbPreprocessPreset.SelectedItem is not ComboBoxItem cbi) return;
+        var tag = cbi.Tag?.ToString() ?? "Auto";
+        if (!Enum.TryParse<OcrPreprocessPreset>(tag, out var preset)) preset = OcrPreprocessPreset.Auto;
+        _engine.SetPreprocessPreset(preset);
+        Log.Info("UI", $"PreprocessPreset changed: {preset}");
+        SaveAppSettingsAsync();
+    }
+
+    private void OnStabilizationChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        bool val = ChkEnableStabilization.IsChecked == true;
+        _engine.CurrentProfile.EnableTextStabilization = val;
+        SaveAppSettingsAsync();
+    }
+
+    private void OnForceWinRtOcrChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        bool val = ChkForceWinRtOcr.IsChecked == true;
+        _engine.CurrentProfile.ForceWinRtOcr = val;
+        SaveAppSettingsAsync();
+    }
+
+    private async void OnBtnDownloadRapidOcrClicked(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        PbRapidOcrDownload.Visibility = Visibility.Visible;
+        PbRapidOcrDownload.Value = 0;
+        TxtDownloadStatus.Text = "İndirme başlatıldı...";
+
+        try
+        {
+            var downloader = new ModelDownloaderService();
+            var cts = new CancellationTokenSource();
+            await downloader.DownloadModelsAsync(
+                ModelDownloaderService.DefaultRapidOcrSpecs,
+                new Progress<double>(p =>
+                {
+                    Dispatcher.Invoke(() =>
+                    {
+                        PbRapidOcrDownload.Value = p;
+                        TxtDownloadStatus.Text = $"İndiriliyor... %{p:F0}";
+                    });
+                }),
+                cts.Token);
+
+            TxtDownloadStatus.Text = "RapidOCR modelleri başarıyla indirildi ve doğrulandı.";
+            Log.Info("UI", "RapidOCR models downloaded successfully");
+        }
+        catch (Exception ex)
+        {
+            TxtDownloadStatus.Text = $"İndirme hatası: {ex.Message}";
+            Log.Error("UI", $"RapidOCR download failed: {ex.Message}");
+        }
+        finally
+        {
+            Dispatcher.Invoke(() => PbRapidOcrDownload.Visibility = Visibility.Collapsed);
+        }
+
+        UpdateActiveOcrBadge();
+    }
+
+    private void UpdateActiveOcrBadge()
+    {
+        bool rapidAvailable = _engine.CurrentProfile.OcrEngine.Equals("RapidOcr", StringComparison.OrdinalIgnoreCase)
+            && new ModelDownloaderService().AreAllModelsPresent();
+        TxtActiveOcrBadge.Text = rapidAvailable
+            ? "RapidOCR (PP-OCRv4, modeller yüklü)"
+            : "WinRT OCR (Fallback — RapidOCR modelleri indirilmedi)";
+        TxtActiveOcrBadge.Foreground = rapidAvailable
+            ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399"))
+            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#38BDF8"));
+    }
+
     private async void SaveAppSettingsAsync()
     {
         try
@@ -1062,6 +1201,9 @@ public partial class MainWindow : Window
             settings.OcrEngine = _engine.CurrentProfile.OcrEngine;
             settings.HardwareDevice = _engine.CurrentProfile.HardwareDevice;
             settings.LastSelectedProfileName = _engine.CurrentProfile.GameName;
+            settings.EnableTextStabilization = _engine.CurrentProfile.EnableTextStabilization;
+            settings.ForceWinRtOcr = _engine.CurrentProfile.ForceWinRtOcr;
+            settings.PreprocessPreset = _engine.CurrentProfile.PreprocessPreset;
             await _appSettingsService.SaveAsync(settings);
         }
         catch { }
@@ -1884,5 +2026,60 @@ public partial class MainWindow : Window
 
         _engine.Dispose();
         _overlay?.Close();
+    }
+
+    // ==================== v5.5 Task 5 — Yeni UI Kontrol Handlerları ====================
+
+    private void CmbPreprocessPreset_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+
+        var selected = CmbPreprocessPreset?.SelectedItem as ComboBoxItem;
+        var tag = selected?.Tag?.ToString();
+        OcrPreprocessPreset preset = tag switch
+        {
+            "RetroWideColored" => OcrPreprocessPreset.RetroWideColored,
+            "WhiteTextHsv" => OcrPreprocessPreset.WhiteTextHsv,
+            "DarkTextOnLight" => OcrPreprocessPreset.DarkTextOnLight,
+            "Raw" => OcrPreprocessPreset.Raw,
+            _ => OcrPreprocessPreset.Auto
+        };
+
+        _engine.CurrentProfile.PreprocessPreset = preset;
+        _engine.SetPreprocessPreset(preset);
+        Log.Info("UI", $"Preprocess preset: {preset}");
+        SaveAppSettingsAsync();
+    }
+
+    private void ChkEnableStabilization_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+        _engine.CurrentProfile.EnableTextStabilization = true;
+        Log.Info("UI", "Metin stabilizasyonu etkinlestirildi");
+        SaveAppSettingsAsync();
+    }
+
+    private void ChkEnableStabilization_Unchecked(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+        _engine.CurrentProfile.EnableTextStabilization = false;
+        Log.Info("UI", "Metin stabilizasyonu devre disi birakildi");
+        SaveAppSettingsAsync();
+    }
+
+    private void ChkForceWinRtOcr_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+        _engine.CurrentProfile.ForceWinRtOcr = true;
+        Log.Info("UI", "WinRT OCR zorlama etkinlestirildi");
+        SaveAppSettingsAsync();
+    }
+
+    private void ChkForceWinRtOcr_Unchecked(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        bool val = ChkForceWinRtOcr.IsChecked == true;
+        _engine.CurrentProfile.ForceWinRtOcr = val;
+        SaveAppSettingsAsync();
     }
 }

@@ -3,6 +3,7 @@ using System.IO;
 using System.Text.Json;
 using System.Threading.Tasks;
 using Microsoft.ML.OnnxRuntime;
+using VelcoTranslate.Core.Models;
 
 namespace VelcoTranslate.Core.Caching;
 
@@ -32,6 +33,7 @@ public class AppSettings
     public int VisionUsageCount { get; set; } = 0;
     public string OcrEngine { get; set; } = "WinRt"; // "WinRt" veya "RapidOcr"
     public string HardwareDevice { get; set; } = "Cpu"; // "Cpu" veya "DirectML_Gpu"
+    public OcrPreprocessPreset PreprocessPreset { get; set; } = OcrPreprocessPreset.Auto;
     public string LastSelectedProfileName { get; set; } = string.Empty;
 
     public bool EnableTextStabilization { get; set; } = true;

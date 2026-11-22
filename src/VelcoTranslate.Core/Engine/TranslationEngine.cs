@@ -67,6 +67,7 @@ public class TranslationEngine : IDisposable
     public GameProfile CurrentProfile { get; set; } = new();
     public OcrBounds? LastOcrBounds => _lastOcrBounds;
 
+    public IOcrEngine OcrEngine => _ocrEngine;
     public TranslationManager TranslationManager => _translationManager;
     public TextToSpeechService TtsService => _ttsService;
 
@@ -97,6 +98,16 @@ public class TranslationEngine : IDisposable
     public void SetOcrEngine(IOcrEngine engine)
     {
         _ocrEngine = engine ?? new WinRtOcrEngine();
+    }
+
+    /// <summary>
+    /// Seçilen ön işleme preset'ini profil ve aktif OCR motoruna uygular.
+    /// </summary>
+    public void SetPreprocessPreset(OcrPreprocessPreset preset)
+    {
+        CurrentProfile.PreprocessPreset = preset;
+        if (_ocrEngine is WinRtOcrEngine winRt) winRt.PreprocessPreset = preset;
+        else if (_ocrEngine is RapidOcrEngine rapidOcr) rapidOcr.PreprocessPreset = preset;
     }
 
     public void Start()
