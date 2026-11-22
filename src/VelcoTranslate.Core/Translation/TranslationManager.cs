@@ -189,7 +189,7 @@ public class TranslationManager
         return result;
     }
 
-    public async Task<TranslationResult> TranslateImageAsync(string base64Image, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
+    public virtual async Task<TranslationResult> TranslateImageAsync(string base64Image, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(base64Image))
             return TranslationResult.Failed(string.Empty, "Manager", "Görüntü verisi boş.");

@@ -96,6 +96,11 @@ public class GameProfile
     public int StabilityDebounceMs { get; set; } = 130;
 
     /// <summary>
+    /// Klasik OCR yerine ekrandaki görseli doğrudan Gemini Multimodal Vision API'ye gönderen hibrit mod.
+    /// </summary>
+    public bool VisionAiEnabled { get; set; } = false;
+
+    /// <summary>
     /// Preset-scoped image preprocessing preset applied before OCR.
     /// </summary>
     public OcrPreprocessPreset PreprocessPreset { get; set; } = OcrPreprocessPreset.Auto;

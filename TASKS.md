@@ -17,7 +17,7 @@
   - Add unit tests verifying cache hits avoid duplicate Vision HTTP calls.
   - Acceptance Criteria: Second identical image query returns in 0 ms from cache.
 
-- [ ] **Task 4: TranslationEngine Hybrid Execution Flow**
+- [x] **Task 4: TranslationEngine Hybrid Execution Flow**
   - Add `VisionAiEnabled` property in `GameProfile`.
   - In `TranslationEngine.OcrCaptureLoopAsync`, when `VisionAiEnabled` is true, pipe changed frame BGRA directly to `TranslationManager.TranslateImageAsync`.
   - Ensure overlay timing, TTS invocation, and self-OCR suppression are properly triggered on Vision success.

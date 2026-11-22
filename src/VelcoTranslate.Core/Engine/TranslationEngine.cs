@@ -85,7 +85,7 @@ public class TranslationEngine : IDisposable
     /// <summary>
     /// Payload carried from the OCR capture producer to the translation consumer.
     /// </summary>
-    private record OcrJobPayload(string Text, OcrBounds? Bounds, SubtitleRegion Region);
+    private record OcrJobPayload(string Text, OcrBounds? Bounds, SubtitleRegion Region, string? Base64Image = null);
 
     public TranslationEngine(IOcrEngine? ocrEngine = null, TranslationManager? translationManager = null)
     {
@@ -370,6 +370,22 @@ public class TranslationEngine : IDisposable
                 bool hasSignificantChange = _diffDetector.HasSignificantChange(_maskBuffer);
                 bool shouldRunHeartbeat = false;
 
+                // Vision AI Modu: Ekran değiştiğinde klasik OCR yerine doğrudan görseli kodlayıp kuyruğa yazar.
+                if (CurrentProfile.VisionAiEnabled)
+                {
+                    if (hasSignificantChange)
+                    {
+                        string base64 = ImageEncoder.ToJpegBase64(bgra, width, height, quality: 75);
+                        if (!string.IsNullOrEmpty(base64))
+                        {
+                            _translationChannel.Writer.TryWrite(new OcrJobPayload(string.Empty, null, effectiveRegion, base64));
+                            Log.Debug("CHANNEL", "Vision AI frame queued for multimodal translation");
+                        }
+                    }
+                    await Task.Delay(LoopDelayMs, ct);
+                    continue;
+                }
+
                 if (CurrentProfile.EnableTextStabilization && hasSignificantChange)
                 {
                     _debouncer.OnPixelChanged(DateTimeOffset.UtcNow);
@@ -588,11 +604,23 @@ public class TranslationEngine : IDisposable
                     using var transCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     transCts.CancelAfter(TimeSpan.FromMilliseconds(2500)); // anti-lag watchdog
 
-                    var result = await _translationManager.TranslateAsync(
-                        job.Text,
-                        CurrentProfile.SourceLanguage,
-                        CurrentProfile.TargetLanguage,
-                        transCts.Token);
+                    TranslationResult result;
+                    if (!string.IsNullOrEmpty(job.Base64Image))
+                    {
+                        result = await _translationManager.TranslateImageAsync(
+                            job.Base64Image,
+                            CurrentProfile.SourceLanguage,
+                            CurrentProfile.TargetLanguage,
+                            transCts.Token);
+                    }
+                    else
+                    {
+                        result = await _translationManager.TranslateAsync(
+                            job.Text,
+                            CurrentProfile.SourceLanguage,
+                            CurrentProfile.TargetLanguage,
+                            transCts.Token);
+                    }
                     swTrans.Stop();
 
                     if (result.IsSuccess && !ct.IsCancellationRequested)
@@ -752,6 +780,18 @@ public class TranslationEngine : IDisposable
     {
         var bgra = _captureService.CaptureRegionBgra(customRegion, out int width, out int height);
         if (bgra == null || width <= 0 || height <= 0) return null;
+
+        // Vision AI modu: ekrandaki görseli doğrudan multimodal çeviriye götürür, klasik OCR atlanır.
+        if (CurrentProfile.VisionAiEnabled)
+        {
+            string base64 = ImageEncoder.ToJpegBase64(bgra, width, height, quality: 75);
+            if (string.IsNullOrEmpty(base64)) return null;
+            return await _translationManager.TranslateImageAsync(
+                base64,
+                CurrentProfile.SourceLanguage,
+                CurrentProfile.TargetLanguage,
+                ct);
+        }
 
         string recognized = await _ocrEngine.RecognizeFromBgra32Async(bgra, width, height, ct);
         string cleaned = TextStabilityDebouncer.CleanOcrText(recognized);
