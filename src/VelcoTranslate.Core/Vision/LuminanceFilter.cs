@@ -14,7 +14,8 @@ public static class LuminanceFilter
         ReadOnlySpan<byte> sourceBgra,
         Span<byte> destinationMask,
         byte luminanceThreshold = 185,
-        bool detectYellow = true)
+        bool detectYellow = true,
+        bool useMaxChannel = false)
     {
         int pixelCount = sourceBgra.Length / 4;
         int destLength = Math.Min(pixelCount, destinationMask.Length);
@@ -28,7 +29,11 @@ public static class LuminanceFilter
 
             // Standard ITU-R BT.601 Luminance calculation: Y = 0.299*R + 0.587*G + 0.114*B
             // Integer approximation: (r*77 + g*150 + b*29) >> 8
-            int y = (r * 77 + g * 150 + b * 29) >> 8;
+            // With useMaxChannel == true, use Math.Max(r, g, b) so cyan retro text
+            // (e.g. R=123, G=168, B=197) is preserved above threshold.
+            int y = useMaxChannel
+                ? Math.Max(r, Math.Max(g, b))
+                : (r * 77 + g * 150 + b * 29) >> 8;
 
             bool isSubtitlePixel = y >= luminanceThreshold;
 

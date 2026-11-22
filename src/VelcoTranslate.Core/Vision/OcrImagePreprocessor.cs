@@ -247,6 +247,347 @@ public static class OcrImagePreprocessor
         return w > 0 && h > 0 ? new OcrBounds(x, y, w, h) : null;
     }
 
+    /// <summary>
+    /// Main entry point: applies a preset-scoped preprocessing pipeline to a BGRA32 buffer
+    /// and returns a padded output buffer ready for WinRT OCR, along with the per-axis scales
+    /// and padding so bounding boxes can be mapped back to the original ROI.
+    /// </summary>
+    public static byte[] PrepareForOcr(
+        byte[] bgra,
+        int width,
+        int height,
+        OcrPreprocessPreset preset,
+        out int outWidth,
+        out int outHeight,
+        out double scaleX,
+        out double scaleY,
+        out int padPx)
+    {
+        padPx = DefaultPaddingPx;
+        if (bgra == null || width <= 0 || height <= 0 || bgra.Length < width * height * 4)
+        {
+            outWidth = 0;
+            outHeight = 0;
+            scaleX = 1.0;
+            scaleY = 1.0;
+            return Array.Empty<byte>();
+        }
+
+        switch (preset)
+        {
+            case OcrPreprocessPreset.Auto:
+                var auto = Upscale2xWithPadding(
+                    bgra, width, height, out outWidth, out outHeight, out double autoScale, out int autoPad);
+                scaleX = autoScale;
+                scaleY = autoScale;
+                padPx = autoPad;
+                return auto;
+
+            case OcrPreprocessPreset.RetroWideColored:
+                return PrepareRetroWideColored(bgra, width, height, out outWidth, out outHeight, out scaleX, out scaleY);
+
+            case OcrPreprocessPreset.WhiteTextHsv:
+                return PrepareWhiteTextHsv(bgra, width, height, out outWidth, out outHeight, out scaleX, out scaleY);
+
+            case OcrPreprocessPreset.DarkTextOnLight:
+                return PrepareDarkTextOnLight(bgra, width, height, out outWidth, out outHeight, out scaleX, out scaleY);
+
+            case OcrPreprocessPreset.Raw:
+            default:
+                return PrepareRaw(bgra, width, height, out outWidth, out outHeight, out scaleX, out scaleY);
+        }
+    }
+
+    /// <summary>
+    /// RetroWideColored: max(R,G,B) channel extraction + anisotropic scale (1.95x / 3.0x,
+    /// clamped to a 2400px max dimension) + Otsu threshold + dark-text-on-white inversion
+    /// + 16px white padding. Preserves cyan/magenta retro fonts against black backgrounds.
+    /// </summary>
+    private static byte[] PrepareRetroWideColored(
+        byte[] srcBgra, int srcW, int srcH,
+        out int dstW, out int dstH, out double scaleX, out double scaleY)
+    {
+        const double TargetScaleX = 1.95;
+        const double TargetScaleY = 3.0;
+        const int MaxDim = 2400;
+        const int padPx = DefaultPaddingPx;
+
+        int pixelCount = srcW * srcH;
+        var maxChannel = new byte[pixelCount];
+        for (int i = 0; i < pixelCount; i++)
+        {
+            int o = i * 4;
+            byte b = srcBgra[o], g = srcBgra[o + 1], r = srcBgra[o + 2];
+            maxChannel[i] = (byte)Math.Max(r, Math.Max(g, b));
+        }
+
+        byte otsu = ComputeOtsuThreshold(maxChannel, pixelCount);
+        // 1 = bright retro text candidate (will be rendered as dark ink on white)
+        var textMask = new byte[pixelCount];
+        for (int i = 0; i < pixelCount; i++)
+            textMask[i] = maxChannel[i] > otsu ? (byte)1 : (byte)0;
+
+        // Anisotropic scale with max-dimension clamp
+        double sx = TargetScaleX;
+        double sy = TargetScaleY;
+        int scaledW = (int)Math.Round(srcW * sx);
+        int scaledH = (int)Math.Round(srcH * sy);
+        int maxScaled = Math.Max(scaledW, scaledH);
+        if (maxScaled > MaxDim)
+        {
+            double fit = MaxDim / (double)maxScaled;
+            sx *= fit;
+            sy *= fit;
+            scaledW = (int)Math.Round(srcW * sx);
+            scaledH = (int)Math.Round(srcH * sy);
+        }
+
+        scaleX = sx;
+        scaleY = sy;
+        dstW = scaledW + (padPx * 2);
+        dstH = scaledH + (padPx * 2);
+        var dst = new byte[dstW * dstH * 4];
+        Array.Fill(dst, (byte)255); // pure white background (#FFFFFF)
+
+        // Bilinear anisotropic resample of the binary text mask -> dark ink (#101010) on white
+        for (int dy = 0; dy < scaledH; dy++)
+        {
+            double sy0 = dy / sy;
+            int y0 = (int)sy0;
+            int y1 = Math.Min(y0 + 1, srcH - 1);
+            double fy = sy0 - y0;
+            int row0 = y0 * srcW;
+            int row1 = y1 * srcW;
+            int dstRowStart = ((dy + padPx) * dstW + padPx) * 4;
+
+            for (int dx = 0; dx < scaledW; dx++)
+            {
+                double sx0 = dx / sx;
+                int x0 = (int)sx0;
+                int x1 = Math.Min(x0 + 1, srcW - 1);
+                double fx = sx0 - x0;
+
+                double v00 = textMask[row0 + x0];
+                double v10 = textMask[row0 + x1];
+                double v01 = textMask[row1 + x0];
+                double v11 = textMask[row1 + x1];
+
+                double top = v00 * (1.0 - fx) + v10 * fx;
+                double bottom = v01 * (1.0 - fx) + v11 * fx;
+                double val = top * (1.0 - fy) + bottom * fy;
+
+                if (val >= 0.5)
+                {
+                    int idx = dstRowStart + (dx * 4);
+                    dst[idx] = 16;
+                    dst[idx + 1] = 16;
+                    dst[idx + 2] = 16;
+                    dst[idx + 3] = 255;
+                }
+            }
+        }
+
+        return dst;
+    }
+
+    /// <summary>
+    /// WhiteTextHsv: MORT HSV S/V filter (S <= 12, V >= 75 => white text => dark ink),
+    /// everything else becomes white background, then 2x scale + 16px white padding.
+    /// </summary>
+    private static byte[] PrepareWhiteTextHsv(
+        byte[] srcBgra, int srcW, int srcH,
+        out int dstW, out int dstH, out double scaleX, out double scaleY)
+    {
+        const int IntScale = 2;
+        const int padPx = DefaultPaddingPx;
+        scaleX = IntScale;
+        scaleY = IntScale;
+
+        int pixelCount = srcW * srcH;
+        var textMask = new byte[pixelCount];
+        for (int i = 0; i < pixelCount; i++)
+        {
+            int o = i * 4;
+            byte b = srcBgra[o], g = srcBgra[o + 1], r = srcBgra[o + 2];
+            int mx = Math.Max(r, Math.Max(g, b));
+            int mn = Math.Min(r, Math.Min(g, b));
+            double v = mx / 255.0 * 100.0;
+            double s = mx == 0 ? 0.0 : (mx - mn) / (double)mx * 100.0;
+            if (s <= 12 && v >= 75) textMask[i] = 1;
+        }
+
+        int scaledW = srcW * IntScale;
+        int scaledH = srcH * IntScale;
+        dstW = scaledW + (padPx * 2);
+        dstH = scaledH + (padPx * 2);
+        var dst = new byte[dstW * dstH * 4];
+        Array.Fill(dst, (byte)255);
+
+        for (int dy = 0; dy < scaledH; dy++)
+        {
+            int sy = dy / IntScale;
+            int srcRow = sy * srcW;
+            int dstRowStart = ((dy + padPx) * dstW + padPx) * 4;
+            for (int dx = 0; dx < scaledW; dx++)
+            {
+                int sx = dx / IntScale;
+                if (textMask[srcRow + sx] != 0)
+                {
+                    int idx = dstRowStart + (dx * 4);
+                    dst[idx] = 16;
+                    dst[idx + 1] = 16;
+                    dst[idx + 2] = 16;
+                    dst[idx + 3] = 255;
+                }
+            }
+        }
+        return dst;
+    }
+
+    /// <summary>
+    /// DarkTextOnLight: contrast enhancement around mid-gray + 2x scale + 16px white padding.
+    /// </summary>
+    private static byte[] PrepareDarkTextOnLight(
+        byte[] srcBgra, int srcW, int srcH,
+        out int dstW, out int dstH, out double scaleX, out double scaleY)
+    {
+        const int IntScale = 2;
+        const int padPx = DefaultPaddingPx;
+        scaleX = IntScale;
+        scaleY = IntScale;
+
+        int pixelCount = srcW * srcH;
+        var enhanced = new byte[pixelCount * 4];
+        Buffer.BlockCopy(srcBgra, 0, enhanced, 0, pixelCount * 4);
+        for (int i = 0; i < pixelCount * 4; i += 4)
+        {
+            enhanced[i] = ClampByte((enhanced[i] - 128) * 1.3 + 128);     // B
+            enhanced[i + 1] = ClampByte((enhanced[i + 1] - 128) * 1.3 + 128); // G
+            enhanced[i + 2] = ClampByte((enhanced[i + 2] - 128) * 1.3 + 128); // R
+            enhanced[i + 3] = 255;
+        }
+
+        int scaledW = srcW * IntScale;
+        int scaledH = srcH * IntScale;
+        dstW = scaledW + (padPx * 2);
+        dstH = scaledH + (padPx * 2);
+        var dst = new byte[dstW * dstH * 4];
+        Array.Fill(dst, (byte)255);
+
+        for (int dy = 0; dy < scaledH; dy++)
+        {
+            int sy = dy / IntScale;
+            int srcRow = sy * srcW;
+            int dstRowStart = ((dy + padPx) * dstW + padPx) * 4;
+            for (int dx = 0; dx < scaledW; dx++)
+            {
+                int sx = dx / IntScale;
+                int srcIdx = (srcRow + sx) * 4;
+                int dstIdx = dstRowStart + (dx * 4);
+                dst[dstIdx] = enhanced[srcIdx];
+                dst[dstIdx + 1] = enhanced[srcIdx + 1];
+                dst[dstIdx + 2] = enhanced[srcIdx + 2];
+                dst[dstIdx + 3] = 255;
+            }
+        }
+        return dst;
+    }
+
+    /// <summary>
+    /// Raw: original image + 16px white padding, scaleX = 1.0, scaleY = 1.0.
+    /// </summary>
+    private static byte[] PrepareRaw(
+        byte[] srcBgra, int srcW, int srcH,
+        out int dstW, out int dstH, out double scaleX, out double scaleY)
+    {
+        const int padPx = DefaultPaddingPx;
+        scaleX = 1.0;
+        scaleY = 1.0;
+        int pixelCount = srcW * srcH;
+        dstW = srcW + (padPx * 2);
+        dstH = srcH + (padPx * 2);
+        var dst = new byte[dstW * dstH * 4];
+        Array.Fill(dst, (byte)255);
+        for (int y = 0; y < srcH; y++)
+        {
+            int srcRow = y * srcW * 4;
+            int dstRow = ((y + padPx) * dstW + padPx) * 4;
+            Buffer.BlockCopy(srcBgra, srcRow, dst, dstRow, srcW * 4);
+        }
+        return dst;
+    }
+
+    /// <summary>
+    /// Otsu's method over a byte histogram; returns the optimal threshold value (0..255).
+    /// </summary>
+    private static byte ComputeOtsuThreshold(byte[] values, int count)
+    {
+        var hist = new int[256];
+        for (int i = 0; i < count; i++) hist[values[i]]++;
+
+        int total = count;
+        double sum = 0;
+        for (int i = 0; i < 256; i++) sum += i * hist[i];
+
+        double sumB = 0;
+        int wB = 0;
+        double maxVar = 0;
+        int threshold = 0;
+
+        for (int i = 0; i < 256; i++)
+        {
+            wB += hist[i];
+            if (wB == 0) continue;
+            int wF = total - wB;
+            if (wF == 0) break;
+
+            sumB += i * hist[i];
+            double mB = sumB / wB;
+            double mF = (sum - sumB) / wF;
+            double varBetween = (double)wB * wF * (mB - mF) * (mB - mF);
+            if (varBetween > maxVar)
+            {
+                maxVar = varBetween;
+                threshold = i;
+            }
+        }
+        return (byte)threshold;
+    }
+
+    /// <summary>
+    /// Maps OCR bounding box coordinates from the padded/preprocessed image back into original ROI
+    /// pixel space using separate X/Y scales and padding.
+    /// </summary>
+    public static OcrBounds? MapBoundsBackToOriginalRoi(
+        OcrBounds? preprocessedBounds,
+        double scaleX,
+        double scaleY,
+        int padPx,
+        int origW,
+        int origH)
+    {
+        if (preprocessedBounds == null || !preprocessedBounds.IsValid || origW <= 0 || origH <= 0)
+        {
+            return null;
+        }
+
+        double safeX = scaleX > 0.0 ? scaleX : 1.0;
+        double safeY = scaleY > 0.0 ? scaleY : 1.0;
+        double x = Math.Clamp((preprocessedBounds.X - padPx) / safeX, 0.0, origW);
+        double y = Math.Clamp((preprocessedBounds.Y - padPx) / safeY, 0.0, origH);
+        double w = Math.Clamp(preprocessedBounds.Width / safeX, 0.0, origW - x);
+        double h = Math.Clamp(preprocessedBounds.Height / safeY, 0.0, origH - y);
+
+        return w > 0 && h > 0 ? new OcrBounds(x, y, w, h) : null;
+    }
+
+    private static byte ClampByte(double value)
+    {
+        if (value <= 0.0) return 0;
+        if (value >= 255.0) return 255;
+        return (byte)value;
+    }
+
     private static byte ClampContrast(double value)
     {
         // Mild contrast boost (1.12x around 128) to sharpen anti-aliased game fonts

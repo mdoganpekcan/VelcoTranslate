@@ -10,6 +10,38 @@ public enum RoiPreset
     Custom = 5
 }
 
+/// <summary>
+/// Preset-scoped image preprocessing strategies applied before WinRT OCR.
+/// </summary>
+public enum OcrPreprocessPreset
+{
+    /// <summary>
+    /// Default 2x upscale + padding path. Does NOT auto-select RetroWideColored.
+    /// </summary>
+    Auto = 0,
+
+    /// <summary>
+    /// Retro wide sci-fi fonts: max(R,G,B) channel extraction + anisotropic scale (1.95x / 3.0x)
+    /// + Otsu/local threshold + dark-text-on-white inversion + 16px white padding.
+    /// </summary>
+    RetroWideColored = 1,
+
+    /// <summary>
+    /// MORT HSV filter (S <= 12, V >= 75) isolates white text from colored background + 2x + 16px padding.
+    /// </summary>
+    WhiteTextHsv = 2,
+
+    /// <summary>
+    /// Contrast enhancement + 2x + 16px white padding for dark text on light backgrounds.
+    /// </summary>
+    DarkTextOnLight = 3,
+
+    /// <summary>
+    /// Pass-through original image + 16px white padding (scaleX = 1.0, scaleY = 1.0).
+    /// </summary>
+    Raw = 4
+}
+
 public enum SubtitlePlacement
 {
     Cover = 0,
@@ -62,6 +94,11 @@ public class GameProfile
     public byte LuminanceThreshold { get; set; } = 185;
     public bool DetectYellowSubtitles { get; set; } = true;
     public int StabilityDebounceMs { get; set; } = 130;
+
+    /// <summary>
+    /// Preset-scoped image preprocessing preset applied before OCR.
+    /// </summary>
+    public OcrPreprocessPreset PreprocessPreset { get; set; } = OcrPreprocessPreset.Auto;
 
     // Subtitle Presence & Reading Time Synchronization
     public bool AutoSyncWithGameSubtitles { get; set; } = true;

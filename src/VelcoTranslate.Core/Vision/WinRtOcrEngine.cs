@@ -3,6 +3,7 @@ using Windows.Media.Ocr;
 using Windows.Globalization;
 using Windows.Storage.Streams;
 using System.Runtime.InteropServices.WindowsRuntime;
+using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Models;
 using VelcoTranslate.Core.Text;
 
@@ -26,6 +27,8 @@ public class WinRtOcrEngine : IOcrEngine
     private OcrEngine? _engine;
     private string _currentLanguage = "en-US";
     private readonly object _lock = new();
+
+    public OcrPreprocessPreset PreprocessPreset { get; set; } = OcrPreprocessPreset.Auto;
 
     public WinRtOcrEngine(string languageTag = "en-US")
     {
@@ -73,12 +76,28 @@ public class WinRtOcrEngine : IOcrEngine
 
         try
         {
-            // Pass 1: 2x bilinear upscale with 16px clean border padding & mild contrast boost
-            byte[] pass1Pixels = OcrImagePreprocessor.Upscale2xWithPadding(
-                bgraPixels, width, height,
-                out int p1W, out int p1H, out double p1Scale, out int p1Pad);
+            int p1W, p1H, p1Pad;
+            double p1ScaleX, p1ScaleY;
+            byte[] pass1Pixels;
 
-            var pass1 = await RecognizeSinglePassAsync(pass1Pixels, p1W, p1H, p1Scale, p1Pad, width, height, ct);
+            if (PreprocessPreset != OcrPreprocessPreset.Auto)
+            {
+                // Preset-scoped anisotropic / HSV / adaptive preprocessing path
+                pass1Pixels = OcrImagePreprocessor.PrepareForOcr(
+                    bgraPixels, width, height, PreprocessPreset,
+                    out p1W, out p1H, out p1ScaleX, out p1ScaleY, out p1Pad);
+            }
+            else
+            {
+                // Pass 1: 2x bilinear upscale with 16px clean border padding & mild contrast boost
+                pass1Pixels = OcrImagePreprocessor.Upscale2xWithPadding(
+                    bgraPixels, width, height,
+                    out p1W, out p1H, out double p1Scale, out p1Pad);
+                p1ScaleX = p1Scale;
+                p1ScaleY = p1Scale;
+            }
+
+            var pass1 = await RecognizeSinglePassAsync(pass1Pixels, p1W, p1H, p1ScaleX, p1ScaleY, p1Pad, width, height, ct);
             double pass1Score = OcrQualityScorer.ScoreReadability(pass1.Text);
 
             if (!string.IsNullOrWhiteSpace(pass1.Text) && pass1Score >= OcrQualityScorer.HighConfidenceThreshold)
@@ -91,13 +110,14 @@ public class WinRtOcrEngine : IOcrEngine
                 bgraPixels, width, height,
                 out int p2W, out int p2H, out double p2Scale, out int p2Pad);
 
-            var pass2 = await RecognizeSinglePassAsync(pass2Pixels, p2W, p2H, p2Scale, p2Pad, width, height, ct);
+            var pass2 = await RecognizeSinglePassAsync(pass2Pixels, p2W, p2H, p2Scale, p2Scale, p2Pad, width, height, ct);
             double pass2Score = OcrQualityScorer.ScoreReadability(pass2.Text);
 
             return pass2Score > pass1Score ? pass2 : pass1;
         }
-        catch
+        catch (Exception ex)
         {
+            Log.Error("OCR", ex.Message);
             return new OcrRecognitionResult(string.Empty, null);
         }
     }
@@ -106,7 +126,8 @@ public class WinRtOcrEngine : IOcrEngine
         byte[] bgraPixels,
         int width,
         int height,
-        double scaleFactor,
+        double scaleX,
+        double scaleY,
         int padPx,
         int origW,
         int origH,
@@ -172,7 +193,7 @@ public class WinRtOcrEngine : IOcrEngine
             ? new OcrBounds(minX, minY, maxX - minX, maxY - minY)
             : null;
 
-        OcrBounds? mappedBounds = OcrImagePreprocessor.MapBoundsBackToOriginalRoi(rawBounds, scaleFactor, padPx, origW, origH);
+        OcrBounds? mappedBounds = OcrImagePreprocessor.MapBoundsBackToOriginalRoi(rawBounds, scaleX, scaleY, padPx, origW, origH);
         string text = string.Join(" ", keptLines).Trim();
         return new OcrRecognitionResult(text, mappedBounds);
     }
