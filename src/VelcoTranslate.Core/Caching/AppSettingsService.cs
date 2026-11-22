@@ -22,6 +22,14 @@ public class AppSettings
     public string OpenAiModel { get; set; } = string.Empty;
 
     public string PreferredProvider { get; set; } = "Gemini";
+
+    // --- Vision-LLM (Gemini Vision) ayarları ---
+    public uint VisionHotkeyModifiers { get; set; } = 0;
+    public uint VisionHotkeyVk { get; set; } = 0;
+    public bool VisionPrivacyConsentAccepted { get; set; } = false;
+    public int DailyVisionRequestLimit { get; set; } = 50;
+    public string VisionUsageDate { get; set; } = string.Empty;
+    public int VisionUsageCount { get; set; } = 0;
     public string OcrEngine { get; set; } = "WinRt"; // "WinRt" veya "RapidOcr"
     public string HardwareDevice { get; set; } = "Cpu"; // "Cpu" veya "DirectML_Gpu"
     public string LastSelectedProfileName { get; set; } = string.Empty;

@@ -1,7 +1,10 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using VelcoTranslate.Core.Caching;
 using VelcoTranslate.Core.Models;
 
 namespace VelcoTranslate.Core.Translation;
@@ -40,6 +43,53 @@ public partial class GeminiTranslationProvider : ITranslationProvider
     public string Name => "Google Gemini (En İyi Çeviri Kalitesi)";
     public string ApiKey { get; set; } = string.Empty;
     public string ModelName { get; set; } = "gemini-3.5-flash-lite";
+    public int ThinkingBudget { get; set; } = 400;
+
+    private readonly HttpClient? _injectedHttpClient;
+    private readonly Queue<string> _recentLines = new();
+    private readonly HashSet<string> _modelsWithoutThinkingConfig = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _contextLock = new();
+
+    // --- Gemini hardening (v5.5 Task 4b) ---
+    private readonly AppSettings _settings;
+    private readonly object _visionLock = new();
+    private DateTime _visionUsageDate = DateTime.UtcNow.Date;
+    private static readonly string[] ThinkingBudgetRetryModels = { "gemini-2.5-flash", "gemini-3.5-flash-lite" };
+
+    public GeminiTranslationProvider(HttpClient? httpClient = null, AppSettings? settings = null)
+    {
+        _injectedHttpClient = httpClient;
+        _settings = settings ?? new AppSettings();
+    }
+
+    public void ClearContext()
+    {
+        lock (_contextLock)
+        {
+            _recentLines.Clear();
+        }
+    }
+
+    public void AddRecentLine(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return;
+        lock (_contextLock)
+        {
+            _recentLines.Enqueue(line.Trim());
+            while (_recentLines.Count > 5)
+            {
+                _recentLines.Dequeue();
+            }
+        }
+    }
+
+    public int RecentLineCount
+    {
+        get
+        {
+            lock (_contextLock) { return _recentLines.Count; }
+        }
+    }
 
     public async Task<TranslationResult> TranslateAsync(string text, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
     {
@@ -59,13 +109,16 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         {
             string url = $"https://generativelanguage.googleapis.com/v1beta/models/{ModelName}:generateContent";
 
+            bool supportsThinking = Array.IndexOf(ThinkingBudgetRetryModels, ModelName) >= 0
+                && !_modelsWithoutThinkingConfig.Contains(ModelName);
+
             var requestBody = new
             {
                 system_instruction = new
                 {
                     parts = new[]
                     {
-                        new { text = "You translate English video game subtitles into natural, spoken Turkish, the way people really talk. Characters address each other informally (use 'sen', not 'siz') unless the line is clearly formal. Keep character names, place names and speaker labels such as 'ATREUS:' or 'Jason:' exactly as they are. Keep line breaks. Keep the meaning and tone; do not add or leave out anything. Reply with only the translation, no explanations, notes or quotes." }
+                        new { text = "You translate English video game subtitles into natural, spoken Turkish, the way people really talk. Characters address each other informally (use 'sen', not 'siz') unless the line is clearly formal. Keep character names, place names and speaker labels such as 'ATREUS:' or 'Jason:' exactly as they are. Keep line breaks. Keep the meaning and tone; do not add or leave out anything. Reply with only the translation, no explanations, notes or quotes. CONSERVATIVE CONTEXT: translate each subtitle line as a standalone unit; do not carry over unresolved pronouns, names or context from previous lines, and do not invent context that is not present in the current line." }
                     }
                 },
                 contents = new[]
@@ -81,7 +134,8 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                 generationConfig = new
                 {
                     temperature = 0.2,
-                    maxOutputTokens = 250
+                    maxOutputTokens = 250,
+                    thinkingConfig = supportsThinking ? new { thinkingBudget = 0 } : null
                 }
             };
 
@@ -90,27 +144,60 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             {
                 Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
             };
-            // API anahtarı URL sorgusundan çıkarıldı, istek başlığına taşındı (log sızıntı koruması).
             request.Headers.Add("x-goog-api-key", ApiKey.Trim());
 
-            using var response = await _httpClient.SendAsync(request, ct);
+            HttpResponseMessage response = await (_injectedHttpClient ?? _httpClient).SendAsync(request, ct);
+
+            // thinkingBudget 400 ile desteklenmeyen model: HTTP 400 → alan çıkarılmış olarak yeniden dene.
+            System.Console.WriteLine($"[TMP-DEBUG] status={response.StatusCode}, supportsThinking={supportsThinking}, model={ModelName}");
+            if (response.StatusCode == HttpStatusCode.BadRequest && supportsThinking)
+            {
+                var retryBody = new
+                {
+                    system_instruction = requestBody.system_instruction,
+                    contents = requestBody.contents,
+                    generationConfig = new { temperature = 0.2, maxOutputTokens = 250 }
+                };
+                string retryPayload = JsonSerializer.Serialize(retryBody);
+                using var retryRequest = new HttpRequestMessage(HttpMethod.Post, url)
+                {
+                    Content = new StringContent(retryPayload, Encoding.UTF8, "application/json")
+                };
+                retryRequest.Headers.Add("x-goog-api-key", ApiKey.Trim());
+                response = await (_injectedHttpClient ?? _httpClient).SendAsync(retryRequest, ct);
+                System.Console.WriteLine($"[TMP-DEBUG] retryStatus={response.StatusCode}");
+                _modelsWithoutThinkingConfig.Add(ModelName);
+            }
+
             response.EnsureSuccessStatusCode();
 
             string json = await response.Content.ReadAsStringAsync(ct);
             sw.Stop();
 
             string translated = ParseGeminiResponse(json);
+            System.Console.WriteLine($"[TMP-DEBUG] translated='{translated}', isEmpty={string.IsNullOrWhiteSpace(translated)}");
             if (string.IsNullOrWhiteSpace(translated))
             {
                 return TranslationResult.Failed(text, Name, "Could not extract text from Gemini response", sw.ElapsedMilliseconds);
             }
 
-            return new TranslationResult(text, translated, Name, sw.ElapsedMilliseconds, false, true);
+            lock (_contextLock)
+            {
+                _recentLines.Enqueue(text.Trim());
+                while (_recentLines.Count > 5)
+                {
+                    _recentLines.Dequeue();
+                }
+            }
+
+            var finalResult = new TranslationResult(text, translated, Name, sw.ElapsedMilliseconds, false, true);
+            System.Console.WriteLine($"[TMP-DEBUG] result.IsSuccess={finalResult.IsSuccess}");
+            return finalResult;
         }
         catch (Exception ex)
         {
             sw.Stop();
-            // API anahtarı asla hata mesajına düşmesin (URL'den çıkarıldı, ancak defensive olarak filtrele).
+            System.Console.WriteLine($"[TMP-DEBUG] EXCEPTION: {ex.GetType().Name}: {ex.Message}");
             string safeMessage = SanitizeApiKey(ex.Message, ApiKey);
             return TranslationResult.Failed(text, Name, $"Gemini API hatası: {safeMessage}", sw.ElapsedMilliseconds);
         }
@@ -136,12 +223,12 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                         string raw = textElem.GetString() ?? string.Empty;
                         raw = ThinkTagRegex().Replace(raw, string.Empty).Trim();
                         raw = MarkdownFenceRegex().Replace(raw, string.Empty).Trim();
-                        return raw.Trim('"', '\'', '`').Trim();
+                        return raw.Trim('"', '\\', '`').Trim();
                     }
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
             // Fall through
         }
@@ -393,5 +480,23 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             return message;
         return message.Replace(apiKey, "[REDACTED]", StringComparison.Ordinal)
                       .Replace(apiKey.Trim(), "[REDACTED]", StringComparison.Ordinal);
+    }
+
+    public Task<TranslationResult> TranslateImageAsync(string base64Image, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(base64Image))
+            return Task.FromResult(TranslationResult.Failed(string.Empty, Name, "Görüntü verisi boş."));
+
+        // Konsent kontrolü: Vision-LLM kullanımına kullanıcının verdiği gizlilik onayı zorunludur.
+        if (!_settings.VisionPrivacyConsentAccepted)
+            return Task.FromResult(TranslationResult.Failed(string.Empty, Name, "Görsel dil modeli (Vision-LLM) kullanımı için gizlilik onayı alınmamış."));
+
+        // Günlük kota kontrolü: aynı gün içinde limit doluysa istek engellenir.
+        var todayStr = DateTime.UtcNow.Date.ToString("yyyy-MM-dd");
+        if (_settings.VisionUsageDate == todayStr && _settings.VisionUsageCount >= _settings.DailyVisionRequestLimit)
+            return Task.FromResult(TranslationResult.Failed(string.Empty, Name, "Günlük Vision-LLM istek kotası dolu."));
+
+        // Onaylı ve kota mevcut: gerçek iskelet buraya gelecek (şimdilik placeholder).
+        return Task.FromResult(TranslationResult.Failed(string.Empty, Name, "Vision-LLM iskeleti henüz devreye alınmadı."));
     }
 }

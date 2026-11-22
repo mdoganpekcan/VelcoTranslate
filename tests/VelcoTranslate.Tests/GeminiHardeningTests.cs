@@ -1,0 +1,157 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
+using VelcoTranslate.Core.Caching;
+using VelcoTranslate.Core.Translation;
+using Xunit;
+
+namespace VelcoTranslate.Tests;
+
+/// <summary>
+/// %100 çevrimdışı, Fake HttpMessageHandler ile test edilen Gemini hardening testleri.
+/// Hiçbir ağ çağrısı yapılmaz.
+/// </summary>
+public class GeminiHardeningTests
+{
+    private sealed class FakeHandler : HttpMessageHandler
+    {
+        public List<string> RequestBodies { get; } = new();
+        public int CallCount { get; private set; }
+        public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? Handler { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            CallCount++;
+            return Handler!(request, ct);
+        }
+    }
+
+    [Fact]
+    public async Task ThinkingBudget_RetriesWithoutFieldOnHttp400_AndCachesCapability()
+    {
+        var settings = new AppSettings { GeminiApiKey = "test-key" };
+        var handler = new FakeHandler();
+        handler.Handler = async (req, ct) =>
+        {
+            string body = await req.Content.ReadAsStringAsync(ct);
+            handler.RequestBodies.Add(body);
+
+            if (handler.CallCount == 1)
+            {
+                // İlk deneme: thinkingBudget 400 desteklenmiyor → HTTP 400
+                return new HttpResponseMessage(HttpStatusCode.BadRequest)
+                {
+                    Content = new StringContent("{\"error\":{\"message\":\"thinkingBudget not supported for this model\"}}",
+                        Encoding.UTF8, "application/json")
+                };
+            }
+
+            // İkinci deneme (alan çıkarıldı): başarılı yanıt
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Merhaba\"}]}}]}",
+                    Encoding.UTF8, "application/json")
+            };
+        };
+
+        var provider = new GeminiTranslationProvider(new HttpClient(handler), settings)
+        {
+            ModelName = "gemini-2.5-flash",
+            ApiKey = "test-key"
+        };
+
+        var result = await provider.TranslateAsync("Hello", "en", "tr");
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("Merhaba", result.TranslatedText);
+        Assert.Equal(2, handler.CallCount);
+
+        // İkinci istekten thinkingConfig alanı çıkarıldı
+        string secondBody = handler.RequestBodies[1];
+        using var doc = JsonDocument.Parse(secondBody);
+        Assert.False(doc.RootElement.GetProperty("generationConfig").TryGetProperty("thinkingConfig", out _));
+
+        // Model, thinking-config-olmayanlar listesine eklendi
+        var field = typeof(GeminiTranslationProvider).GetField(
+            "_modelsWithoutThinkingConfig", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var set = Assert.IsType<HashSet<string>>(field.GetValue(provider));
+        Assert.Contains("gemini-2.5-flash", set);
+    }
+
+    [Fact]
+    public async Task VisionLlm_BlockedWithoutPrivacyConsent()
+    {
+        var settings = new AppSettings
+        {
+            GeminiApiKey = "key",
+            VisionPrivacyConsentAccepted = false
+        };
+        var provider = new GeminiTranslationProvider(new HttpClient(new FakeHandler()), settings)
+        {
+            ApiKey = "key"
+        };
+
+        var result = await provider.TranslateImageAsync("base64image", "en", "tr");
+
+        Assert.False(result.IsSuccess);
+        Assert.Contains("onay", result.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public async Task VisionLlm_EnforcesPersistentDailyCostCap_AcrossReload()
+    {
+        string today = DateTime.UtcNow.Date.ToString("yyyy-MM-dd");
+        var settings = new AppSettings
+        {
+            GeminiApiKey = "key",
+            VisionPrivacyConsentAccepted = true,
+            DailyVisionRequestLimit = 2,
+            VisionUsageDate = today,
+            VisionUsageCount = 2 // Kota zaten dolu
+        };
+
+        // İlk oturum
+        var provider1 = new GeminiTranslationProvider(new HttpClient(new FakeHandler()), settings)
+        {
+            ApiKey = "key"
+        };
+        var r1 = await provider1.TranslateImageAsync("img1", "en", "tr");
+        Assert.False(r1.IsSuccess);
+        Assert.Contains("kota", r1.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+        // Uygulama yeniden yüklendi (yeni provider örneği, aynı kalıcı ayarlar)
+        var provider2 = new GeminiTranslationProvider(new HttpClient(new FakeHandler()), settings)
+        {
+            ApiKey = "key"
+        };
+        var r2 = await provider2.TranslateImageAsync("img2", "en", "tr");
+        Assert.False(r2.IsSuccess);
+        Assert.Contains("kota", r2.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void RollingContext_CapsAtFiveLines()
+    {
+        var provider = new GeminiTranslationProvider();
+        for (int i = 1; i <= 7; i++)
+        {
+            provider.AddRecentLine($"Line {i}");
+        }
+
+        var field = typeof(GeminiTranslationProvider).GetField(
+            "_recentLines", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var queue = Assert.IsType<Queue<string>>(field.GetValue(provider));
+
+        Assert.Equal(5, queue.Count);
+        Assert.Equal("Line 3", queue.ElementAt(0)); // En eski 2 satır atıldı
+        Assert.Equal("Line 7", queue.Last());      // En yeni satır kalıyor
+    }
+}
