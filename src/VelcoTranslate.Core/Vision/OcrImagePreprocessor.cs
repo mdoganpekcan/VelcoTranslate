@@ -299,16 +299,17 @@ public static class OcrImagePreprocessor
     }
 
     /// <summary>
-    /// RetroWideColored: max(R,G,B) channel extraction + anisotropic scale (1.95x / 3.0x,
-    /// clamped to a 2400px max dimension) + Otsu threshold + dark-text-on-white inversion
-    /// + 16px white padding. Preserves cyan/magenta retro fonts against black backgrounds.
+    /// RetroWideColored: color isolation (isolates cyan/teal, bright neon & white text from
+    /// 3D metal/dark background) + anisotropic height scaling (1.0x X / 2.4x Y) to restore
+    /// horizontally-stretched retro/sci-fi fonts without inflating word kerning + Otsu threshold
+    /// + dark-text-on-white inversion + 16px white padding.
     /// </summary>
     private static byte[] PrepareRetroWideColored(
         byte[] srcBgra, int srcW, int srcH,
         out int dstW, out int dstH, out double scaleX, out double scaleY)
     {
-        const double TargetScaleX = 1.95;
-        const double TargetScaleY = 3.0;
+        const double TargetScaleX = 1.0;
+        const double TargetScaleY = 2.4;
         const int MaxDim = 2400;
         const int padPx = DefaultPaddingPx;
 
@@ -318,7 +319,29 @@ public static class OcrImagePreprocessor
         {
             int o = i * 4;
             byte b = srcBgra[o], g = srcBgra[o + 1], r = srcBgra[o + 2];
-            maxChannel[i] = (byte)Math.Max(r, Math.Max(g, b));
+            byte maxVal = Math.Max(r, Math.Max(g, b));
+            byte minVal = Math.Min(r, Math.Min(g, b));
+
+            // Color-isolation against dark/3D scene clutter (metal pipes, railings, shadows):
+            // 1) Cyan / Teal / Ice-Blue text (standard sci-fi HUDs)
+            bool isCyanTeal = (b >= 75 && g >= 75 && (b > r + 15 || g > r + 15));
+            // 2) Bright White / High luminance text
+            bool isBrightWhite = (r >= 155 && g >= 155 && b >= 155);
+            // 3) Green / Yellow retro text
+            bool isGreenYellow = (g >= 100 && (g > b + 20 || (r >= 85 && g >= 85 && b < 90)));
+            // 4) Magenta / Pink / Violet text
+            bool isMagenta = (r >= 100 && b >= 100 && g < 90);
+            // 5) Saturated colored HUD element
+            bool isSaturated = (maxVal >= 80 && (maxVal - minVal) >= 20);
+
+            if (isCyanTeal || isBrightWhite || isGreenYellow || isMagenta || isSaturated)
+            {
+                maxChannel[i] = maxVal;
+            }
+            else
+            {
+                maxChannel[i] = 0; // Filter background clutter
+            }
         }
 
         byte otsu = ComputeOtsuThreshold(maxChannel, pixelCount);

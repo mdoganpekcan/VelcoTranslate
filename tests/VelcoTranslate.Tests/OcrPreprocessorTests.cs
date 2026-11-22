@@ -37,8 +37,8 @@ public class OcrPreprocessorTests
             bgra, 400, 80, OcrPreprocessPreset.RetroWideColored,
             out int outW, out int outH, out double scaleX, out double scaleY, out int padPx);
 
-        Assert.Equal(1.95, scaleX, 1e-6);
-        Assert.Equal(3.0, scaleY, 1e-6);
+        Assert.Equal(1.0, scaleX, 1e-6);
+        Assert.Equal(2.4, scaleY, 1e-6);
         Assert.Equal(16, padPx);
         // Pure white border pixels (#FFFFFF)
         Assert.Equal(255, outImg[0]);
