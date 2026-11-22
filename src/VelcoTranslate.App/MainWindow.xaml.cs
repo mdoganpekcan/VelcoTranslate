@@ -1493,6 +1493,13 @@ public partial class MainWindow : Window
         _engine.TtsService.IsEnabled = _engine.CurrentProfile.TtsEnabled;
         _engine.TtsService.Volume = _engine.CurrentProfile.TtsVolume;
 
+        if (CmbPreprocessPreset?.SelectedItem is ComboBoxItem cbi &&
+            Enum.TryParse<OcrPreprocessPreset>(cbi.Tag?.ToString(), out var preset))
+        {
+            _engine.CurrentProfile.PreprocessPreset = preset;
+            _engine.SetPreprocessPreset(preset);
+        }
+
         ApplyProfileToOverlay();
     }
 

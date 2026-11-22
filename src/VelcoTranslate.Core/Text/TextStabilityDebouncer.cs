@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Threading;
+using System.Text.RegularExpressions;
 
 namespace VelcoTranslate.Core.Text;
 
@@ -226,6 +227,26 @@ public class TextStabilityDebouncer
 
         // Normalize common OCR Turkish character artifacts in English text
         joined = joined.Replace('İ', 'I').Replace('ı', 'i');
+
+        return joined;
+    }
+
+    public static string CleanOcrTextHeuristic(string? input)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return string.Empty;
+
+        string joined = CleanOcrText(input);
+
+        // Sci-Fi / Retro font deterministik harf onarımları
+        joined = Regex.Replace(joined, @"\btt[-—\s]*ie\b", "the", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bt[-—\s]*iell\b", "hell", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bt[-—\s]*ier['e]*\b", "here", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bir[-—\s]*i\b", "in", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bor[-—\s]*i\b", "on", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bOB[.-]+JECTIVE\b", "OBJECTIVE", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bXCV\s*eter\b", "Water", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bTr[-—\s]+[—\-a]*t\s*r[-—\s]*rierit\b", "Treatment", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bf\s*acil['’]?[t|l]y\b", "Facility", RegexOptions.IgnoreCase);
 
         return joined;
     }

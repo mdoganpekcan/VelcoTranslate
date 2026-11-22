@@ -350,6 +350,31 @@ public static class OcrImagePreprocessor
         for (int i = 0; i < pixelCount; i++)
             textMask[i] = maxChannel[i] > otsu ? (byte)1 : (byte)0;
 
+        // 1-2 piksellik yatay kopmaları birleştir (h ve n harflerinin bacak köprüleri):
+        var closedMask = (byte[])textMask.Clone();
+        for (int y = 0; y < srcH; y++)
+        {
+            int rowOffset = y * srcW;
+            for (int x = 1; x < srcW - 1; x++)
+            {
+                if (textMask[rowOffset + x] == 0)
+                {
+                    // 1px boşluk: sol ve sağ 1 ise doldur
+                    if (textMask[rowOffset + x - 1] == 1 && textMask[rowOffset + x + 1] == 1)
+                    {
+                        closedMask[rowOffset + x] = 1;
+                    }
+                    // 2px boşluk: sol 1 ve 2 sağ 1 ise doldur
+                    else if (x < srcW - 2 && textMask[rowOffset + x - 1] == 1 && textMask[rowOffset + x + 2] == 1)
+                    {
+                        closedMask[rowOffset + x] = 1;
+                        closedMask[rowOffset + x + 1] = 1;
+                    }
+                }
+            }
+        }
+        textMask = closedMask;
+
         // Anisotropic scale with max-dimension clamp
         double sx = TargetScaleX;
         double sy = TargetScaleY;

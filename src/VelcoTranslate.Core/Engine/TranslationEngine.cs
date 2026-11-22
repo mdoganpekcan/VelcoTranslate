@@ -100,6 +100,8 @@ public class TranslationEngine : IDisposable
     public void SetOcrEngine(IOcrEngine engine)
     {
         _ocrEngine = engine ?? new WinRtOcrEngine();
+        if (_ocrEngine is WinRtOcrEngine winRt) winRt.PreprocessPreset = CurrentProfile.PreprocessPreset;
+        else if (_ocrEngine is RapidOcrEngine rapid) rapid.PreprocessPreset = CurrentProfile.PreprocessPreset;
     }
 
     /// <summary>
