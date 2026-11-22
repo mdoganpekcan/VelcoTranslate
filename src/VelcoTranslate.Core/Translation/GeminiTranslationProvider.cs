@@ -149,7 +149,6 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             HttpResponseMessage response = await (_injectedHttpClient ?? _httpClient).SendAsync(request, ct);
 
             // thinkingBudget 400 ile desteklenmeyen model: HTTP 400 → alan çıkarılmış olarak yeniden dene.
-            System.Console.WriteLine($"[TMP-DEBUG] status={response.StatusCode}, supportsThinking={supportsThinking}, model={ModelName}");
             if (response.StatusCode == HttpStatusCode.BadRequest && supportsThinking)
             {
                 var retryBody = new
@@ -165,7 +164,6 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                 };
                 retryRequest.Headers.Add("x-goog-api-key", ApiKey.Trim());
                 response = await (_injectedHttpClient ?? _httpClient).SendAsync(retryRequest, ct);
-                System.Console.WriteLine($"[TMP-DEBUG] retryStatus={response.StatusCode}");
                 _modelsWithoutThinkingConfig.Add(ModelName);
             }
 
@@ -175,7 +173,6 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             sw.Stop();
 
             string translated = ParseGeminiResponse(json);
-            System.Console.WriteLine($"[TMP-DEBUG] translated='{translated}', isEmpty={string.IsNullOrWhiteSpace(translated)}");
             if (string.IsNullOrWhiteSpace(translated))
             {
                 return TranslationResult.Failed(text, Name, "Could not extract text from Gemini response", sw.ElapsedMilliseconds);
@@ -190,14 +187,11 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                 }
             }
 
-            var finalResult = new TranslationResult(text, translated, Name, sw.ElapsedMilliseconds, false, true);
-            System.Console.WriteLine($"[TMP-DEBUG] result.IsSuccess={finalResult.IsSuccess}");
-            return finalResult;
+            return new TranslationResult(text, translated, Name, sw.ElapsedMilliseconds, false, true);
         }
         catch (Exception ex)
         {
             sw.Stop();
-            System.Console.WriteLine($"[TMP-DEBUG] EXCEPTION: {ex.GetType().Name}: {ex.Message}");
             string safeMessage = SanitizeApiKey(ex.Message, ApiKey);
             return TranslationResult.Failed(text, Name, $"Gemini API hatası: {safeMessage}", sw.ElapsedMilliseconds);
         }
