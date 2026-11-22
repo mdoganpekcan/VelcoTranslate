@@ -123,6 +123,8 @@ public class TranslationEngine : IDisposable
             _isRunning = true;
             Log.Info("ENGINE", "Translation engine started");
             _cts = new CancellationTokenSource();
+            // Self-OCR kuyruğunu her başlangıçta sıfırla: önceki artıklar yeni oturumu kirletmesin.
+            _recentTranslations.Clear();
             _debouncer.Reset();
             _diffDetector.Reset();
             _ttsService.IsEnabled = CurrentProfile.TtsEnabled;
@@ -222,6 +224,12 @@ public class TranslationEngine : IDisposable
     public void ClearCache()
     {
         _translationManager.ClearCache();
+        // Self-OCR kuyruğunu da temizle: "Çeviri Önbelleğini Temizle" butonuyla
+        // önceki çevirilerin self-OCR engeli kalmasın.
+        lock (_lock)
+        {
+            _recentTranslations.Clear();
+        }
     }
 
     /// <summary>
@@ -726,6 +734,9 @@ public class TranslationEngine : IDisposable
     {
         lock (_lock)
         {
+            // Boş veya geçerli bir çeviri bulunmamasıyla kuyruğa ekleme yapılmaz.
+            if (string.IsNullOrWhiteSpace(text)) return;
+
             _recentTranslations.Enqueue(text);
             while (_recentTranslations.Count > MaxRecentTranslations)
             {

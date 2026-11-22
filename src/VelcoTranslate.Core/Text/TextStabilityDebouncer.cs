@@ -216,6 +216,10 @@ public class TextStabilityDebouncer
         string joined = string.Join(" ", cleanedLines);
         joined = joined.Trim(' ', '_', '~', '|', '`', '^');
 
+        // Normalize Turkish dotless-i BEFORE regex matching so patterns like "tt-ıe", "t--ıell", "ır-ı"
+        // match the English retro-font heuristic rules below.
+        joined = joined.Replace('İ', 'I').Replace('ı', 'i');
+
         // Normalize bullets or OCR artifacts often recognized as apostrophes (e.g. "We • re" -> "We're")
         joined = Regex.Replace(joined, @"\s*[•*]\s*", "'");
 
@@ -225,7 +229,7 @@ public class TextStabilityDebouncer
         joined = Regex.Replace(joined, @"\bt[-—\s]*iell\b", "hell", RegexOptions.IgnoreCase);
         joined = Regex.Replace(joined, @"\bt[-—\s]*ier['’e]*(?=\W|$|\b)", "here", RegexOptions.IgnoreCase);
         joined = Regex.Replace(joined, @"\bir[-—\s]*i\b", "in", RegexOptions.IgnoreCase);
-        joined = Regex.Replace(joined, @"\b(?:14|CX|qor[-—\s]*i|c:ir[-—\s]*i)\s+or[-—\s]*i\b", "going on", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\b(?:14|CX|qor[-—\s]*i|c:ir[-—\s]*i)\s+or[-—\s]*i\b", "is going on", RegexOptions.IgnoreCase);
         joined = Regex.Replace(joined, @"\bor[-—\s]*i\b", "on", RegexOptions.IgnoreCase);
         joined = Regex.Replace(joined, @"\bOB[.-]+JECTIVE\b", "OBJECTIVE", RegexOptions.IgnoreCase);
         joined = Regex.Replace(joined, @"\bXCV\s*eter\b", "Water", RegexOptions.IgnoreCase);
@@ -238,29 +242,11 @@ public class TextStabilityDebouncer
         // De-space two isolated letters (e.g. "W e" -> "We", "o n" -> "on")
         joined = Regex.Replace(joined, @"\b([A-Za-z])\s+([A-Za-z])\b", "$1$2");
 
-        // Normalize common OCR Turkish character artifacts in English text
-        joined = joined.Replace('İ', 'I').Replace('ı', 'i');
-
         return joined;
     }
 
     public static string CleanOcrTextHeuristic(string? input)
     {
-        if (string.IsNullOrWhiteSpace(input)) return string.Empty;
-
-        string joined = CleanOcrText(input);
-
-        // Sci-Fi / Retro font deterministik harf onarımları
-        joined = Regex.Replace(joined, @"\btt[-—\s]*ie\b", "the", RegexOptions.IgnoreCase);
-        joined = Regex.Replace(joined, @"\bt[-—\s]*iell\b", "hell", RegexOptions.IgnoreCase);
-        joined = Regex.Replace(joined, @"\bt[-—\s]*ier['e]*\b", "here", RegexOptions.IgnoreCase);
-        joined = Regex.Replace(joined, @"\bir[-—\s]*i\b", "in", RegexOptions.IgnoreCase);
-        joined = Regex.Replace(joined, @"\bor[-—\s]*i\b", "on", RegexOptions.IgnoreCase);
-        joined = Regex.Replace(joined, @"\bOB[.-]+JECTIVE\b", "OBJECTIVE", RegexOptions.IgnoreCase);
-        joined = Regex.Replace(joined, @"\bXCV\s*eter\b", "Water", RegexOptions.IgnoreCase);
-        joined = Regex.Replace(joined, @"\bTr[-—\s]+[—\-a]*t\s*r[-—\s]*rierit\b", "Treatment", RegexOptions.IgnoreCase);
-        joined = Regex.Replace(joined, @"\bf\s*acil['’]?[t|l]y\b", "Facility", RegexOptions.IgnoreCase);
-
-        return joined;
+        return CleanOcrText(input);
     }
 }

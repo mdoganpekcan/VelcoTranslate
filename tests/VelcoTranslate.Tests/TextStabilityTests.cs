@@ -164,8 +164,20 @@ public class TextStabilityTests
     {
         string raw = "tt-ie t--iell 14 or-i t-ier'e?!";
         string cleaned = TextStabilityDebouncer.CleanOcrText(raw);
-        Assert.Equal("the hell going on here?!", cleaned);
+        Assert.Equal("the hell is going on here?!", cleaned);
         Assert.Contains("the hell", cleaned);
         Assert.Contains("here", cleaned);
+    }
+
+    [Fact]
+    public void CleanOcrText_DotlessI_TurkishOcr_NormalizedBeforeRegex()
+    {
+        string raw = "tt-ıe t--ıell 14 or-i t-ıer'e?!";
+        string cleaned = TextStabilityDebouncer.CleanOcrText(raw);
+        Assert.Equal("the hell is going on here?!", cleaned);
+        Assert.Contains("the hell", cleaned);
+        Assert.Contains("here", cleaned);
+        Assert.DoesNotContain("ı", cleaned);
+        Assert.DoesNotContain("İ", cleaned);
     }
 }
