@@ -74,6 +74,8 @@ public class GameProfile
     public string PreferredProvider { get; set; } = "Google Gemini (En İyi Çeviri Kalitesi)";
     public string OcrEngine { get; set; } = "WinRt"; // "WinRt" veya "RapidOcr"
     public string HardwareDevice { get; set; } = "Cpu"; // "Cpu" veya "DirectML_Gpu"
+    public bool EnableTextStabilization { get; set; } = true;
+    public bool ForceWinRtOcr { get; set; } = false;
     
     // API Keys & Endpoints
     public string GeminiApiKey { get; set; } = string.Empty;

@@ -108,7 +108,8 @@ public class TranslationEngine : IDisposable
             _isRunning = true;
             Log.Info("ENGINE", "Translation engine started");
             _cts = new CancellationTokenSource();
-            _debouncer.DebounceMs = CurrentProfile.StabilityDebounceMs;
+            _debouncer.Reset();
+            _diffDetector.Reset();
             _ttsService.IsEnabled = CurrentProfile.TtsEnabled;
             _ttsService.Volume = CurrentProfile.TtsVolume;
 
@@ -342,6 +343,11 @@ public class TranslationEngine : IDisposable
                 bool hasSignificantChange = _diffDetector.HasSignificantChange(_maskBuffer);
                 bool shouldRunHeartbeat = false;
 
+                if (CurrentProfile.EnableTextStabilization && hasSignificantChange)
+                {
+                    _debouncer.OnPixelChanged(DateTimeOffset.UtcNow);
+                }
+
                 if (!hasSignificantChange)
                 {
                     double msSinceLastOcr = _lastOcrTimestamp == 0
@@ -397,6 +403,20 @@ public class TranslationEngine : IDisposable
                 if (string.IsNullOrWhiteSpace(cleaned) || cleaned.Length < 2)
                 {
                     consecutiveEmptyOcr++;
+
+                    if (CurrentProfile.EnableTextStabilization)
+                    {
+                        _debouncer.OnEmptyFrame();
+                        // Boş kareda da sessizlik/tavan kontrolüyle bekleyen emit'i sonuçlandır.
+                        string? quietEmit = _debouncer.TryEmitIfQuietOrMaxWait();
+                        if (quietEmit != null)
+                        {
+                            _lastEmittedText = quietEmit;
+                            _translationChannel.Writer.TryWrite(new OcrJobPayload(quietEmit, ocrResult.Bounds, effectiveRegion));
+                            Log.Debug("CHANNEL", $"Job queued (debouncer empty-frame quiet): {quietEmit}");
+                        }
+                    }
+
                     await Task.Delay(LoopDelayMs, ct);
                     continue;
                 }
@@ -430,6 +450,36 @@ public class TranslationEngine : IDisposable
 
                 consecutiveEmptyOcr = 0;
 
+                if (CurrentProfile.EnableTextStabilization)
+                {
+                    // Piksel-sessir debouncer akışı (v5.5 Dalga 2A):
+                    //   - Boş kare -> OnEmptyFrame (zaten üstte işlendi, cleaned boşsa devam etmez)
+                    //   - OCR sonucu -> OnOcrResult (null dönerse henüz emit yok)
+                    //   - Değişmeyen/boş kare -> TryEmitIfQuietOrMaxWait (piksel sessizliği veya 300ms tavan)
+                    string? emitted = _debouncer.OnOcrResult(cleaned, CurrentProfile.GlossaryTerms);
+                    if (emitted != null)
+                    {
+                        _lastEmittedText = emitted;
+                        _translationChannel.Writer.TryWrite(new OcrJobPayload(emitted, ocrResult.Bounds, effectiveRegion));
+                        Log.Debug("CHANNEL", $"Job queued (debouncer emit): {emitted}");
+                    }
+                    else
+                    {
+                        // Henüz emit yoksa, sessizlik/tavan kontrolü yap (45ms piksel sessiz veya 300ms tavan).
+                        string? quietEmit = _debouncer.TryEmitIfQuietOrMaxWait();
+                        if (quietEmit != null)
+                        {
+                            _lastEmittedText = quietEmit;
+                            _translationChannel.Writer.TryWrite(new OcrJobPayload(quietEmit, ocrResult.Bounds, effectiveRegion));
+                            Log.Debug("CHANNEL", $"Job queued (debouncer quiet/max-wait): {quietEmit}");
+                        }
+                    }
+
+                    await Task.Delay(LoopDelayMs, ct);
+                    continue;
+                }
+
+                // Eski v4.1 davranışı (rollback anahtarı: EnableTextStabilization == false).
                 // If identical to what we already emitted, extend display time and continue
                 if (string.Equals(cleaned, _lastEmittedText, StringComparison.OrdinalIgnoreCase))
                 {
