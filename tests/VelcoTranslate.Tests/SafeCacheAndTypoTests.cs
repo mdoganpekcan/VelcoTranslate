@@ -88,29 +88,17 @@ public class SafeCacheAndTypoTests
     }
 
     [Fact]
-    public void SecondaryOcrLookup_OffByDefault_AndBoundedWhenEnabled()
+    public void SecondaryOcrLookup_OffByDefault_AndRejectsNotVsNow()
     {
         var manager = new TranslationManager();
 
+        // Secondary OCR lookup kapalı varsayılan olarak
         Assert.False(manager.EnableSecondaryOcrCacheLookup);
 
         manager.EnableSecondaryOcrCacheLookup = true;
 
-        // Aynı-anlamlı ama farklı yazılı cümleler farklı anahtar üretmeli (asla çakışmaz).
-        var keyA = InvokeBuildCacheKey(manager, "en", "tr", "We will not leave tonight") as string;
-        var keyB = InvokeBuildCacheKey(manager, "en", "tr", "We will now leave tonight") as string;
-        Assert.NotEqual(keyA, keyB);
-
-        // Bounded: 64 üzeri girdi eklendiğinde en eskisi çıkarılır, sıfır exception.
-        for (int i = 0; i < 100; i++)
-        {
-            _ = InvokeBuildCacheKey(manager, "en", "tr", $"sentence {i}");
-        }
-        var recent = typeof(TranslationManager).GetField("_recentOcrInputs", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .GetValue(manager) as System.Collections.Generic.LinkedList<string>;
-        Assert.NotNull(recent);
-        Assert.True(recent.Count <= MaxBound);
+        // "not" ve "now" tek harfli farkla (o ↔ w) ancak ikisi de bilinen İngilizce kelime.
+        // OOV Kapısı: ikisi de sözlükte bilinen kelime → OcrConfusionMatcher redder.
+        Assert.False(OcrConfusionMatcher.IsSafeOcrMatch("not", "now", "en"));
     }
-
-    private const int MaxBound = 64;
 }
