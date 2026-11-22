@@ -2,6 +2,8 @@ using VelcoTranslate.Core.Caching;
 using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Models;
 using VelcoTranslate.Core.Text;
+using System.Reflection;
+using System.Text;
 
 namespace VelcoTranslate.Core.Translation;
 
@@ -22,6 +24,15 @@ public class TranslationManager
 
     public GameGlossary Glossary { get; } = new();
     public GamePatchDatabase PatchDatabase => _patchDatabase;
+
+    /// <summary>
+    /// When true, enables a bounded secondary OOV cache lookup over the last 64 OCR inputs,
+    /// gated by OcrConfusionMatcher.IsSafeOcrMatch. Default: false.
+    /// </summary>
+    public bool EnableSecondaryOcrCacheLookup { get; set; }
+
+    private readonly LinkedList<string> _recentOcrInputs = new();
+    private const int MaxRecentOcrInputs = 64;
 
     public event Action<TranslationResult>? TranslationCompleted;
 
@@ -79,7 +90,10 @@ public class TranslationManager
         // Kural 5: Önbellek anahtarını normalize et — çift boşlukları teke indir,
         // baştaki/sondaki tırnak işaretlerini temizle ki aynı replik her zaman aynı anahtarla eşleşsin.
         cleaned = NormalizeCacheKey(cleaned);
-        string cacheKey = $"{sourceLang}->{targetLang}:{cleaned.ToLowerInvariant()}";
+
+        // Tam eşleşme önbellek anahtarı: sourceLang | targetLang | providerId | modelId | glossaryHash | contextHash
+        // (<= 2 kelimelik kısa yanıtlarda contextHash atılır → farklı bağlamlarda 0 ms HIT)
+        string cacheKey = BuildCacheKey(sourceLang, targetLang, cleaned);
 
         // Önbellek sorgusunu logla (hit / miss).
         Log.Debug("CACHE", $"Cache MISS: '{cleaned}'");
@@ -123,6 +137,19 @@ public class TranslationManager
             return res;
         }
 
+        // 4b. Secondary OOV cache lookup (bounded, gated by OcrConfusionMatcher.IsSafeOcrMatch)
+        if (EnableSecondaryOcrCacheLookup)
+        {
+            var secondary = TrySecondaryOcrLookup(sourceLang, targetLang, cleaned);
+            if (secondary != null)
+            {
+                var res = TranslationResult.Cached(cleaned, secondary, "Önbellek [İkincil OOV]");
+                TranslationCompleted?.Invoke(res);
+                Log.Debug("CACHE", $"Cache HIT [İkincil OOV]: '{cleaned}'");
+                return res;
+            }
+        }
+
         // 5. Apply Game Glossary (Protect character names and game terms)
         string textToTranslate = Glossary.ProtectTerms(cleaned, out var glossaryReplacements);
 
@@ -154,10 +181,103 @@ public class TranslationManager
             _memoryCache.Set(cacheKey, result.TranslatedText);
             _diskCache.Set(cacheKey, result.TranslatedText);
             _diskCache.Flush();
+
+            TrackRecentOcrInput(cleaned);
         }
 
         TranslationCompleted?.Invoke(result);
         return result;
+    }
+
+    /// <summary>
+    /// Builds the full cache key: sourceLang | targetLang | providerId | modelId | glossaryHash | contextHash
+    /// (<= 2 word short replies omit contextHash so they hit across different contexts).
+    /// Order: NormalizeCacheKey(cleaned) -> full-key cache lookup.
+    /// </summary>
+    private string BuildCacheKey(string sourceLang, string targetLang, string cleaned)
+    {
+        string providerId = PrimaryProvider?.Name ?? "None";
+        string modelId = PrimaryProvider switch
+        {
+            GeminiTranslationProvider g => g.ModelName,
+            _ => PrimaryProvider.Name
+        };
+        string glossaryHash = ComputeGlossaryHash(Glossary);
+
+        string contextHash;
+        int wordCount = cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
+        if (wordCount <= 2 && IsShortReply(cleaned))
+        {
+            contextHash = string.Empty;
+        }
+        else
+        {
+            contextHash = ComputeShortHash(cleaned);
+        }
+
+        return $"{sourceLang}|{targetLang}|{providerId}|{modelId}|{glossaryHash}|{contextHash}";
+    }
+
+    /// <summary>
+    /// Common short replies that skip contextHash so "Yes." / "Okay." / "No." hit 0 ms
+    /// regardless of surrounding context.
+    /// </summary>
+    private static bool IsShortReply(string text)
+    {
+        var t = text.Trim().TrimEnd('.', '!', '?').ToLowerInvariant();
+        return t == "yes" || t == "y" || t == "okay" || t == "ok" || t == "no" || t == "nope" || t == "yep" || t == "sure";
+    }
+
+    private static string ComputeGlossaryHash(GameGlossary glossary)
+    {
+        var terms = glossary.Terms;
+        if (terms.Count == 0) return "0";
+        var sb = new StringBuilder();
+        foreach (var kvp in terms.OrderBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            sb.Append(kvp.Key).Append('=').Append(kvp.Value).Append('|');
+        }
+        return ComputeShortHash(sb.ToString());
+    }
+
+    private static string ComputeShortHash(string input)
+    {
+        using var md5 = System.Security.Cryptography.MD5.Create();
+        var bytes = md5.ComputeHash(Encoding.UTF8.GetBytes(input));
+        return Convert.ToHexString(bytes).AsSpan(0, 8).ToString();
+    }
+
+    /// <summary>
+    /// Bounded secondary lookup over the last 64 OCR inputs, gated by OcrConfusionMatcher.IsSafeOcrMatch.
+    /// Returns the cached translation if a safe OCR match is found.
+    /// </summary>
+    private string? TrySecondaryOcrLookup(string sourceLang, string targetLang, string cleaned)
+    {
+        lock (_lock)
+        {
+            foreach (var recent in _recentOcrInputs)
+            {
+                if (OcrConfusionMatcher.IsSafeOcrMatch(recent, cleaned, sourceLang, Glossary.Terms))
+                {
+                    var key = BuildCacheKey(sourceLang, targetLang, recent);
+                    if (_memoryCache.TryGet(key, out var cached) && !string.IsNullOrEmpty(cached))
+                        return cached;
+                }
+            }
+        }
+        return null;
+    }
+
+    private readonly object _lock = new();
+
+    private void TrackRecentOcrInput(string cleaned)
+    {
+        lock (_lock)
+        {
+            _recentOcrInputs.AddLast(cleaned);
+            while (_recentOcrInputs.Count > MaxRecentOcrInputs)
+                _recentOcrInputs.RemoveFirst();
+        }
     }
 
     /// <summary>
@@ -167,6 +287,10 @@ public class TranslationManager
     {
         _memoryCache.Clear();
         _diskCache.Clear();
+        lock (_lock)
+        {
+            _recentOcrInputs.Clear();
+        }
     }
 
     /// <summary>

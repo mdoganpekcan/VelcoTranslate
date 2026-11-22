@@ -152,4 +152,8 @@ public class GameProfile
 
     // Game Glossary (Oyun Terim ve İsim Koruma Sözlüğü)
     public Dictionary<string, string> GlossaryTerms { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    // Per-profile OCR typo corrections, separate from GlossaryTerms.
+    // e.g. "Ganymedc" -> "Ganymede", "watcr" -> "water"
+    public Dictionary<string, string> OcrTypoCorrections { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }

@@ -398,6 +398,9 @@ public class TranslationEngine : IDisposable
                 string dialogueOnly = OcrNoiseFilter.CleanDialogueLines(ocrResult.Text);
                 string cleaned = TextStabilityDebouncer.CleanOcrText(dialogueOnly);
 
+                // STAGE 3 — Per-profile OCR typo correction, applied BEFORE TextStabilityDebouncer (per pipeline diagram)
+                cleaned = PostOcrCorrectionDictionary.Apply(cleaned, CurrentProfile.OcrTypoCorrections);
+
                 Log.Debug("OCR", $"Cleaned text: '{cleaned}'");
 
                 if (string.IsNullOrWhiteSpace(cleaned) || cleaned.Length < 2)
