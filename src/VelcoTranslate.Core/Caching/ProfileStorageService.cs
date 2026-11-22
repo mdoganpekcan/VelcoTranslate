@@ -46,7 +46,71 @@ public class ProfileStorageService
                 string filePath = ProfileFilePath(_profilesDir, profile.Id);
                 string tmpPath = filePath + ".tmp";
 
-                string json = JsonSerializer.Serialize(profile, new JsonSerializerOptions { WriteIndented = true });
+                // Diskteki kopya asla düz-metin API anahtarı içermesin — profiller
+                // paylaşılabilir ve anahtarsız kalmalıdır (anahtarlar tek merkezde şifreli saklanır).
+                var profileForDisk = new GameProfile
+                {
+                    Id = profile.Id,
+                    GameName = profile.GameName,
+                    TargetWindowTitle = profile.TargetWindowTitle,
+                    TargetProcessName = profile.TargetProcessName,
+                    TrackWindowPosition = profile.TrackWindowPosition,
+                    SelectedMonitorIndex = profile.SelectedMonitorIndex,
+                    ActivePreset = profile.ActivePreset,
+                    RoiTopPercent = profile.RoiTopPercent,
+                    RoiBottomPercent = profile.RoiBottomPercent,
+                    RoiLeftPercent = profile.RoiLeftPercent,
+                    RoiRightPercent = profile.RoiRightPercent,
+                    Region = profile.Region,
+                    OverlayX = profile.OverlayX,
+                    OverlayY = profile.OverlayY,
+                    OverlayWidth = profile.OverlayWidth,
+                    OverlayHeight = profile.OverlayHeight,
+                    LuminanceThreshold = profile.LuminanceThreshold,
+                    DetectYellowSubtitles = profile.DetectYellowSubtitles,
+                    StabilityDebounceMs = profile.StabilityDebounceMs,
+                    AutoSyncWithGameSubtitles = profile.AutoSyncWithGameSubtitles,
+                    MinDisplayTimeBaseMs = profile.MinDisplayTimeBaseMs,
+                    MinDisplayTimePerWordMs = profile.MinDisplayTimePerWordMs,
+                    SourceLanguage = profile.SourceLanguage,
+                    TargetLanguage = profile.TargetLanguage,
+                    PreferredProvider = profile.PreferredProvider,
+                    OcrEngine = profile.OcrEngine,
+                    HardwareDevice = profile.HardwareDevice,
+                    GeminiModel = profile.GeminiModel,
+                    DeepLApiKey = string.Empty,
+                    OpenAiBaseUrl = profile.OpenAiBaseUrl,
+                    OpenAiModel = profile.OpenAiModel,
+                    OpenAiApiKey = string.Empty,
+                    LocalSidecarUrl = profile.LocalSidecarUrl,
+                    MaskModeEnabled = profile.MaskModeEnabled,
+                    PlacementMode = profile.PlacementMode,
+                    FixedBottomOffsetPercent = profile.FixedBottomOffsetPercent,
+                    OverlayVisible = profile.OverlayVisible,
+                    ShowInScreenCapture = profile.ShowInScreenCapture,
+                    FontFamilyName = profile.FontFamilyName,
+                    FontSize = profile.FontSize,
+                    FontWeightName = profile.FontWeightName,
+                    IsBold = profile.IsBold,
+                    ColorizeSpeakerName = profile.ColorizeSpeakerName,
+                    SpeakerNameColor = profile.SpeakerNameColor,
+                    ShowBorderFrame = profile.ShowBorderFrame,
+                    BarWidthPercent = profile.BarWidthPercent,
+                    BarPaddingPx = profile.BarPaddingPx,
+                    TextColor = profile.TextColor,
+                    TextStrokeColor = profile.TextStrokeColor,
+                    TextStrokeThickness = profile.TextStrokeThickness,
+                    TextShadowEnabled = profile.TextShadowEnabled,
+                    BackgroundColor = profile.BackgroundColor,
+                    OverlayOpacity = profile.OverlayOpacity,
+                    OverlayCornerRadius = profile.OverlayCornerRadius,
+                    TtsEnabled = profile.TtsEnabled,
+                    TtsVolume = profile.TtsVolume,
+                    GlossaryTerms = new Dictionary<string, string>(profile.GlossaryTerms, StringComparer.OrdinalIgnoreCase),
+                    GeminiApiKey = string.Empty
+                };
+
+                string json = JsonSerializer.Serialize(profileForDisk, new JsonSerializerOptions { WriteIndented = true });
                 File.WriteAllText(tmpPath, json);
                 File.Move(tmpPath, filePath, overwrite: true);
                 return true;

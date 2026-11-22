@@ -23,7 +23,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
     [GeneratedRegex(@"^```[a-zA-Z]*\s*|\s*```$", RegexOptions.Singleline)]
     private static partial Regex MarkdownFenceRegex();
 
-    private static readonly HttpClient _httpClient = new(new SocketsHttpHandler
+    private static HttpClient _httpClient = new(new SocketsHttpHandler
     {
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
         ConnectTimeout = TimeSpan.FromSeconds(3)
@@ -57,7 +57,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
 
         try
         {
-            string url = $"https://generativelanguage.googleapis.com/v1beta/models/{ModelName}:generateContent?key={ApiKey.Trim()}";
+            string url = $"https://generativelanguage.googleapis.com/v1beta/models/{ModelName}:generateContent";
 
             var requestBody = new
             {
@@ -90,6 +90,8 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             {
                 Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
             };
+            // API anahtarı URL sorgusundan çıkarıldı, istek başlığına taşındı (log sızıntı koruması).
+            request.Headers.Add("x-goog-api-key", ApiKey.Trim());
 
             using var response = await _httpClient.SendAsync(request, ct);
             response.EnsureSuccessStatusCode();
@@ -108,7 +110,9 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         catch (Exception ex)
         {
             sw.Stop();
-            return TranslationResult.Failed(text, Name, $"Gemini API hatası: {ex.Message}", sw.ElapsedMilliseconds);
+            // API anahtarı asla hata mesajına düşmesin (URL'den çıkarıldı, ancak defensive olarak filtrele).
+            string safeMessage = SanitizeApiKey(ex.Message, ApiKey);
+            return TranslationResult.Failed(text, Name, $"Gemini API hatası: {safeMessage}", sw.ElapsedMilliseconds);
         }
     }
 
@@ -306,8 +310,11 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(8));
 
-            string url = $"https://generativelanguage.googleapis.com/v1beta/models?key={apiKey.Trim()}";
-            using var response = await _modelHttpClient.GetAsync(url, cts.Token);
+            string url = $"https://generativelanguage.googleapis.com/v1beta/models";
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            // API anahtarı URL sorgusundan çıkarıldı, istek başlığına taşındı (log sızıntı koruması).
+            request.Headers.Add("x-goog-api-key", apiKey.Trim());
+            using var response = await _modelHttpClient.SendAsync(request, cts.Token);
             if (!response.IsSuccessStatusCode)
             {
                 return GetDefaultFallbackModels();
@@ -335,7 +342,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             cts.CancelAfter(TimeSpan.FromSeconds(8));
 
-            string url = $"https://generativelanguage.googleapis.com/v1beta/models/{modelId.Trim()}:generateContent?key={apiKey.Trim()}";
+            string url = $"https://generativelanguage.googleapis.com/v1beta/models/{modelId.Trim()}:generateContent";
             var requestBody = new
             {
                 contents = new[]
@@ -357,6 +364,8 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             {
                 Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
             };
+            // API anahtarı URL sorgusundan çıkarıldı, istek başlığına taşındı (log sızıntı koruması).
+            request.Headers.Add("x-goog-api-key", apiKey.Trim());
 
             using var response = await _modelHttpClient.SendAsync(request, cts.Token);
             if (!response.IsSuccessStatusCode)
@@ -372,5 +381,17 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         {
             return false;
         }
+    }
+
+    /// <summary>
+    /// Kullanıcıya gösterilecek hata mesajından API anahtarını çıkarıp yerine "[REDACTED]" koyar.
+    /// URL'den key'in çıkarıldıktan sonra defensive bir katman dahadır.
+    /// </summary>
+    private static string SanitizeApiKey(string message, string apiKey)
+    {
+        if (string.IsNullOrEmpty(message) || string.IsNullOrEmpty(apiKey))
+            return message;
+        return message.Replace(apiKey, "[REDACTED]", StringComparison.Ordinal)
+                      .Replace(apiKey.Trim(), "[REDACTED]", StringComparison.Ordinal);
     }
 }

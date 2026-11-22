@@ -12,15 +12,29 @@ namespace VelcoTranslate.Core.Caching;
 /// </summary>
 public class AppSettings
 {
+    public int SchemaVersion { get; set; } = 2;
+
     public string GeminiApiKey { get; set; } = string.Empty;
     public string GeminiModel { get; set; } = "gemini-2.5-flash";
     public string DeepLApiKey { get; set; } = string.Empty;
+    public string OpenAiApiKey { get; set; } = string.Empty;
     public string OpenAiBaseUrl { get; set; } = string.Empty;
     public string OpenAiModel { get; set; } = string.Empty;
+
     public string PreferredProvider { get; set; } = "Gemini";
     public string OcrEngine { get; set; } = "WinRt"; // "WinRt" veya "RapidOcr"
     public string HardwareDevice { get; set; } = "Cpu"; // "Cpu" veya "DirectML_Gpu"
     public string LastSelectedProfileName { get; set; } = string.Empty;
+
+    public bool EnableTextStabilization { get; set; } = true;
+    public bool ForceWinRtOcr { get; set; } = false;
+
+    // Runtime özellikler (JSON'a yazılmaz):
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool NeedsKeyReentry { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string MigrationNotice { get; set; } = string.Empty;
 }
 
 /// <summary>
@@ -47,15 +61,16 @@ public static class OnnxSessionOptions
 
 public class AppSettingsService
 {
-    private static readonly string AppDir = Path.Combine(
+    private static string AppDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "VelcoTranslate");
-    private static readonly string SettingsFile = Path.Combine(AppDir, "appsettings.json");
+    private static string SettingsFile = Path.Combine(AppDir, "appsettings.json");
     private static readonly object _fileLock = new();
     private static readonly JsonSerializerOptions _jsonOptions = new()
     {
         WriteIndented = true,
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true
     };
 
     public AppSettings Load()
@@ -72,7 +87,20 @@ public class AppSettingsService
             try
             {
                 var settings = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions);
-                return settings ?? new AppSettings();
+                if (settings == null) return new AppSettings();
+
+                // Her bir anahtarı DPAPI ile çöz; başarısız olursa tekrar girilmesi gerekir.
+                settings.GeminiApiKey = SecretProtector.Unprotect(settings.GeminiApiKey, out bool gFailed);
+                settings.DeepLApiKey = SecretProtector.Unprotect(settings.DeepLApiKey, out bool dFailed);
+                settings.OpenAiApiKey = SecretProtector.Unprotect(settings.OpenAiApiKey, out bool oFailed);
+
+                settings.NeedsKeyReentry = gFailed || dFailed || oFailed;
+                if (settings.NeedsKeyReentry)
+                {
+                    settings.MigrationNotice = "Bazı API anahtarları çözülemedi. Lütfen ayarlardan tekrar giriniz.";
+                }
+
+                return settings;
             }
             catch
             {
@@ -91,10 +119,21 @@ public class AppSettingsService
             if (!Directory.Exists(AppDir))
                 Directory.CreateDirectory(AppDir);
 
+            // Sağlayıcı bazında ayrı ayrı şifrele (hiçbir düz metin anahtar diske düşmez).
+            settings.GeminiApiKey = SecretProtector.Protect(settings.GeminiApiKey);
+            settings.DeepLApiKey = SecretProtector.Protect(settings.DeepLApiKey);
+            settings.OpenAiApiKey = SecretProtector.Protect(settings.OpenAiApiKey);
+
             string json = JsonSerializer.Serialize(settings, _jsonOptions);
             string tmp = SettingsFile + ".tmp";
             File.WriteAllText(tmp, json);
+
+            // Doğrula: geçici dosyayı tekrar okuyup çözebiliyor muyuz?
+            string verifyJson = File.ReadAllText(tmp);
+            _ = JsonSerializer.Deserialize<AppSettings>(verifyJson, _jsonOptions);
+
             File.Move(tmp, SettingsFile, overwrite: true);
+            // Hiçbir .bak bırakma.
         }
     }
 
@@ -104,5 +143,115 @@ public class AppSettingsService
     {
         Save(settings);
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Eski Profiles/*.json dosyalarındaki düz-metin API anahtarlarını sağlayıcı bazında
+    /// tek bir şifreli appsettings.json'a toplar, çakışma varsa ilk/aktif profili korur,
+    /// ardından tüm profil dosyalarından anahtarları "" yapar ve session.log'u bir kez arşivler.
+    /// </summary>
+    public void MigrateLegacyProfileKeys(string profilesDir)
+    {
+        if (string.IsNullOrWhiteSpace(profilesDir) || !Directory.Exists(profilesDir))
+            return;
+
+        var profileFiles = Directory.GetFiles(profilesDir, "*.json");
+
+        string? firstGemini = null, firstDeepL = null, firstOpenAi = null;
+        var noticeParts = new System.Collections.Generic.List<string>();
+
+        foreach (string file in profileFiles)
+        {
+            try
+            {
+                string json = File.ReadAllText(file);
+                var profile = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions);
+                if (profile == null) continue;
+
+                if (firstGemini == null && !string.IsNullOrEmpty(profile.GeminiApiKey))
+                {
+                    firstGemini = profile.GeminiApiKey;
+                }
+                else if (!string.IsNullOrEmpty(profile.GeminiApiKey) && firstGemini != profile.GeminiApiKey)
+                {
+                    noticeParts.Add($"Gemini anahtarı '{Path.GetFileNameWithoutExtension(file)}' profili ile çakıştı; ilk profil korundu.");
+                }
+
+                if (firstDeepL == null && !string.IsNullOrEmpty(profile.DeepLApiKey))
+                {
+                    firstDeepL = profile.DeepLApiKey;
+                }
+                else if (!string.IsNullOrEmpty(profile.DeepLApiKey) && firstDeepL != profile.DeepLApiKey)
+                {
+                    noticeParts.Add($"DeepL anahtarı '{Path.GetFileNameWithoutExtension(file)}' profili ile çakıştı; ilk profil korundu.");
+                }
+
+                if (firstOpenAi == null && !string.IsNullOrEmpty(profile.OpenAiApiKey))
+                {
+                    firstOpenAi = profile.OpenAiApiKey;
+                }
+                else if (!string.IsNullOrEmpty(profile.OpenAiApiKey) && firstOpenAi != profile.OpenAiApiKey)
+                {
+                    noticeParts.Add($"OpenAI anahtarı '{Path.GetFileNameWithoutExtension(file)}' profili ile çakıştı; ilk profil korundu.");
+                }
+            }
+            catch
+            {
+                // Bozuk profil dosyasını atla, asla fırlatma.
+            }
+        }
+
+        var merged = new AppSettings
+        {
+            SchemaVersion = 2,
+            GeminiApiKey = firstGemini ?? string.Empty,
+            DeepLApiKey = firstDeepL ?? string.Empty,
+            OpenAiApiKey = firstOpenAi ?? string.Empty,
+            MigrationNotice = string.Join(" ", noticeParts)
+        };
+
+        Save(merged);
+
+        // Tüm profil dosyalarından anahtarları temizle (düz metin kalmasın).
+        foreach (string file in profileFiles)
+        {
+            try
+            {
+                string json = File.ReadAllText(file);
+                var profile = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions);
+                if (profile == null) continue;
+
+                bool changed = false;
+                if (!string.IsNullOrEmpty(profile.GeminiApiKey)) { profile.GeminiApiKey = string.Empty; changed = true; }
+                if (!string.IsNullOrEmpty(profile.DeepLApiKey)) { profile.DeepLApiKey = string.Empty; changed = true; }
+                if (!string.IsNullOrEmpty(profile.OpenAiApiKey)) { profile.OpenAiApiKey = string.Empty; changed = true; }
+
+                if (changed)
+                {
+                    string tmp = file + ".tmp";
+                    File.WriteAllText(tmp, JsonSerializer.Serialize(profile, _jsonOptions));
+                    File.Move(tmp, file, overwrite: true);
+                }
+            }
+            catch
+            {
+                // Atla, asla fırlatma.
+            }
+        }
+
+        // Eski session.log varsa bir kez arşivle/temizle.
+        string sessionLog = Path.Combine(profilesDir, "..", "session.log");
+        if (File.Exists(sessionLog))
+        {
+            try
+            {
+                string archive = sessionLog + ".archive-" + DateTimeOffset.UtcNow.ToString("yyyyMMdd-HHmmss");
+                File.Move(sessionLog, archive);
+            }
+            catch
+            {
+                // Arşivleme başarısız olsa da anahtar taşınması devam eder.
+            }
+        }
     }
 }
