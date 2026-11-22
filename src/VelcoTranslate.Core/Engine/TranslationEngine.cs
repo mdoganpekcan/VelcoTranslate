@@ -605,7 +605,10 @@ public class TranslationEngine : IDisposable
 
                         // Record the translated text in the self-OCR guard queue so our own overlay
                         // text is never re-OCR'd and re-translated endlessly in desktop mode.
-                        RecordRecentTranslation(finalTranslated);
+                        if (!string.Equals(finalTranslated, job.Text, StringComparison.OrdinalIgnoreCase))
+                        {
+                            RecordRecentTranslation(finalTranslated);
+                        }
 
                         _hasActiveTranslation = true;
                         _activeTranslationStartTimestamp = Stopwatch.GetTimestamp();

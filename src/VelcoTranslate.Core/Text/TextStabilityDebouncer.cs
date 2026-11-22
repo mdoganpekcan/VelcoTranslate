@@ -232,9 +232,11 @@ public class TextStabilityDebouncer
         joined = Regex.Replace(joined, @"\b(?:14|CX|qor[-—\s]*i|c:ir[-—\s]*i)\s+or[-—\s]*i\b", "is going on", RegexOptions.IgnoreCase);
         joined = Regex.Replace(joined, @"\bor[-—\s]*i\b", "on", RegexOptions.IgnoreCase);
         joined = Regex.Replace(joined, @"\bOB[.-]+JECTIVE\b", "OBJECTIVE", RegexOptions.IgnoreCase);
-        joined = Regex.Replace(joined, @"\bXCV\s*eter\b", "Water", RegexOptions.IgnoreCase);
-        joined = Regex.Replace(joined, @"\bTr[-—\s]+[—\-a]*t\s*r[-—\s]*rierit\b", "Treatment", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\b(?:YY|VE|XE|XCV)\s*at\s*er[-—]*", "Water", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\b(?:YY|VE|XE|XCV)['’]?\s*ater[-—]*", "Water", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bTr[-—\s]+[—\-a\s]*t\s*r[-—\s]*rier[-—\s]*it\b", "Treatment", RegexOptions.IgnoreCase);
         joined = Regex.Replace(joined, @"\bf\s*acil['’]?[t|l]y\b", "Facility", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\byCJI-J\b", "you", RegexOptions.IgnoreCase);
 
         // De-space isolated single letter prefixes attached to words (e.g. "S tay" -> "Stay", "f ocused" -> "focused")
         joined = Regex.Replace(joined, @"\b([A-Za-z])\s+([A-Za-z]{2,})\b", "$1$2");

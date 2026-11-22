@@ -180,4 +180,12 @@ public class TextStabilityTests
         Assert.DoesNotContain("ı", cleaned);
         Assert.DoesNotContain("İ", cleaned);
     }
+
+    [Fact]
+    public void CleanOcrText_ShadowgroundsMissionObjective_Normalized()
+    {
+        string raw = "ir-i tt-ıe YY at er— Tr- —at r-rier-it yCJI-J?";
+        string cleaned = TextStabilityDebouncer.CleanOcrText(raw);
+        Assert.Equal("in the Water Treatment you?", cleaned);
+    }
 }
