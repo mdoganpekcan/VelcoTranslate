@@ -114,6 +114,10 @@ public static class NativeMethods
     [DllImport("user32.dll")]
     public static extern int ReleaseDC(nint hWnd, nint hDC);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool ClientToScreen(nint hWnd, ref POINT lpPoint);
+
     [DllImport("gdi32.dll")]
     public static extern nint CreateCompatibleDC(nint hdc);
 

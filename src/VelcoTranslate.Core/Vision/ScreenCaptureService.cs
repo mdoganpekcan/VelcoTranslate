@@ -219,8 +219,37 @@ public class ScreenCaptureService
     }
 
         /// <summary>
+        /// Maps a screen-space subtitle ROI to client-area coordinates using the window's client origin
+        /// (retrieved via Win32 ClientToScreen), then clamps to the client bounds. This correctly handles
+        /// negative monitor coordinates (multi-monitor setups) and title-bar / border offsets.
+        /// </summary>
+        public static SubtitleRegion MapScreenRoiToClient(
+            SubtitleRegion screenRoi,
+            int clientOriginX,
+            int clientOriginY,
+            int clientWidth,
+            int clientHeight)
+        {
+            int relX = screenRoi.X - clientOriginX;
+            int relY = screenRoi.Y - clientOriginY;
+
+            int clampedX = Math.Clamp(relX, 0, clientWidth);
+            int clampedY = Math.Clamp(relY, 0, clientHeight);
+
+            int right = Math.Clamp(screenRoi.X + screenRoi.Width - clientOriginX, 0, clientWidth);
+            int bottom = Math.Clamp(screenRoi.Y + screenRoi.Height - clientOriginY, 0, clientHeight);
+
+            int cropWidth = right - clampedX;
+            int cropHeight = bottom - clampedY;
+
+            return new SubtitleRegion(clampedX, clampedY, Math.Max(0, cropWidth), Math.Max(0, cropHeight));
+        }
+
+        /// <summary>
         /// Captures the target window's client area and crops to the subtitle ROI so WinRT OCR
         /// reads only the subtitle region instead of the full 1080p window.
+        /// The ROI is given in screen coordinates; it is mapped to client coordinates via ClientToScreen
+        /// (accounting for title bar, borders, and negative monitor offsets) before cropping.
         /// </summary>
         public byte[]? CaptureWindowRegionBgra(nint hwnd, SubtitleRegion region, out int w, out int h)
         {
@@ -238,11 +267,22 @@ public class ScreenCaptureService
                 return CaptureRegionBgra(region, out w, out h);
             }
 
-            // Clamp region to the captured client area bounds.
-            int x = Math.Clamp(region.X, 0, fullWidth);
-            int y = Math.Clamp(region.Y, 0, fullHeight);
-            int right = Math.Clamp(region.X + region.Width, 0, fullWidth);
-            int bottom = Math.Clamp(region.Y + region.Height, 0, fullHeight);
+            // Resolve the window's client origin in screen coordinates (title bar + border offset included).
+            NativeMethods.POINT clientOrigin = new() { X = 0, Y = 0 };
+            NativeMethods.ClientToScreen(hwnd, ref clientOrigin);
+
+            // Map screen ROI -> client ROI, clamped to the captured client area.
+            SubtitleRegion clientRoi = MapScreenRoiToClient(
+                region, clientOrigin.X, clientOrigin.Y, fullWidth, fullHeight);
+            if (!clientRoi.IsValid)
+            {
+                return null;
+            }
+
+            int x = Math.Clamp(clientRoi.X, 0, fullWidth);
+            int y = Math.Clamp(clientRoi.Y, 0, fullHeight);
+            int right = Math.Clamp(clientRoi.X + clientRoi.Width, 0, fullWidth);
+            int bottom = Math.Clamp(clientRoi.Y + clientRoi.Height, 0, fullHeight);
 
             int cropWidth = right - x;
             int cropHeight = bottom - y;
