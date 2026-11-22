@@ -11,7 +11,7 @@
   - Add offline unit tests in `GeminiHardeningTests.cs` with `FakeHandler` verifying payload JSON structure, successful response parsing, and error redaction.
   - Acceptance Criteria: Unit tests assert correct JSON multipart format sent to Gemini endpoint.
 
-- [ ] **Task 3: TranslationManager & ITranslationProvider Orchestration**
+- [x] **Task 3: TranslationManager & ITranslationProvider Orchestration**
   - Expose `TranslateImageAsync` in `ITranslationProvider` and implement orchestrator in `TranslationManager`.
   - Add visual caching (cache key based on hash of compressed image or text response).
   - Add unit tests verifying cache hits avoid duplicate Vision HTTP calls.

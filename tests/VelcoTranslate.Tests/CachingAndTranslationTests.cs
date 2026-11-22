@@ -1,4 +1,9 @@
+using System.Net;
+using System.Net.Http;
 using System.Reflection;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using VelcoTranslate.Core.Caching;
 using VelcoTranslate.Core.Engine;
 using VelcoTranslate.Core.Models;
@@ -77,5 +82,53 @@ public class CachingAndTranslationTests
         Assert.False((bool)leakMethod.Invoke(null, ["Hello world"]));
         Assert.False((bool)leakMethod.Invoke(null, ["Wait for me."]));
         Assert.False((bool)leakMethod.Invoke(null, [""]));
+    }
+
+    private sealed class FakeImageHandler : HttpMessageHandler
+    {
+        public int CallCount { get; private set; }
+        public Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>>? Handler { get; set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            CallCount++;
+            return Handler!(request, ct);
+        }
+    }
+
+    [Fact]
+    public async Task TranslateImageAsync_SecondCall_ReturnsFromCache()
+    {
+        var manager = new TranslationManager();
+        var gemini = manager.GeminiProvider;
+        gemini.ApiKey = "test-api-key";
+
+        var settingsField = typeof(GeminiTranslationProvider).GetField("_settings", BindingFlags.NonPublic | BindingFlags.Instance);
+        var settings = (AppSettings)settingsField!.GetValue(gemini)!;
+        settings.VisionPrivacyConsentAccepted = true;
+        settings.DailyVisionRequestLimit = 10;
+
+        var fake = new FakeImageHandler();
+        fake.Handler = async (req, ct) =>
+            new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Görsel çeviri metni\"}]}}]}",
+                    Encoding.UTF8, "application/json")
+            };
+
+        var httpClientField = typeof(GeminiTranslationProvider).GetField("_injectedHttpClient", BindingFlags.NonPublic | BindingFlags.Instance);
+        httpClientField!.SetValue(gemini, new HttpClient(fake));
+
+        string base64 = Convert.ToBase64String(Encoding.UTF8.GetBytes("fake-image-" + Guid.NewGuid()));
+
+        var r1 = await manager.TranslateImageAsync(base64, "en", "tr");
+        Assert.True(r1.IsSuccess, r1.ErrorMessage);
+        Assert.Equal("Görsel çeviri metni", r1.TranslatedText);
+        Assert.Equal(1, fake.CallCount);
+
+        var r2 = await manager.TranslateImageAsync(base64, "en", "tr");
+        Assert.True(r2.IsFromCache);
+        Assert.Equal(1, fake.CallCount); // ikinci çağrıda yeni HTTP isteği yapılmaz
     }
 }

@@ -189,6 +189,45 @@ public class TranslationManager
         return result;
     }
 
+    public async Task<TranslationResult> TranslateImageAsync(string base64Image, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(base64Image))
+            return TranslationResult.Failed(string.Empty, "Manager", "Görüntü verisi boş.");
+
+        string cacheKey = "img_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(base64Image)));
+
+        // 1. Bellek önbelleği
+        if (_memoryCache.TryGet(cacheKey, out var memCached) && !string.IsNullOrEmpty(memCached))
+        {
+            var res = TranslationResult.Cached(string.Empty, memCached, "Bellek Önbelleği");
+            TranslationCompleted?.Invoke(res);
+            return res;
+        }
+
+        // 2. Disk önbelleği
+        if (_diskCache.TryGet(cacheKey, out var diskCached) && !string.IsNullOrEmpty(diskCached))
+        {
+            _memoryCache.Set(cacheKey, diskCached);
+            var res = TranslationResult.Cached(string.Empty, diskCached, "Disk Önbelleği");
+            TranslationCompleted?.Invoke(res);
+            return res;
+        }
+
+        // 3. Gemini sağlayıcısına git
+        var result = await _gemini.TranslateImageAsync(base64Image, sourceLanguage, targetLanguage, ct);
+
+        // 4. Başarılıysa önbelleğe kaydet
+        if (result.IsSuccess && !string.IsNullOrWhiteSpace(result.TranslatedText))
+        {
+            _memoryCache.Set(cacheKey, result.TranslatedText);
+            _diskCache.Set(cacheKey, result.TranslatedText);
+            _diskCache.Flush();
+        }
+
+        TranslationCompleted?.Invoke(result);
+        return result;
+    }
+
     /// <summary>
     /// Builds the full cache key: sourceLang | targetLang | providerId | modelId | glossaryHash | contextHash
     /// (<= 2 word short replies omit contextHash so they hit across different contexts).
