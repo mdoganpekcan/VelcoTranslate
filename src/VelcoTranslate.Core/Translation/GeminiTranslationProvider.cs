@@ -40,6 +40,13 @@ public partial class GeminiTranslationProvider : ITranslationProvider
     })
     { Timeout = TimeSpan.FromSeconds(8) };
 
+    private static readonly HttpClient _visionHttpClient = new(new SocketsHttpHandler
+    {
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        ConnectTimeout = TimeSpan.FromSeconds(5)
+    })
+    { Timeout = TimeSpan.FromSeconds(10) };
+
     public string Name => "Google Gemini (En İyi Çeviri Kalitesi)";
     public string ApiKey { get; set; } = string.Empty;
     public string ModelName { get; set; } = "gemini-3.5-flash-lite";
@@ -51,7 +58,12 @@ public partial class GeminiTranslationProvider : ITranslationProvider
     private readonly object _contextLock = new();
 
     // --- Gemini hardening (v5.5 Task 4b) ---
-    private readonly AppSettings _settings;
+    private AppSettings _settings;
+    public AppSettings Settings
+    {
+        get => _settings;
+        set => _settings = value ?? new AppSettings();
+    }
     private readonly object _visionLock = new();
     private DateTime _visionUsageDate = DateTime.UtcNow.Date;
     private static readonly string[] ThinkingBudgetRetryModels = { "gemini-2.5-flash", "gemini-3.5-flash-lite" };
@@ -554,7 +566,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             };
             request.Headers.Add("x-goog-api-key", ApiKey.Trim());
 
-            HttpResponseMessage response = await (_injectedHttpClient ?? _httpClient).SendAsync(request, ct);
+            HttpResponseMessage response = await (_injectedHttpClient ?? _visionHttpClient).SendAsync(request, ct);
             response.EnsureSuccessStatusCode();
 
             string json = await response.Content.ReadAsStringAsync(ct);

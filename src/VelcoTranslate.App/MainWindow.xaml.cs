@@ -162,10 +162,15 @@ public partial class MainWindow : Window
         var appSettings = _appSettingsService.Load();
         if (appSettings != null)
         {
+            _appSettings = appSettings;
+            _engine.TranslationManager.GeminiProvider.Settings = appSettings;
+
             if (!string.IsNullOrWhiteSpace(appSettings.GeminiApiKey))
             {
                 TxtGeminiApiKeyVisible.Text = appSettings.GeminiApiKey;
                 PwdGeminiApiKey.Password = appSettings.GeminiApiKey;
+                _engine.TranslationManager.GeminiProvider.ApiKey = appSettings.GeminiApiKey;
+                _engine.CurrentProfile.GeminiApiKey = appSettings.GeminiApiKey;
             }
             if (!string.IsNullOrWhiteSpace(appSettings.DeepLApiKey))
             {
@@ -1255,6 +1260,16 @@ public partial class MainWindow : Window
 
         _engine.CurrentProfile.VisionAiEnabled = val;
         _appSettings.VisionAiEnabled = val;
+        _engine.TranslationManager.GeminiProvider.Settings = _appSettings;
+        if (string.IsNullOrWhiteSpace(_engine.TranslationManager.GeminiProvider.ApiKey))
+        {
+            string key = PwdGeminiApiKey.Password.Trim();
+            if (!string.IsNullOrWhiteSpace(key))
+            {
+                _engine.TranslationManager.GeminiProvider.ApiKey = key;
+                _engine.CurrentProfile.GeminiApiKey = key;
+            }
+        }
         UpdateVisionQuotaBadge();
         SaveAppSettingsAsync();
     }
@@ -1315,6 +1330,7 @@ public partial class MainWindow : Window
         _engine.CurrentProfile.GeminiModel = model;
         _engine.TranslationManager.GeminiProvider.ApiKey = key;
         _engine.TranslationManager.GeminiProvider.ModelName = model;
+        _engine.TranslationManager.GeminiProvider.Settings = _appSettings;
 
         if (RbProviderGemini != null) RbProviderGemini.IsChecked = true;
         _engine.TranslationManager.PrimaryProvider = _engine.TranslationManager.GeminiProvider;

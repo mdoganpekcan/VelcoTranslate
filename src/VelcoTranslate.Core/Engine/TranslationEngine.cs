@@ -602,7 +602,8 @@ public class TranslationEngine : IDisposable
                 {
                     var swTrans = Stopwatch.StartNew();
                     using var transCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    transCts.CancelAfter(TimeSpan.FromMilliseconds(2500)); // anti-lag watchdog
+                    int watchdogMs = !string.IsNullOrEmpty(job.Base64Image) ? 7000 : 2500;
+                    transCts.CancelAfter(TimeSpan.FromMilliseconds(watchdogMs)); // anti-lag watchdog
 
                     TranslationResult result;
                     if (!string.IsNullOrEmpty(job.Base64Image))
@@ -629,11 +630,12 @@ public class TranslationEngine : IDisposable
                             ? TurkishPostEdit.Apply(job.Text, result.TranslatedText)
                             : result.TranslatedText;
 
-                        Log.Info("TRANSLATE", $"Completed in {swTrans.ElapsedMilliseconds}ms, cache={result.IsFromCache}, text='{job.Text}'");
+                        string origDisplay = string.IsNullOrWhiteSpace(job.Text) ? "[Vision AI]" : job.Text;
+                        Log.Info("TRANSLATE", $"Completed in {swTrans.ElapsedMilliseconds}ms, cache={result.IsFromCache}, text='{origDisplay}'");
 
                         // Record the translated text in the self-OCR guard queue so our own overlay
                         // text is never re-OCR'd and re-translated endlessly in desktop mode.
-                        if (!string.Equals(finalTranslated, job.Text, StringComparison.OrdinalIgnoreCase))
+                        if (!string.Equals(finalTranslated, origDisplay, StringComparison.OrdinalIgnoreCase))
                         {
                             RecordRecentTranslation(finalTranslated);
                         }
@@ -643,14 +645,19 @@ public class TranslationEngine : IDisposable
                         _lastOcrBounds = job.Bounds;
                         ExtendDisplayDuration(finalTranslated);
 
-                        SubtitleTranslated?.Invoke(job.Text, finalTranslated, result.IsFromCache);
-                        SubtitleTranslatedWithBounds?.Invoke(job.Text, finalTranslated, result.IsFromCache, job.Bounds);
+                        SubtitleTranslated?.Invoke(origDisplay, finalTranslated, result.IsFromCache);
+                        SubtitleTranslatedWithBounds?.Invoke(origDisplay, finalTranslated, result.IsFromCache, job.Bounds);
                         LatencyUpdated?.Invoke(0, swTrans.ElapsedMilliseconds, result.IsFromCache);
 
                         if (CurrentProfile.TtsEnabled)
                         {
                             _ = _ttsService.SpeakAsync(finalTranslated, ct);
                         }
+                    }
+                    else if (!result.IsSuccess)
+                    {
+                        string jobDesc = string.IsNullOrWhiteSpace(job.Text) ? "Vision frame" : $"'{job.Text}'";
+                        Log.Warn("TRANSLATE", $"Translation failed ({jobDesc}) [{result.ProviderName}]: {result.ErrorMessage}");
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
