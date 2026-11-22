@@ -63,11 +63,11 @@ public class SecretProtectorTests
                 .GetField("SettingsFile", BindingFlags.NonPublic | BindingFlags.Static)!
                 .SetValue(null, Path.Combine(tempDir, "appsettings.json"));
 
-            // İki legacy profil: farklı anahtarlar, GameB Gemini'de çakışır (ilk kazanır).
-            File.WriteAllText(Path.Combine(tempDir, "profileA.json"),
-                "{\"GeminiApiKey\":\"GEMINI_KEY_A\",\"DeepLApiKey\":\"DEEPL_KEY_A\",\"OpenAiApiKey\":\"OPENAI_KEY_A\",\"SchemaVersion\":2}");
-            File.WriteAllText(Path.Combine(tempDir, "profileB.json"),
-                "{\"GeminiApiKey\":\"GEMINI_KEY_B\",\"DeepLApiKey\":\"DEEPL_KEY_B\",\"OpenAiApiKey\":\"OPENAI_KEY_B\",\"SchemaVersion\":2}");
+            var profileA = new AppSettings { GeminiApiKey = "GEMINI_KEY_A", DeepLApiKey = "DEEPL_KEY_A", OpenAiApiKey = "OPENAI_KEY_A", SchemaVersion = 2 };
+            var profileB = new AppSettings { GeminiApiKey = "GEMINI_KEY_B", DeepLApiKey = "DEEPL_KEY_B", OpenAiApiKey = "OPENAI_KEY_B", SchemaVersion = 2 };
+            var writeOpts = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+            File.WriteAllText(Path.Combine(tempDir, "profileA.json"), JsonSerializer.Serialize(profileA, writeOpts));
+            File.WriteAllText(Path.Combine(tempDir, "profileB.json"), JsonSerializer.Serialize(profileB, writeOpts));
             File.WriteAllText(Path.Combine(tempDir, "session.log"), "old log content");
 
             var service = new AppSettingsService();
