@@ -197,7 +197,12 @@ public partial class MainWindow : Window
 
             if (!string.IsNullOrWhiteSpace(appSettings.HardwareDevice))
             {
-                if (appSettings.HardwareDevice.Equals("DirectML_Gpu", StringComparison.OrdinalIgnoreCase) && RbHardwareGpu != null)
+                // Eski DirectML_Gpu ayari guvenli sekilde CPU'ya eslenir; _isUpdatingUi korunur (direk atama yok).
+                if (appSettings.HardwareDevice.Equals("DirectML_Gpu", StringComparison.OrdinalIgnoreCase) && RbHardwareCpu != null)
+                {
+                    RbHardwareCpu.IsChecked = true;
+                }
+                else if (appSettings.HardwareDevice.Equals("CpuHigh", StringComparison.OrdinalIgnoreCase) && RbHardwareGpu != null)
                 {
                     RbHardwareGpu.IsChecked = true;
                 }
@@ -1020,13 +1025,13 @@ public partial class MainWindow : Window
         if (_isUpdatingUi) return;
         if (RbHardwareGpu?.IsChecked == true)
         {
-            Log.Info("UI", "Hardware radio: DirectML_Gpu selected");
-            _engine.CurrentProfile.HardwareDevice = "DirectML_Gpu";
+            Log.Info("UI", "Hardware radio: CpuHigh selected");
+            _engine.CurrentProfile.HardwareDevice = "CpuHigh";
         }
         else if (RbHardwareCpu?.IsChecked == true)
         {
-            Log.Info("UI", "Hardware radio: Cpu selected");
-            _engine.CurrentProfile.HardwareDevice = "Cpu";
+            Log.Info("UI", "Hardware radio: CpuLow selected");
+            _engine.CurrentProfile.HardwareDevice = "CpuLow";
         }
         SaveAppSettingsAsync();
     }

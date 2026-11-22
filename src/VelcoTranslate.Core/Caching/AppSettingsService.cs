@@ -39,7 +39,8 @@ public class AppSettings
 
 /// <summary>
 /// ONNX Runtime SessionOptions'i secilen donanima gore yapilandirir.
-/// DirectML_Gpu -> AppendExecutionProvider_DML(0), Cpu -> daraltilmis intra-op thread sayisi.
+/// Tek CPU Onnx Runtime modu kullanilir; DirectML kalmayan eski ayarlar
+/// zarifce CPU profiline dusenler, asla exception firlatmaz.
 /// </summary>
 public static class OnnxSessionOptions
 {
@@ -47,13 +48,19 @@ public static class OnnxSessionOptions
     {
         if (options == null) throw new ArgumentNullException(nameof(options));
 
-        if (string.Equals(hardwareDevice, "DirectML_Gpu", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(hardwareDevice, "CpuLow", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(hardwareDevice, "Cpu2", StringComparison.OrdinalIgnoreCase))
         {
-            options.AppendExecutionProvider_DML(0);
+            options.IntraOpNumThreads = 2;
+        }
+        else if (string.Equals(hardwareDevice, "CpuHigh", StringComparison.OrdinalIgnoreCase)
+                 || string.Equals(hardwareDevice, "Cpu4", StringComparison.OrdinalIgnoreCase))
+        {
+            options.IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
         }
         else
         {
-            // CPU: fazla thread sayisi oyun FPS'ini dusurmez, dar bir havuz yeterlidir.
+            // Cpu, DirectML_Gpu veya bilinmeyen herhangi bir deger -> guvenli CPU profiline dustur.
             options.IntraOpNumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
         }
     }
