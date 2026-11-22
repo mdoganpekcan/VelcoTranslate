@@ -24,13 +24,13 @@
   - Add unit tests in `AdvancedFeaturesTests.cs` verifying hybrid flow execution.
   - Acceptance Criteria: `TranslationEngine` fires `SubtitleTranslated` when given valid image frames.
 
-- [ ] **Task 5: UI Controls & Privacy Consent Dialog**
+- [x] **Task 5: UI Controls & Privacy Consent Dialog**
   - Add "Bağlamsal Vision AI Modu" CheckBox in Game Profile settings.
   - Add privacy confirmation dialog before first enabling Vision AI (`VisionPrivacyConsentAccepted = true`).
   - Display daily usage counter badge in UI (`[Vision: X/100]`).
   - Acceptance Criteria: Setting persists across app restart in `AppSettings.json`.
 
-- [ ] **Task 6: Full Verification, Clean Build & Release Packaging**
+- [x] **Task 6: Full Verification, Clean Build & Release Packaging**
   - Run full test suite: `dotnet test VelcoTranslate.slnx --filter "Category!=Benchmark&Category!=Integration"`.
   - Clean intermediate `bin` and `obj` folders.
   - Publish Release executable to `publish/VelcoTranslate.App.exe`.

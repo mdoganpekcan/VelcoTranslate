@@ -44,6 +44,7 @@ public partial class MainWindow : Window
     private readonly List<WindowInfo> _windows = new();
     private bool _isInteractiveOverlayMode;
     private bool _isUpdatingUi;
+    private AppSettings? _appSettings;
 
     public record TranslationItemViewModel(string OriginalText, string TranslatedText);
     public record GlossaryItem(string Key, string Value);
@@ -478,6 +479,7 @@ public partial class MainWindow : Window
         try
         {
             var appSettings = await _appSettingsService.LoadAsync();
+            _appSettings = appSettings;
             ChkEnableStabilization.IsChecked = appSettings.EnableTextStabilization;
             ChkForceWinRtOcr.IsChecked = appSettings.ForceWinRtOcr;
             TxtKeyReentryBanner.Visibility = appSettings.NeedsKeyReentry ? Visibility.Visible : Visibility.Collapsed;
@@ -490,6 +492,15 @@ public partial class MainWindow : Window
                 {
                     _engine.CurrentProfile.PreprocessPreset = appSettings.PreprocessPreset;
                 }
+
+                _engine.CurrentProfile.VisionAiEnabled = appSettings.VisionAiEnabled;
+                if (ChkVisionAiMode != null && !_isUpdatingUi)
+                {
+                    _isUpdatingUi = true;
+                    ChkVisionAiMode.IsChecked = appSettings.VisionAiEnabled;
+                    _isUpdatingUi = false;
+                }
+                UpdateVisionQuotaBadge();
             }
 
             if (CmbPreprocessPreset != null && !_isUpdatingUi && _engine.CurrentProfile != null)
@@ -1212,9 +1223,46 @@ public partial class MainWindow : Window
             settings.EnableTextStabilization = _engine.CurrentProfile.EnableTextStabilization;
             settings.ForceWinRtOcr = _engine.CurrentProfile.ForceWinRtOcr;
             settings.PreprocessPreset = _engine.CurrentProfile.PreprocessPreset;
+            settings.VisionAiEnabled = _engine.CurrentProfile.VisionAiEnabled;
             await _appSettingsService.SaveAsync(settings);
         }
         catch { }
+    }
+
+    private void OnVisionAiModeToggled(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        bool val = ChkVisionAiMode?.IsChecked == true;
+
+        if (val && !_appSettings.VisionPrivacyConsentAccepted)
+        {
+            var res = MessageBox.Show(
+                "Bağlamsal Vision AI Modu Hakkında:\n\nBu mod açıkken, ekrandaki seçili altyazı bölgesi metin tanıma ve Türkçe çeviri amacıyla doğrudan Google Gemini Vision API'sine iletilir.\n\nKişisel veri veya şifre alanlarını kapsama almayınız. Bu özelliği etkinleştirmeyi onaylıyor musunuz?",
+                "Vision AI Gizlilik Onayı",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+
+            if (res != MessageBoxResult.Yes)
+            {
+                _isUpdatingUi = true;
+                ChkVisionAiMode.IsChecked = false;
+                _isUpdatingUi = false;
+                return;
+            }
+
+            _appSettings.VisionPrivacyConsentAccepted = true;
+        }
+
+        _engine.CurrentProfile.VisionAiEnabled = val;
+        _appSettings.VisionAiEnabled = val;
+        UpdateVisionQuotaBadge();
+        SaveAppSettingsAsync();
+    }
+
+    private void UpdateVisionQuotaBadge()
+    {
+        if (TxtVisionQuotaBadge == null) return;
+        TxtVisionQuotaBadge.Text = $"Kota: {_appSettings.VisionUsageCount}/{_appSettings.DailyVisionRequestLimit}";
     }
 
     private string GetSelectedGeminiModelId()

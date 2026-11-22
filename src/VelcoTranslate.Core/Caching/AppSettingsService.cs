@@ -31,6 +31,7 @@ public class AppSettings
     public int DailyVisionRequestLimit { get; set; } = 50;
     public string VisionUsageDate { get; set; } = string.Empty;
     public int VisionUsageCount { get; set; } = 0;
+    public bool VisionAiEnabled { get; set; } = false;
     public string OcrEngine { get; set; } = "WinRt"; // "WinRt" veya "RapidOcr"
     public string HardwareDevice { get; set; } = "Cpu"; // "Cpu" veya "DirectML_Gpu"
     public OcrPreprocessPreset PreprocessPreset { get; set; } = OcrPreprocessPreset.Auto;
