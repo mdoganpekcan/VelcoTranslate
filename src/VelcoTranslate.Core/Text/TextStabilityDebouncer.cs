@@ -213,6 +213,20 @@ public class TextStabilityDebouncer
             .Where(l => l.Length > 0);
 
         string joined = string.Join(" ", cleanedLines);
-        return joined.Trim(' ', '_', '~', '|', '`', '^');
+        joined = joined.Trim(' ', '_', '~', '|', '`', '^');
+
+        // Normalize bullets or OCR artifacts often recognized as apostrophes (e.g. "We • re" -> "We're")
+        joined = System.Text.RegularExpressions.Regex.Replace(joined, @"\s*[•*]\s*", "'");
+
+        // De-space isolated single letter prefixes attached to words (e.g. "S tay" -> "Stay", "f ocused" -> "focused")
+        joined = System.Text.RegularExpressions.Regex.Replace(joined, @"\b([A-Za-z])\s+([A-Za-z]{2,})\b", "$1$2");
+
+        // De-space two isolated letters (e.g. "W e" -> "We", "o n" -> "on")
+        joined = System.Text.RegularExpressions.Regex.Replace(joined, @"\b([A-Za-z])\s+([A-Za-z])\b", "$1$2");
+
+        // Normalize common OCR Turkish character artifacts in English text
+        joined = joined.Replace('İ', 'I').Replace('ı', 'i');
+
+        return joined;
     }
 }

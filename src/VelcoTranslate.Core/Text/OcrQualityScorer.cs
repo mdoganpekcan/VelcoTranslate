@@ -336,8 +336,12 @@ public static class OcrQualityScorer
             }
         }
 
-        // Hard fail #2: 2+ stray single characters (e.g. "a b c", "x y").
-        if (straySingleCharCount >= 2) return true;
+        // Hard fail #2: Stray single characters dominate the text (e.g. "x y z q", "a b c").
+        // In multi-word sentences where real words exist, stray chars are penalized in ScoreReadability.
+        if (straySingleCharCount >= 2 && (validWordTokens <= 3 || (double)straySingleCharCount / validWordTokens >= 0.40))
+        {
+            return true;
+        }
 
         // Multi-word sentences: reject only when vowel-less token ratio >= 0.35.
         // Short (1-2 word) texts: reject if any vowel-less invalid token exists.

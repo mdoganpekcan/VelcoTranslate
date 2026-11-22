@@ -34,4 +34,13 @@ public class OcrQualityScorerEdgeTests
     {
         Assert.True(OcrQualityScorer.IsGibberish("x y z q"));
     }
+
+    [Fact]
+    public void CleanOcrText_DespacesSpacedSciFiFontAndBullets_ReturnsCleanSentence()
+    {
+        string raw = "S tay f ocused! W e • re dependİnq on y o U! Get dowen h erse!";
+        string cleaned = TextStabilityDebouncer.CleanOcrText(raw);
+        Assert.False(OcrQualityScorer.IsGibberish(cleaned));
+        Assert.Contains("Stay focused", cleaned);
+    }
 }
