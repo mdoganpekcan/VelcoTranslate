@@ -217,13 +217,26 @@ public class TextStabilityDebouncer
         joined = joined.Trim(' ', '_', '~', '|', '`', '^');
 
         // Normalize bullets or OCR artifacts often recognized as apostrophes (e.g. "We • re" -> "We're")
-        joined = System.Text.RegularExpressions.Regex.Replace(joined, @"\s*[•*]\s*", "'");
+        joined = Regex.Replace(joined, @"\s*[•*]\s*", "'");
+
+        // Sci-Fi / Retro font deterministik harf onarımları (heuristic normalizers wired directly into CleanOcrText)
+        // These run BEFORE de-spacing so patterns like "or-i t-ier" are matched before spaces collapse letters.
+        joined = Regex.Replace(joined, @"\btt[-—\s]*ie\b", "the", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bt[-—\s]*iell\b", "hell", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bt[-—\s]*ier['’e]*(?=\W|$|\b)", "here", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bir[-—\s]*i\b", "in", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\b(?:14|CX|qor[-—\s]*i|c:ir[-—\s]*i)\s+or[-—\s]*i\b", "going on", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bor[-—\s]*i\b", "on", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bOB[.-]+JECTIVE\b", "OBJECTIVE", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bXCV\s*eter\b", "Water", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bTr[-—\s]+[—\-a]*t\s*r[-—\s]*rierit\b", "Treatment", RegexOptions.IgnoreCase);
+        joined = Regex.Replace(joined, @"\bf\s*acil['’]?[t|l]y\b", "Facility", RegexOptions.IgnoreCase);
 
         // De-space isolated single letter prefixes attached to words (e.g. "S tay" -> "Stay", "f ocused" -> "focused")
-        joined = System.Text.RegularExpressions.Regex.Replace(joined, @"\b([A-Za-z])\s+([A-Za-z]{2,})\b", "$1$2");
+        joined = Regex.Replace(joined, @"\b([A-Za-z])\s+([A-Za-z]{2,})\b", "$1$2");
 
         // De-space two isolated letters (e.g. "W e" -> "We", "o n" -> "on")
-        joined = System.Text.RegularExpressions.Regex.Replace(joined, @"\b([A-Za-z])\s+([A-Za-z])\b", "$1$2");
+        joined = Regex.Replace(joined, @"\b([A-Za-z])\s+([A-Za-z])\b", "$1$2");
 
         // Normalize common OCR Turkish character artifacts in English text
         joined = joined.Replace('İ', 'I').Replace('ı', 'i');

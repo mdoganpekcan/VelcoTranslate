@@ -158,4 +158,14 @@ public class TextStabilityTests
         Assert.True(OcrConfusionMatcher.IsSafeOcrMatch("", "", "en"));
         Assert.False(OcrConfusionMatcher.IsSafeOcrMatch("water", "", "en"));
     }
+
+    [Fact]
+    public void CleanOcrText_RetroFontGibberish_WiresHeuristicNormalizers()
+    {
+        string raw = "tt-ie t--iell 14 or-i t-ier'e?!";
+        string cleaned = TextStabilityDebouncer.CleanOcrText(raw);
+        Assert.Equal("the hell going on here?!", cleaned);
+        Assert.Contains("the hell", cleaned);
+        Assert.Contains("here", cleaned);
+    }
 }
