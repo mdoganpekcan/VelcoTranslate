@@ -10,6 +10,7 @@
   <ItemGroup>
     <PackageReference Include="RapidOcrNet" Version="4.2.0" />
     <PackageReference Include="Microsoft.ML.OnnxRuntime" Version="1.29.0" />
+    <PackageReference Include="SkiaSharp" Version="4.157.0" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
   </ItemGroup>
 

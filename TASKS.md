@@ -1,6 +1,6 @@
 # Tasks: Contextual Vision AI Hybrid Subtitle Localization
 
-- [ ] **Task 1: Core Image Encoding Layer (`ImageEncoder`)**
+- [x] **Task 1: Core Image Encoding Layer (`ImageEncoder`)**
   - Implement `ImageEncoder.ToJpegBase64(byte[] bgra, int width, int height, int quality = 75)` in `VelcoTranslate.Core.Vision`.
   - Add unit tests in `VisionAndFilterTests.cs` verifying valid JPEG header, non-empty base64 string, and handling of empty/corrupt buffers.
   - Acceptance Criteria: `dotnet test` PASS with zero allocations on invalid input.
