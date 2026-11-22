@@ -476,21 +476,108 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                       .Replace(apiKey.Trim(), "[REDACTED]", StringComparison.Ordinal);
     }
 
-    public Task<TranslationResult> TranslateImageAsync(string base64Image, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
+    public async Task<TranslationResult> TranslateImageAsync(string base64Image, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(base64Image))
-            return Task.FromResult(TranslationResult.Failed(string.Empty, Name, "Görüntü verisi boş."));
+            return TranslationResult.Failed(string.Empty, Name, "Görüntü verisi boş.");
 
-        // Konsent kontrolü: Vision-LLM kullanımına kullanıcının verdiği gizlilik onayı zorunludur.
+        if (string.IsNullOrWhiteSpace(ApiKey))
+            return TranslationResult.Failed(string.Empty, Name, "Gemini API anahtarı girilmemiş.");
+
+        // Gizlilik onayı kontrolü
         if (!_settings.VisionPrivacyConsentAccepted)
-            return Task.FromResult(TranslationResult.Failed(string.Empty, Name, "Görsel dil modeli (Vision-LLM) kullanımı için gizlilik onayı alınmamış."));
+            return TranslationResult.Failed(string.Empty, Name, "Görsel dil modeli (Vision-LLM) kullanımı için gizlilik onayı alınmamış.");
 
-        // Günlük kota kontrolü: aynı gün içinde limit doluysa istek engellenir.
-        var todayStr = DateTime.UtcNow.Date.ToString("yyyy-MM-dd");
-        if (_settings.VisionUsageDate == todayStr && _settings.VisionUsageCount >= _settings.DailyVisionRequestLimit)
-            return Task.FromResult(TranslationResult.Failed(string.Empty, Name, "Günlük Vision-LLM istek kotası dolu."));
+        // Günlük kota ve tarih sıfırlama kontrolü
+        string todayStr = DateTime.UtcNow.Date.ToString("yyyy-MM-dd");
+        lock (_visionLock)
+        {
+            if (_settings.VisionUsageDate != todayStr)
+            {
+                _settings.VisionUsageDate = todayStr;
+                _settings.VisionUsageCount = 0;
+            }
 
-        // Onaylı ve kota mevcut: gerçek iskelet buraya gelecek (şimdilik placeholder).
-        return Task.FromResult(TranslationResult.Failed(string.Empty, Name, "Vision-LLM iskeleti henüz devreye alınmadı."));
+            if (_settings.VisionUsageCount >= _settings.DailyVisionRequestLimit)
+            {
+                return TranslationResult.Failed(string.Empty, Name, "Günlük Vision-LLM istek kotası dolu.");
+            }
+        }
+
+        var sw = Stopwatch.StartNew();
+
+        try
+        {
+            string url = $"https://generativelanguage.googleapis.com/v1beta/models/{ModelName}:generateContent";
+
+            var requestBody = new
+            {
+                system_instruction = new
+                {
+                    parts = new[]
+                    {
+                        new { text = "You are a professional video game subtitle localizer. Translate any visible dialogue, mission objective, or in-game subtitle text from this image into natural, spoken Turkish (using informal 'sen' address). Keep speaker labels and character names intact. Return ONLY the translated Turkish text without explanation or markdown fences. If no meaningful text is present or only HUD stats/numbers are visible, reply with an empty string." }
+                    }
+                },
+                contents = new[]
+                {
+                    new
+                    {
+                        parts = new object[]
+                        {
+                            new
+                            {
+                                inline_data = new
+                                {
+                                    mime_type = "image/jpeg",
+                                    data = base64Image.Trim()
+                                }
+                            },
+                            new
+                            {
+                                text = "Translate the visible subtitle/mission dialogue in this image to Turkish."
+                            }
+                        }
+                    }
+                },
+                generationConfig = new
+                {
+                    temperature = 0.2,
+                    maxOutputTokens = 250
+                }
+            };
+
+            string jsonPayload = JsonSerializer.Serialize(requestBody);
+            using var request = new HttpRequestMessage(HttpMethod.Post, url)
+            {
+                Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
+            };
+            request.Headers.Add("x-goog-api-key", ApiKey.Trim());
+
+            HttpResponseMessage response = await (_injectedHttpClient ?? _httpClient).SendAsync(request, ct);
+            response.EnsureSuccessStatusCode();
+
+            string json = await response.Content.ReadAsStringAsync(ct);
+            sw.Stop();
+
+            string translated = ParseGeminiResponse(json);
+            if (string.IsNullOrWhiteSpace(translated))
+            {
+                return TranslationResult.Failed(string.Empty, Name, "Görüntüden çeviri metni çıkarılamadı.", sw.ElapsedMilliseconds);
+            }
+
+            lock (_visionLock)
+            {
+                _settings.VisionUsageCount++;
+            }
+
+            return new TranslationResult(string.Empty, translated, Name, sw.ElapsedMilliseconds, false, true);
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            string safeMessage = SanitizeApiKey(ex.Message, ApiKey);
+            return TranslationResult.Failed(string.Empty, Name, $"Gemini Vision API hatası: {safeMessage}", sw.ElapsedMilliseconds);
+        }
     }
 }

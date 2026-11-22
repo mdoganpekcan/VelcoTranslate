@@ -5,7 +5,7 @@
   - Add unit tests in `VisionAndFilterTests.cs` verifying valid JPEG header, non-empty base64 string, and handling of empty/corrupt buffers.
   - Acceptance Criteria: `dotnet test` PASS with zero allocations on invalid input.
 
-- [ ] **Task 2: Gemini Multimodal Vision API Implementation**
+- [x] **Task 2: Gemini Multimodal Vision API Implementation**
   - Complete `GeminiTranslationProvider.TranslateImageAsync` with actual `inline_data` JPEG payload, system instructions, and temperature config.
   - Implement quota decrement and date rollover persistence in `AppSettings`.
   - Add offline unit tests in `GeminiHardeningTests.cs` with `FakeHandler` verifying payload JSON structure, successful response parsing, and error redaction.

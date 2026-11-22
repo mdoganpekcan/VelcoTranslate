@@ -154,4 +154,53 @@ public class GeminiHardeningTests
         Assert.Equal("Line 3", queue.ElementAt(0)); // En eski 2 satır atıldı
         Assert.Equal("Line 7", queue.Last());      // En yeni satır kalıyor
     }
+
+    [Fact]
+    public async Task VisionLlm_SuccessfulCall_SendsInlineDataAndIncrementsQuota()
+    {
+        string today = DateTime.UtcNow.Date.ToString("yyyy-MM-dd");
+        var settings = new AppSettings
+        {
+            GeminiApiKey = "test-api-key",
+            VisionPrivacyConsentAccepted = true,
+            DailyVisionRequestLimit = 10,
+            VisionUsageDate = today,
+            VisionUsageCount = 3
+        };
+
+        var handler = new FakeHandler();
+        handler.Handler = async (req, ct) =>
+        {
+            string body = await req.Content.ReadAsStringAsync(ct);
+            handler.RequestBodies.Add(body);
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Su Arıtma Tesisi\"}]}}]}",
+                    Encoding.UTF8, "application/json")
+            };
+        };
+
+        var provider = new GeminiTranslationProvider(new HttpClient(handler), settings)
+        {
+            ModelName = "gemini-2.5-flash",
+            ApiKey = "test-api-key"
+        };
+
+        var result = await provider.TranslateImageAsync("dGVzdA==", "en", "tr");
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("Su Arıtma Tesisi", result.TranslatedText);
+        Assert.Equal(4, settings.VisionUsageCount); // Kota 3 -> 4 oldu
+        Assert.Single(handler.RequestBodies);
+
+        // İstek gövdesinde inline_data olduğunu doğrula
+        using var doc = JsonDocument.Parse(handler.RequestBodies[0]);
+        var contents = doc.RootElement.GetProperty("contents");
+        var parts = contents[0].GetProperty("parts");
+        Assert.True(parts[0].TryGetProperty("inline_data", out var inlineData));
+        Assert.Equal("image/jpeg", inlineData.GetProperty("mime_type").GetString());
+        Assert.Equal("dGVzdA==", inlineData.GetProperty("data").GetString());
+    }
 }
