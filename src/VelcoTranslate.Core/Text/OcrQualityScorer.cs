@@ -12,7 +12,8 @@ public static class OcrQualityScorer
     private static readonly HashSet<string> CommonEnglishWords = new(StringComparer.OrdinalIgnoreCase)
     {
         "a", "i", "am", "an", "as", "at", "be", "by", "do", "go", "he", "hi", "if", "in", "is", "it",
-        "me", "my", "no", "of", "oh", "ok", "on", "or", "so", "to", "up", "us", "we",
+        "me", "my", "no", "of", "oh", "ok", "on", "or", "pm", "so", "to", "up", "us", "we",
+        "hmm", "shh", "shhh", "mr", "ms", "mrs", "dr", "jr", "sr", "st", "vs", "tv",
         "all", "and", "any", "are", "ask", "bad", "big", "boy", "but", "can", "cut", "day", "did",
         "die", "end", "far", "few", "for", "get", "god", "got", "gun", "guy", "had", "has", "her",
         "hey", "him", "his", "hit", "hot", "how", "its", "job", "kid", "let", "lie", "lot", "low",
@@ -290,12 +291,16 @@ public static class OcrQualityScorer
         string trimmed = text.Trim();
         var rawTokens = trimmed.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
 
-        // Hard fail #1: vowel-less word >= 3 chars (unless short all-caps acronym like "FBI", "Dr")
+        int vowelLessTokenCount = 0;
         int straySingleCharCount = 0;
+        int validWordTokens = 0;
+
         foreach (var rawToken in rawTokens)
         {
             string token = rawToken.Trim(TrimPunctuation);
             if (token.Length == 0) continue;
+
+            validWordTokens++;
 
             int letterCount = 0;
             int vowels = 0;
@@ -309,20 +314,41 @@ public static class OcrQualityScorer
                 }
             }
 
+            // Vowel-less word >= 3 chars, unless short all-caps acronym ("FBI", "Dr") or common short word ("mr", "dr", "hmm"...).
             if (letterCount >= 3 && vowels == 0)
             {
                 bool isShortAcronym = token.Length <= 3 && token.All(char.IsUpper);
-                if (!isShortAcronym) return true;
+                bool isCommonShort = CommonEnglishWords.Contains(token);
+                if (!isShortAcronym && !isCommonShort)
+                {
+                    vowelLessTokenCount++;
+                }
             }
 
+            // Stray single characters, exempting "a" and "I" (case-insensitive).
             if (token.Length == 1 && letterCount == 1)
             {
-                straySingleCharCount++;
+                string lower = token.ToLowerInvariant();
+                if (lower != "a" && lower != "i")
+                {
+                    straySingleCharCount++;
+                }
             }
         }
 
-        // Hard fail #2: 2+ stray single characters (e.g. "a b c", "x y")
+        // Hard fail #2: 2+ stray single characters (e.g. "a b c", "x y").
         if (straySingleCharCount >= 2) return true;
+
+        // Multi-word sentences: reject only when vowel-less token ratio >= 0.35.
+        // Short (1-2 word) texts: reject if any vowel-less invalid token exists.
+        if (validWordTokens >= 3)
+        {
+            if ((double)vowelLessTokenCount / validWordTokens >= 0.35) return true;
+        }
+        else if (validWordTokens > 0 && vowelLessTokenCount > 0)
+        {
+            return true;
+        }
 
         return ScoreReadability(text) < threshold;
     }

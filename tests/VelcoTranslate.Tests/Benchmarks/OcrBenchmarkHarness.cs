@@ -4,6 +4,7 @@ using System.Text.Json;
 using VelcoTranslate.Core.Diagnostics;
 using Xunit;
 using static VelcoTranslate.Tests.Benchmarks.SyntheticCorpusGenerator;
+using BenchmarkSample = VelcoTranslate.Tests.Benchmarks.SyntheticCorpusGenerator.BenchmarkSample;
 
 namespace VelcoTranslate.Tests.Benchmarks;
 
