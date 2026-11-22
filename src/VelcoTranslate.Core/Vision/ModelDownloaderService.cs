@@ -28,20 +28,16 @@ public class ModelDownloaderService
     {
         new ModelFileSpec(
             "ch_PP-OCRv4_det_infer.onnx",
-            "https://github.com/RapidAI/RapidOCRONNXRuntime/releases/download/models/ch_PP-OCRv4_det_infer.onnx",
-            ""),
+            "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_det_infer.onnx",
+            "d2a7720d45a54257208b1e13e36a8479894cb74155a5efe29462512d42f49da9"),
         new ModelFileSpec(
             "ch_PP-OCRv4_rec_infer.onnx",
-            "https://github.com/RapidAI/RapidOCRONNXRuntime/releases/download/models/ch_PP-OCRv4_rec_infer.onnx",
-            ""),
-        new ModelFileSpec(
-            "ch_ppocr_mobile_v2.0_cls_infer.onnx",
-            "https://github.com/RapidAI/RapidOCRONNXRuntime/releases/download/models/ch_ppocr_mobile_v2.0_cls_infer.onnx",
-            ""),
+            "https://huggingface.co/SWHL/RapidOCR/resolve/main/PP-OCRv4/ch_PP-OCRv4_rec_infer.onnx",
+            "48fc40f24f6d2a207a2b1091d3437eb3cc3eb6b676dc3ef9c37384005483683b"),
         new ModelFileSpec(
             "ppocr_keys_v1.txt",
-            "https://github.com/RapidAI/RapidOCRONNXRuntime/releases/download/models/ppocr_keys_v1.txt",
-            ""),
+            "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/ppocr/utils/ppocr_keys_v1.txt",
+            "a1c84d9bdb9ab29043c58896224d32941783eb821629618416dcb08f12886492"),
     };
 
     public ModelDownloaderService(HttpClient? httpClient = null, string? targetDir = null)

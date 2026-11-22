@@ -26,10 +26,12 @@ public class TranslationEngine : IDisposable
     private bool _isRunning;
 
     // Async producer-consumer channel: OCR capture (producer) -> translation (consumer)
-    private readonly Channel<OcrJobPayload> _translationChannel = Channel.CreateBounded<OcrJobPayload>(new BoundedChannelOptions(5)
-    {
-        FullMode = BoundedChannelFullMode.DropOldest
-    });
+    private Channel<OcrJobPayload> _translationChannel = CreateTranslationChannel();
+    private static Channel<OcrJobPayload> CreateTranslationChannel() =>
+        Channel.CreateBounded<OcrJobPayload>(new BoundedChannelOptions(5)
+        {
+            FullMode = BoundedChannelFullMode.DropOldest
+        });
 
     // Ultra-Low Latency Pipeline Tunings
     private const int LoopDelayMs = 16;
@@ -146,6 +148,10 @@ public class TranslationEngine : IDisposable
             _lastOcrBounds = null;
             _lastEmittedText = string.Empty;
             _pendingCandidate = null;
+
+            // Har Start'ta taze bir kanal ac: onceki Start/Stop dongusu closed kalmis olabilir,
+            // bu sayede OCR yakalayan metinler kapida dusmez, çeviri iscisine ulasir.
+            _translationChannel = CreateTranslationChannel();
 
             // Producer: OCR capture loop (screen capture -> luminance -> diff -> OCR -> debounce -> channel write)
             _workerTask = Task.Factory.StartNew(

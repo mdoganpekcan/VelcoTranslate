@@ -52,9 +52,9 @@ public class RapidOcrEngine : IOcrEngine, IDisposable
         _modelDir = modelDir ?? Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             "VelcoTranslate", "Models", "RapidOcr");
-        _detModelPath = Path.Combine(_modelDir, "ch_PP-OCRv5_mobile_det.onnx");
-        _recModelPath = Path.Combine(_modelDir, "latin_PP-OCRv5_rec_mobile_infer.onnx");
-        _keysPath = Path.Combine(_modelDir, "ppocrv5_latin_dict.txt");
+        _detModelPath = Path.Combine(_modelDir, "ch_PP-OCRv4_det_infer.onnx");
+        _recModelPath = Path.Combine(_modelDir, "ch_PP-OCRv4_rec_infer.onnx");
+        _keysPath = Path.Combine(_modelDir, "ppocr_keys_v1.txt");
 
         try
         {
@@ -63,18 +63,15 @@ public class RapidOcrEngine : IOcrEngine, IDisposable
                               && File.Exists(_keysPath);
             if (filesExist)
             {
-                // PP-OCRv5 det normalization (ImageNet, 0..1 range).
+                // PP-OCRv4 det normalization (ImageNet, 0..1 range).
                 var detMean = new[] { 0.485f, 0.456f, 0.406f };
                 var detStd = new[] { 0.229f, 0.224f, 0.225f };
-                // Cls model (bundled v5 classifier) is required by the model set
-                // even though DoAngle=false skips running it for horizontal subtitles.
-                var clsModelPath = Path.Combine(AppContext.BaseDirectory, "models", "v5",
-                    "ch_PP-LCNet_x0_25_textline_ori_cls_mobile.onnx");
-
+                // UseCls = false: oyun altyazilari yatay oldugu icin cls modeli calistirilmaz,
+                // dolayisyla clsModelPath null birakilip InitModels'a gonderilmez.
                 var modelSet = new RapidOcrModelSet
                 {
                     DetModelPath = _detModelPath,
-                    ClsModelPath = clsModelPath,
+                    ClsModelPath = null,
                     RecModelPath = _recModelPath,
                     KeysPath = _keysPath,
                     DetMean = detMean,

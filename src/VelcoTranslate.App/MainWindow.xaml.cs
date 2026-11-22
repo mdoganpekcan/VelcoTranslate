@@ -1153,7 +1153,7 @@ public partial class MainWindow : Window
         {
             var downloader = new ModelDownloaderService();
             var cts = new CancellationTokenSource();
-            await downloader.DownloadModelsAsync(
+            var result = await downloader.DownloadModelsAsync(
                 ModelDownloaderService.DefaultRapidOcrSpecs,
                 new Progress<double>(p =>
                 {
@@ -1165,8 +1165,16 @@ public partial class MainWindow : Window
                 }),
                 cts.Token);
 
-            TxtDownloadStatus.Text = "RapidOCR modelleri başarıyla indirildi ve doğrulandı.";
-            Log.Info("UI", "RapidOCR models downloaded successfully");
+            if (result.Success)
+            {
+                TxtDownloadStatus.Text = "RapidOCR modelleri başarıyla indirildi ve doğrulandı.";
+                Log.Info("UI", "RapidOCR models downloaded successfully");
+            }
+            else
+            {
+                TxtDownloadStatus.Text = $"İndirme başarısız: {result.Message}";
+                Log.Warn("UI", $"RapidOCR download failed: {result.Message}");
+            }
         }
         catch (Exception ex)
         {
@@ -2047,7 +2055,8 @@ public partial class MainWindow : Window
 
         _engine.CurrentProfile.PreprocessPreset = preset;
         _engine.SetPreprocessPreset(preset);
-        Log.Info("UI", $"Preprocess preset: {preset}");
+        // SetPreprocessPreset zaten aktif OCR motoruna preset'i uygular (v5.5 RetroWideColored kontrol noktasi).
+        Log.Info("UI", $"Preprocess preset: {preset} (applied to active OCR engine)");
         SaveAppSettingsAsync();
     }
 
