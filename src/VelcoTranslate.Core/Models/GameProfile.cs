@@ -169,7 +169,15 @@ public class GameProfile
     
     // API Keys & Endpoints
     public string GeminiApiKey { get; set; } = string.Empty;
-    public string GeminiModel { get; set; } = "gemini-2.5-flash";
+    private string _geminiModel = "gemini-2.5-flash";
+    public string GeminiModel
+    {
+        get => _geminiModel;
+        set => _geminiModel = string.IsNullOrWhiteSpace(value) ||
+            string.Equals(value.Trim(), "gemini-3.5-flash-lite", StringComparison.OrdinalIgnoreCase)
+            ? "gemini-2.5-flash"
+            : value.Trim();
+    }
     public string DeepLApiKey { get; set; } = string.Empty;
     public string OpenAiBaseUrl { get; set; } = "http://127.0.0.1:20128/v1";
     public string OpenAiModel { get; set; } = "gemini-3.8-flash";

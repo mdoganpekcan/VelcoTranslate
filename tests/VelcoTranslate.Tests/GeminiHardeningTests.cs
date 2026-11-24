@@ -203,4 +203,69 @@ public class GeminiHardeningTests
         Assert.Equal("image/jpeg", inlineData.GetProperty("mime_type").GetString());
         Assert.Equal("dGVzdA==", inlineData.GetProperty("data").GetString());
     }
+
+    [Fact]
+    public async Task VisionLlm_RetriesWithGemini25Flash_WhenConfiguredModelReturns404()
+    {
+        string today = DateTime.UtcNow.Date.ToString("yyyy-MM-dd");
+        var settings = new AppSettings
+        {
+            GeminiApiKey = "test-api-key",
+            VisionPrivacyConsentAccepted = true,
+            DailyVisionRequestLimit = 10,
+            VisionUsageDate = today,
+            VisionUsageCount = 0
+        };
+
+        var requestedUrls = new List<string>();
+        var handler = new FakeHandler();
+        handler.Handler = async (req, ct) =>
+        {
+            requestedUrls.Add(req.RequestUri!.ToString());
+            string body = await req.Content!.ReadAsStringAsync(ct);
+            handler.RequestBodies.Add(body);
+
+            if (handler.CallCount == 1)
+            {
+                return new HttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    Content = new StringContent("{\"error\":{\"code\":404,\"message\":\"Model not found\"}}",
+                        Encoding.UTF8, "application/json")
+                };
+            }
+
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(
+                    "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Görev Hedefi: Su Arıtma Tesisi\"}]}}]}",
+                    Encoding.UTF8, "application/json")
+            };
+        };
+
+        var provider = new GeminiTranslationProvider(new HttpClient(handler), settings)
+        {
+            ModelName = "gemini-nonexistent-model",
+            ApiKey = "test-api-key"
+        };
+
+        var result = await provider.TranslateImageAsync("dGVzdA==", "en", "tr");
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("Görev Hedefi: Su Arıtma Tesisi", result.TranslatedText);
+        Assert.Equal(2, handler.CallCount);
+        Assert.Contains("/models/gemini-nonexistent-model:generateContent", requestedUrls[0]);
+        Assert.Contains("/models/gemini-2.5-flash:generateContent", requestedUrls[1]);
+        Assert.Equal(1, settings.VisionUsageCount);
+    }
+
+    [Fact]
+    public void StaleModelName_NormalizedToGemini25Flash_InProfileAndSettings()
+    {
+        var profile = new VelcoTranslate.Core.Models.GameProfile { GeminiModel = "gemini-3.5-flash-lite" };
+        var settings = new AppSettings { GeminiModel = "gemini-3.5-flash-lite" };
+
+        Assert.Equal("gemini-2.5-flash", profile.GeminiModel);
+        Assert.Equal("gemini-2.5-flash", settings.GeminiModel);
+        Assert.Equal("gemini-2.5-flash", GeminiTranslationProvider.NormalizeModelName("gemini-3.5-flash-lite"));
+    }
 }

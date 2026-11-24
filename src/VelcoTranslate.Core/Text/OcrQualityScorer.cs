@@ -157,6 +157,10 @@ public static class OcrQualityScorer
             bool hasBrokenDashFragment = HasBrokenDashFragment(rawToken);
             bool hasStrayColonFragment = rawToken.EndsWith(':') && token.Length <= 2 &&
                                          !CommonEnglishWords.Contains(token) && !token.All(char.IsUpper);
+            bool hasMidWordColon = HasMidWordColon(token);
+            bool hasCorruptedUpperCase = HasCorruptedUpperCaseInterior(token);
+            bool hasTripleConsonant = HasTripleIdenticalConsonant(token);
+            bool hasGluedApostrophe = HasGluedApostropheWord(token);
 
             bool hasLetter = false;
             bool hasDigit = false;
@@ -269,6 +273,27 @@ public static class OcrQualityScorer
                 tokenScore -= 0.25;
             }
 
+            if (hasMidWordColon)
+            {
+                garbledFragmentCount++;
+                tokenScore -= 0.50;
+            }
+            if (hasCorruptedUpperCase)
+            {
+                garbledFragmentCount++;
+                tokenScore -= 0.50;
+            }
+            if (hasTripleConsonant)
+            {
+                garbledFragmentCount++;
+                tokenScore -= 0.45;
+            }
+            if (hasGluedApostrophe)
+            {
+                garbledFragmentCount++;
+                tokenScore -= 0.40;
+            }
+
             totalTokenScore += Math.Clamp(tokenScore, 0.0, 1.0);
         }
 
@@ -318,6 +343,7 @@ public static class OcrQualityScorer
 
         int vowelLessTokenCount = 0;
         int straySingleCharCount = 0;
+        int corruptedTokenCount = 0;
         int validWordTokens = 0;
 
         foreach (var rawToken in rawTokens)
@@ -326,6 +352,14 @@ public static class OcrQualityScorer
             if (token.Length == 0) continue;
 
             validWordTokens++;
+
+            if (HasMidWordColon(token) ||
+                HasCorruptedUpperCaseInterior(token) ||
+                HasTripleIdenticalConsonant(token) ||
+                HasGluedApostropheWord(token))
+            {
+                corruptedTokenCount++;
+            }
 
             int letterCount = 0;
             int vowels = 0;
@@ -379,7 +413,68 @@ public static class OcrQualityScorer
             return true;
         }
 
+        // Hard fail #3: Retro OCR corruption dominates the line (mid-word colons, corrupted ALL-CAPS, triple consonants, glued apostrophes).
+        if (corruptedTokenCount >= 2 && (double)corruptedTokenCount / validWordTokens >= 0.50)
+        {
+            return true;
+        }
+
         return ScoreReadability(text) < threshold;
+    }
+
+    internal static bool HasMidWordColon(string token)
+    {
+        for (int i = 1; i < token.Length - 1; i++)
+        {
+            if (token[i] == ':' && (char.IsLetter(token[i - 1]) || char.IsLetter(token[i + 1])))
+                return true;
+        }
+        return false;
+    }
+
+    internal static bool HasCorruptedUpperCaseInterior(string token)
+    {
+        if (token.Length < 4) return false;
+        int upperCount = 0;
+        bool hasInteriorLower = false;
+        for (int i = 0; i < token.Length; i++)
+        {
+            if (char.IsUpper(token[i])) upperCount++;
+            if (i > 0 && i < token.Length - 1 &&
+                char.IsUpper(token[i - 1]) && char.IsLower(token[i]) && char.IsUpper(token[i + 1]))
+            {
+                hasInteriorLower = true;
+            }
+        }
+        return upperCount >= 3 && hasInteriorLower;
+    }
+
+    internal static bool HasTripleIdenticalConsonant(string token)
+    {
+        if (token.Length < 4 || CommonEnglishWords.Contains(token)) return false;
+        int run = 1;
+        char prev = '\0';
+        for (int i = 0; i < token.Length; i++)
+        {
+            char c = char.ToLowerInvariant(token[i]);
+            if (char.IsLetter(c) && !IsVowel(c) && c == prev)
+            {
+                run++;
+                if (run >= 3) return true;
+            }
+            else
+            {
+                prev = c;
+                run = 1;
+            }
+        }
+        return false;
+    }
+
+    internal static bool HasGluedApostropheWord(string token)
+    {
+        int idx = token.IndexOf('\'');
+        return idx >= 3 && idx + 1 < token.Length && char.IsUpper(token[idx + 1]);
     }
 
     private static bool IsVowel(char c) => c is

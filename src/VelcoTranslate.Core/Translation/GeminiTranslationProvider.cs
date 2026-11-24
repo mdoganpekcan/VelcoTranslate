@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using VelcoTranslate.Core.Caching;
+using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Models;
 
 namespace VelcoTranslate.Core.Translation;
@@ -47,10 +48,22 @@ public partial class GeminiTranslationProvider : ITranslationProvider
     })
     { Timeout = TimeSpan.FromSeconds(10) };
 
+    public const string DefaultModelName = "gemini-2.5-flash";
+
     public string Name => "Google Gemini (En İyi Çeviri Kalitesi)";
     public string ApiKey { get; set; } = string.Empty;
-    public string ModelName { get; set; } = "gemini-3.5-flash-lite";
+    public string ModelName { get; set; } = DefaultModelName;
     public int ThinkingBudget { get; set; } = 400;
+
+    public static string NormalizeModelName(string? modelName)
+    {
+        if (string.IsNullOrWhiteSpace(modelName))
+            return DefaultModelName;
+        string trimmed = modelName.Trim();
+        if (string.Equals(trimmed, "gemini-3.5-flash-lite", StringComparison.OrdinalIgnoreCase))
+            return DefaultModelName;
+        return trimmed;
+    }
 
     private readonly HttpClient? _injectedHttpClient;
     private readonly Queue<string> _recentLines = new();
@@ -66,7 +79,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
     }
     private readonly object _visionLock = new();
     private DateTime _visionUsageDate = DateTime.UtcNow.Date;
-    private static readonly string[] ThinkingBudgetRetryModels = { "gemini-2.5-flash", "gemini-3.5-flash-lite" };
+    private static readonly string[] ThinkingBudgetRetryModels = { "gemini-2.5-flash", "gemini-2.5-flash-lite" };
 
     public GeminiTranslationProvider(HttpClient? httpClient = null, AppSettings? settings = null)
     {
@@ -246,8 +259,8 @@ public partial class GeminiTranslationProvider : ITranslationProvider
     {
         return new List<GeminiModelItem>
         {
-            new("gemini-3.5-flash-lite", "gemini-3.5-flash-lite (En Hızlı / Önerilen - Oyun İçin İdeal)", true, "En düşük gecikmeli oyun altyazı çeviri modeli (Önerilen)"),
-            new("gemini-2.5-flash", "gemini-2.5-flash", false, "Yüksek kalite flash modeli"),
+            new("gemini-2.5-flash", "gemini-2.5-flash (En Hızlı / Önerilen - Oyun İçin İdeal)", true, "En düşük gecikmeli ve yüksek kaliteli oyun altyazı/Vision modeli (Önerilen)"),
+            new("gemini-2.5-flash-lite", "gemini-2.5-flash-lite (Hızlı / Ekonomik)", false, "Düşük gecikmeli hafif flash çeviri modeli"),
             new("gemini-2.0-flash", "gemini-2.0-flash", false, "Ultra hızlı ve kararlı yeni nesil model"),
             new("gemini-1.5-flash", "gemini-1.5-flash", false, "Düşük kaynak tüketimli klasik model")
         };
@@ -352,19 +365,16 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             int GetPriority(string id)
             {
                 string lower = id.ToLowerInvariant();
-                // Öncelik 0: En hızlı / önerilen (oyun için ideal) — sadece belirtilen iki model
-                if (lower.Equals("gemini-3.5-flash-lite") || lower.Equals("gemini-flash-lite-latest"))
+                // Priority 0: Real Google AI Studio recommended models (fast + Vision capable)
+                if (lower.Equals("gemini-2.5-flash") || lower.Equals("gemini-2.5-flash-lite") || lower.Equals("gemini-flash-lite-latest"))
                     return 0;
-                // gemini-2.5-flash özel: diğer flash grubundan ayrı (Öncelik 2)
-                if (lower.Equals("gemini-2.5-flash"))
-                    return 2;
-                // Yüksek kalite flash modelleri (Öncelik 1) — flash-lite de buraya düşer
+                // Priority 1: Other flash models
                 if (lower.Contains("flash"))
                     return 1;
-                // Pro modelleri (Öncelik 3)
+                // Priority 3: Pro models
                 if (lower.Contains("pro"))
                     return 3;
-                // Diğer metin modelleri (Öncelik 4)
+                // Priority 4: Other text models
                 return 4;
             }
 
@@ -376,10 +386,10 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             if (!sorted.Any(m => m.IsRecommended))
             {
                 sorted.Insert(0, new GeminiModelItem(
-                    "gemini-3.5-flash-lite",
-                    "gemini-3.5-flash-lite (En Hızlı / Önerilen - Oyun İçin İdeal)",
+                    DefaultModelName,
+                    $"{DefaultModelName} (En Hızlı / Önerilen - Oyun İçin İdeal)",
                     true,
-                    "En düşük gecikmeli oyun altyazı çeviri modeli (Önerilen)"
+                    "En düşük gecikmeli ve yüksek kaliteli oyun altyazı/Vision modeli (Önerilen)"
                 ));
             }
 
@@ -517,11 +527,10 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         }
 
         var sw = Stopwatch.StartNew();
+        string activeModel = string.IsNullOrWhiteSpace(ModelName) ? DefaultModelName : ModelName.Trim();
 
         try
         {
-            string url = $"https://generativelanguage.googleapis.com/v1beta/models/{ModelName}:generateContent";
-
             var requestBody = new
             {
                 system_instruction = new
@@ -560,36 +569,62 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             };
 
             string jsonPayload = JsonSerializer.Serialize(requestBody);
+            HttpClient client = _injectedHttpClient ?? _visionHttpClient;
+
+            string url = $"https://generativelanguage.googleapis.com/v1beta/models/{activeModel}:generateContent";
             using var request = new HttpRequestMessage(HttpMethod.Post, url)
             {
                 Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
             };
             request.Headers.Add("x-goog-api-key", ApiKey.Trim());
 
-            HttpResponseMessage response = await (_injectedHttpClient ?? _visionHttpClient).SendAsync(request, ct);
-            response.EnsureSuccessStatusCode();
-
-            string json = await response.Content.ReadAsStringAsync(ct);
-            sw.Stop();
-
-            string translated = ParseGeminiResponse(json);
-            if (string.IsNullOrWhiteSpace(translated))
+            HttpResponseMessage response = await client.SendAsync(request, ct);
+            try
             {
-                return TranslationResult.Failed(string.Empty, Name, "Görüntüden çeviri metni çıkarılamadı.", sw.ElapsedMilliseconds);
-            }
+                if (response.StatusCode == HttpStatusCode.NotFound &&
+                    !string.Equals(activeModel, DefaultModelName, StringComparison.OrdinalIgnoreCase))
+                {
+                    Log.Warn("VISION", $"[TRACE][VISION] Model '{activeModel}' returned 404, falling back to '{DefaultModelName}'");
+                    response.Dispose();
 
-            lock (_visionLock)
+                    activeModel = DefaultModelName;
+                    string fallbackUrl = $"https://generativelanguage.googleapis.com/v1beta/models/{activeModel}:generateContent";
+                    using var retryRequest = new HttpRequestMessage(HttpMethod.Post, fallbackUrl)
+                    {
+                        Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
+                    };
+                    retryRequest.Headers.Add("x-goog-api-key", ApiKey.Trim());
+                    response = await client.SendAsync(retryRequest, ct);
+                }
+
+                response.EnsureSuccessStatusCode();
+
+                string json = await response.Content.ReadAsStringAsync(ct);
+                sw.Stop();
+
+                string translated = ParseGeminiResponse(json);
+                if (string.IsNullOrWhiteSpace(translated))
+                {
+                    return TranslationResult.Failed(string.Empty, Name, $"Görüntüden çeviri metni çıkarılamadı (model={activeModel}).", sw.ElapsedMilliseconds);
+                }
+
+                lock (_visionLock)
+                {
+                    _settings.VisionUsageCount++;
+                }
+
+                return new TranslationResult(string.Empty, translated, Name, sw.ElapsedMilliseconds, false, true);
+            }
+            finally
             {
-                _settings.VisionUsageCount++;
+                response.Dispose();
             }
-
-            return new TranslationResult(string.Empty, translated, Name, sw.ElapsedMilliseconds, false, true);
         }
         catch (Exception ex)
         {
             sw.Stop();
             string safeMessage = SanitizeApiKey(ex.Message, ApiKey);
-            return TranslationResult.Failed(string.Empty, Name, $"Gemini Vision API hatası: {safeMessage}", sw.ElapsedMilliseconds);
+            return TranslationResult.Failed(string.Empty, Name, $"Gemini Vision API hatası (model={activeModel}): {safeMessage}", sw.ElapsedMilliseconds);
         }
     }
 }

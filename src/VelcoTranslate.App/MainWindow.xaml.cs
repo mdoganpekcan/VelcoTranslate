@@ -1361,6 +1361,7 @@ public partial class MainWindow : Window
         }
 
         _engine.CurrentProfile.VisionMode = selectedMode;
+        Log.Info("UI", $"[TRACE][UI] VisionMode changed via UI: {selectedMode}");
         _appSettings.VisionAiEnabled = enablesVision;
         _engine.TranslationManager.GeminiProvider.Settings = _appSettings;
 
@@ -1388,25 +1389,22 @@ public partial class MainWindow : Window
     {
         if (CmbGeminiModel.SelectedValue is string val && !string.IsNullOrWhiteSpace(val))
         {
-            return val;
+            return GeminiTranslationProvider.NormalizeModelName(val);
         }
         if (CmbGeminiModel.SelectedItem is GeminiModelItem item)
         {
-            return item.ModelId;
+            return GeminiTranslationProvider.NormalizeModelName(item.ModelId);
         }
         if (CmbGeminiModel.SelectedItem is ComboBoxItem cbi && cbi.Content is string s && !string.IsNullOrWhiteSpace(s))
         {
-            return s;
+            return GeminiTranslationProvider.NormalizeModelName(s);
         }
-        return "gemini-2.5-flash";
+        return GeminiTranslationProvider.DefaultModelName;
     }
 
     private void SetSelectedGeminiModel(string modelId)
     {
-        if (string.IsNullOrWhiteSpace(modelId))
-        {
-            modelId = "gemini-2.5-flash";
-        }
+        modelId = GeminiTranslationProvider.NormalizeModelName(modelId);
 
         if (CmbGeminiModel.ItemsSource is IEnumerable<GeminiModelItem> items)
         {
@@ -1641,6 +1639,11 @@ public partial class MainWindow : Window
             _engine.SetPreprocessPreset(preset);
         }
 
+        if (CmbVisionMode != null)
+        {
+            _engine.CurrentProfile.VisionMode = (VisionExecutionMode)Math.Clamp(CmbVisionMode.SelectedIndex, 0, 2);
+        }
+
         ApplyProfileToOverlay();
     }
 
@@ -1650,6 +1653,7 @@ public partial class MainWindow : Window
         {
             var p = _profiles[CmbProfiles.SelectedIndex];
             _engine.CurrentProfile = p;
+            Log.Info("UI", $"[TRACE][UI] Profile changed to '{p.GameName}', VisionMode={p.VisionMode}");
 
             TxtRoiX.Text = p.Region.X.ToString();
             TxtRoiY.Text = p.Region.Y.ToString();

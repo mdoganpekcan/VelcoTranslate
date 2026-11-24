@@ -888,22 +888,59 @@ public class TranslationEngine : IDisposable
     }
 
     /// <summary>
-    /// Türkçe Kalkanı: Kaynak dil İngilizce iken OCR metni Türkçe'ye özgü karakterler
-    /// (ç, ğ, ı, ö, ş, ü ve büyük harfleri) içeriyorsa, bu metnin kendi altyazı pencemizin
-    /// sızıntısı olduğu anlamına gelir — OCR tekrar çevrilmeden reddedilir.
+    /// Turkish Shield: When source language is English, rejects OCR text containing
+    /// Turkish-specific characters (ç, ğ, ı, ö, ş, ü and uppercase forms) that indicate
+    /// our own overlay leaked into capture.
+    /// Guards against single-character retro OCR hallucinations (e.g. "OBüECTIVE" or
+    /// "fac:illtv MISSION OBüECTIVE Fac:illty'") so Vision AI escalation is not blocked.
     /// </summary>
     private static bool IsTurkishOverlayLeak(string text)
     {
-        foreach (var c in text)
+        if (string.IsNullOrEmpty(text)) return false;
+
+        int turkishCount = 0;
+        int singleTurkishIndex = -1;
+
+        for (int i = 0; i < text.Length; i++)
         {
-            switch (c)
+            if (IsTurkishSpecificChar(text[i]))
             {
-                case 'ç' or 'Ç' or 'ğ' or 'Ğ' or 'ı' or 'İ' or 'ö' or 'Ö' or 'ş' or 'Ş' or 'ü' or 'Ü':
+                turkishCount++;
+                singleTurkishIndex = i;
+                if (turkishCount >= 2)
                     return true;
             }
         }
-        return false;
+
+        if (turkishCount == 0)
+            return false;
+
+        // Single Turkish-specific character: reject as retro OCR hallucination (not a Turkish leak)
+        // if it is a lowercase diacritic embedded inside an uppercase ASCII word (e.g. "OBüECTIVE")
+        // or if the line contains obvious retro OCR corruption tokens (e.g. mid-word colons).
+        if (singleTurkishIndex > 0 && singleTurkishIndex < text.Length - 1 &&
+            char.IsLower(text[singleTurkishIndex]) &&
+            char.IsUpper(text[singleTurkishIndex - 1]) &&
+            char.IsUpper(text[singleTurkishIndex + 1]))
+        {
+            return false;
+        }
+
+        var tokens = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var rawToken in tokens)
+        {
+            if (OcrQualityScorer.HasMidWordColon(rawToken) ||
+                OcrQualityScorer.HasCorruptedUpperCaseInterior(rawToken))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
+
+    private static bool IsTurkishSpecificChar(char c) => c is
+        'ç' or 'Ç' or 'ğ' or 'Ğ' or 'ı' or 'İ' or 'ö' or 'Ö' or 'ş' or 'Ş' or 'ü' or 'Ü';
 
     /// <summary>
     /// Self-OCR Loop guard (Kendi Çevirisini Görmeme Kuralı).

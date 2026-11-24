@@ -84,6 +84,10 @@ public class CachingAndTranslationTests
         Assert.False((bool)leakMethod.Invoke(null, ["Hello world"]));
         Assert.False((bool)leakMethod.Invoke(null, ["Wait for me."]));
         Assert.False((bool)leakMethod.Invoke(null, [""]));
+
+        // Retro OCR single hallucinated diacritic inside English ALL-CAPS must NOT trigger Turkish leak
+        Assert.False((bool)leakMethod.Invoke(null, ["fac:illtv MISSION OBüECTIVE Fac:illty'"]));
+        Assert.False((bool)leakMethod.Invoke(null, ["MISSION OBüECTIVE Faclllty'Nala"]));
     }
 
     private sealed class FakeImageHandler : HttpMessageHandler

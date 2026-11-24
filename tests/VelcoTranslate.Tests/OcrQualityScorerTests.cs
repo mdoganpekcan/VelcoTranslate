@@ -49,4 +49,11 @@ public class OcrQualityScorerTests
         double score = OcrQualityScorer.ScoreReadability("ancigish abot me2");
         Assert.True(score < 0.5);
     }
+
+    [Fact]
+    public void IsGibberish_RetroGarbledMissionObjectiveWithHallucinatedUmlaut_ReturnsTrue()
+    {
+        Assert.True(OcrQualityScorer.IsGibberish("fac:illtv MISSION OBüECTIVE Fac:illty'"));
+        Assert.True(OcrQualityScorer.IsGibberish("MISSION OBüECTIVE Faclllty'Nala"));
+    }
 }
