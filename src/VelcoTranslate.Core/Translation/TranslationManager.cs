@@ -2,6 +2,7 @@ using VelcoTranslate.Core.Caching;
 using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Models;
 using VelcoTranslate.Core.Text;
+using VelcoTranslate.Core.Vision;
 using System.Reflection;
 using System.Text;
 
@@ -33,6 +34,12 @@ public class TranslationManager
 
     private readonly LinkedList<string> _recentOcrInputs = new();
     private const int MaxRecentOcrInputs = 64;
+
+    private const int MaxRecentVisualHashes = 64;
+    private const int VisualHashHammingThreshold = 4;
+    private readonly (ulong Hash, string Translation)[] _recentVisualHashes = new (ulong, string)[MaxRecentVisualHashes];
+    private int _recentVisualHashCount;
+    private int _recentVisualHashNextIndex;
 
     public event Action<TranslationResult>? TranslationCompleted;
 
@@ -189,14 +196,24 @@ public class TranslationManager
         return result;
     }
 
-    public virtual async Task<TranslationResult> TranslateImageAsync(string base64Image, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
+    public virtual Task<TranslationResult> TranslateImageAsync(string base64Image, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
+        => TranslateImageAsync(base64Image, sourceLanguage, targetLanguage, visualHash: null, ct);
+
+    public virtual async Task<TranslationResult> TranslateImageAsync(
+        string base64Image,
+        string sourceLanguage,
+        string targetLanguage,
+        ulong? visualHash,
+        CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(base64Image))
             return TranslationResult.Failed(string.Empty, "Manager", "Görüntü verisi boş.");
 
-        string cacheKey = "img_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(base64Image)));
+        string cacheKey = visualHash.HasValue
+            ? $"img_dhash_{visualHash.Value:X16}"
+            : "img_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(base64Image)));
 
-        // 1. Bellek önbelleği
+        // 1. Exact memory cache lookup
         if (_memoryCache.TryGet(cacheKey, out var memCached) && !string.IsNullOrEmpty(memCached))
         {
             var res = TranslationResult.Cached(string.Empty, memCached, "Bellek Önbelleği");
@@ -204,24 +221,42 @@ public class TranslationManager
             return res;
         }
 
-        // 2. Disk önbelleği
+        // 1b. Bounded perceptual dHash ring buffer lookup (HammingDistance <= 4) for 1-2px shimmer tolerance
+        if (visualHash.HasValue && TryLookupVisualHashRingBuffer(visualHash.Value, out var nearCached) && !string.IsNullOrEmpty(nearCached))
+        {
+            var res = TranslationResult.Cached(string.Empty, nearCached, "Bellek Önbelleği (dHash)");
+            TranslationCompleted?.Invoke(res);
+            return res;
+        }
+
+        // 2. Disk cache lookup
         if (_diskCache.TryGet(cacheKey, out var diskCached) && !string.IsNullOrEmpty(diskCached))
         {
             _memoryCache.Set(cacheKey, diskCached);
+            if (visualHash.HasValue)
+            {
+                TrackRecentVisualHash(visualHash.Value, diskCached);
+            }
+
             var res = TranslationResult.Cached(string.Empty, diskCached, "Disk Önbelleği");
             TranslationCompleted?.Invoke(res);
             return res;
         }
 
-        // 3. Gemini sağlayıcısına git
+        // 3. Call Gemini vision provider
         var result = await _gemini.TranslateImageAsync(base64Image, sourceLanguage, targetLanguage, ct);
 
-        // 4. Başarılıysa önbelleğe kaydet
+        // 4. Store in caches if successful
         if (result.IsSuccess && !string.IsNullOrWhiteSpace(result.TranslatedText))
         {
             _memoryCache.Set(cacheKey, result.TranslatedText);
             _diskCache.Set(cacheKey, result.TranslatedText);
             _diskCache.Flush();
+
+            if (visualHash.HasValue)
+            {
+                TrackRecentVisualHash(visualHash.Value, result.TranslatedText);
+            }
         }
 
         TranslationCompleted?.Invoke(result);
@@ -229,9 +264,9 @@ public class TranslationManager
     }
 
     /// <summary>
-    /// Builds the full cache key: sourceLang | targetLang | providerId | modelId | glossaryHash | contextHash
-    /// (<= 2 word short replies omit contextHash so they hit across different contexts).
-    /// Order: NormalizeCacheKey(cleaned) -> full-key cache lookup.
+    /// Builds the full cache key: sourceLang | targetLang | providerId | modelId | glossaryHash | textHash [| contextHash].
+    /// Always includes a case-insensitive hash of the normalized source text so short replies never collide;
+    /// only omits surrounding context for short replies (<= 2 words matching IsShortReply).
     /// </summary>
     private string BuildCacheKey(string sourceLang, string targetLang, string cleaned)
     {
@@ -239,22 +274,19 @@ public class TranslationManager
         string modelId = PrimaryProvider switch
         {
             GeminiTranslationProvider g => g.ModelName,
-            _ => PrimaryProvider.Name
+            _ => PrimaryProvider?.Name ?? "None"
         };
         string glossaryHash = ComputeGlossaryHash(Glossary);
 
-        string contextHash;
         int wordCount = cleaned.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length;
-        if (wordCount <= 2 && IsShortReply(cleaned))
-        {
-            contextHash = string.Empty;
-        }
-        else
-        {
-            contextHash = ComputeShortHash(cleaned);
-        }
+        bool isShortReply = wordCount <= 2 && IsShortReply(cleaned);
 
-        return $"{sourceLang}|{targetLang}|{providerId}|{modelId}|{glossaryHash}|{contextHash}";
+        string normalizedSource = isShortReply
+            ? cleaned.Trim().TrimEnd('.', '!', '?').ToLowerInvariant()
+            : cleaned.Trim().ToLowerInvariant();
+        string textHash = ComputeShortHash(normalizedSource);
+
+        return $"{sourceLang}|{targetLang}|{providerId}|{modelId}|{glossaryHash}|{textHash}";
     }
 
     /// <summary>
@@ -319,6 +351,60 @@ public class TranslationManager
         }
     }
 
+    private void TrackRecentVisualHash(ulong hash, string translation)
+    {
+        lock (_lock)
+        {
+            _recentVisualHashes[_recentVisualHashNextIndex] = (hash, translation);
+            _recentVisualHashNextIndex = (_recentVisualHashNextIndex + 1) % MaxRecentVisualHashes;
+            if (_recentVisualHashCount < MaxRecentVisualHashes)
+            {
+                _recentVisualHashCount++;
+            }
+        }
+    }
+
+    private bool TryLookupVisualHashRingBuffer(ulong hash, out string? translation)
+    {
+        lock (_lock)
+        {
+            int bestDistance = VisualHashHammingThreshold + 1;
+            string? bestTranslation = null;
+
+            for (int i = 0; i < _recentVisualHashCount; i++)
+            {
+                var entry = _recentVisualHashes[i];
+                int distance = PerceptualImageHash.HammingDistance(entry.Hash, hash);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    bestTranslation = entry.Translation;
+                    if (distance == 0)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (bestTranslation != null)
+            {
+                translation = bestTranslation;
+                return true;
+            }
+        }
+
+        translation = null;
+        return false;
+    }
+
+    /// <summary>
+    /// Synchronously flushes any pending disk cache writes. Call on application shutdown or tests.
+    /// </summary>
+    public void FlushCache()
+    {
+        _diskCache.FlushNow();
+    }
+
     /// <summary>
     /// Tüm çeviri önbelleğini temizler: bellek (LRU) ve disk önbelleği.
     /// </summary>
@@ -329,6 +415,9 @@ public class TranslationManager
         lock (_lock)
         {
             _recentOcrInputs.Clear();
+            _recentVisualHashCount = 0;
+            _recentVisualHashNextIndex = 0;
+            Array.Clear(_recentVisualHashes);
         }
     }
 

@@ -1,3 +1,6 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using VelcoTranslate.Core.Translation;
 using VelcoTranslate.Core.Text;
@@ -77,14 +80,36 @@ public class SafeCacheAndTypoTests
     }
 
     [Fact]
+    public void ShortReply_DistinctReplies_DoNotCollide()
+    {
+        var manager = new TranslationManager();
+
+        var keyYes = InvokeBuildCacheKey(manager, "en", "tr", "Yes.") as string;
+        var keyNo = InvokeBuildCacheKey(manager, "en", "tr", "No.") as string;
+        var keyOkay = InvokeBuildCacheKey(manager, "en", "tr", "Okay.") as string;
+        var keySure = InvokeBuildCacheKey(manager, "en", "tr", "Sure.") as string;
+        var keyNope = InvokeBuildCacheKey(manager, "en", "tr", "Nope.") as string;
+
+        var distinctKeys = new HashSet<string?> { keyYes, keyNo, keyOkay, keySure, keyNope };
+        Assert.Equal(5, distinctKeys.Count);
+
+        // Case and trailing punctuation variants of the same short reply still match
+        Assert.Equal(keyYes, InvokeBuildCacheKey(manager, "en", "tr", "yes!") as string);
+        Assert.Equal(keyNo, InvokeBuildCacheKey(manager, "en", "tr", "NO?") as string);
+        Assert.Equal(keyOkay, InvokeBuildCacheKey(manager, "en", "tr", "okay") as string);
+    }
+
+    [Fact]
     public void LongSentence_IncludesContextHash_WhenContextProvided()
     {
         var manager = new TranslationManager();
 
         var keyA = InvokeBuildCacheKey(manager, "en", "tr", "We will not leave tonight") as string;
         var keyB = InvokeBuildCacheKey(manager, "en", "tr", "We will now leave tonight") as string;
+        var keyACase = InvokeBuildCacheKey(manager, "en", "tr", "we will not leave tonight") as string;
 
         Assert.NotEqual(keyA, keyB);
+        Assert.Equal(keyA, keyACase);
     }
 
     [Fact]
