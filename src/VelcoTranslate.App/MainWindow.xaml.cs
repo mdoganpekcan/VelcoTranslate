@@ -2120,6 +2120,7 @@ public partial class MainWindow : Window
         NativeMethods.UnregisterHotKey(hwnd, HOTKEY_ID_F10);
 
         _engine.Dispose();
+        _previewCaptureService.Dispose();
         _overlay?.Close();
     }
 

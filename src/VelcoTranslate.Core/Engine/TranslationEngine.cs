@@ -100,7 +100,7 @@ public class TranslationEngine : IDisposable
     /// <summary>
     /// Payload carried from the OCR capture producer to the translation consumer.
     /// </summary>
-    private record OcrJobPayload(string Text, OcrBounds? Bounds, SubtitleRegion Region, string? Base64Image = null);
+    private record OcrJobPayload(string Text, OcrBounds? Bounds, SubtitleRegion Region, string? Base64Image = null, ulong? VisualHash = null);
 
     public TranslationEngine(IOcrEngine? ocrEngine = null, TranslationManager? translationManager = null)
     {
@@ -436,9 +436,10 @@ public class TranslationEngine : IDisposable
             if (string.IsNullOrEmpty(base64))
                 return false;
 
+            ulong dHash = PerceptualImageHash.ComputeDHash64(_maskBuffer, width, height);
             _lastVisionDispatchTimestamp = nowTimestamp;
             _hasPendingVisionChange = false;
-            _translationChannel.Writer.TryWrite(new OcrJobPayload(string.Empty, null, effectiveRegion, base64));
+            _translationChannel.Writer.TryWrite(new OcrJobPayload(string.Empty, null, effectiveRegion, base64, dHash));
             Log.Debug("CHANNEL", "Vision AI frame queued for multimodal translation");
             return true;
         }
@@ -745,6 +746,7 @@ public class TranslationEngine : IDisposable
                             job.Base64Image,
                             CurrentProfile.SourceLanguage,
                             CurrentProfile.TargetLanguage,
+                            job.VisualHash,
                             transCts.Token);
                     }
                     else
@@ -963,6 +965,8 @@ public class TranslationEngine : IDisposable
     public void Dispose()
     {
         Stop();
+        _translationManager.FlushCache();
+        _captureService.Dispose();
         _ttsService.Dispose();
     }
 }
