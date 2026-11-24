@@ -68,7 +68,7 @@ public sealed class WgcScreenCaptureProvider : IScreenCaptureProvider
     private SizeInt32 _lastContentSize;
     private volatile bool _sessionClosed;
     private bool _hasFrame;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     // Reused CPU readback buffers (zero per-frame allocations once sized)
     private byte[] _pixelBuffer = Array.Empty<byte>();
@@ -702,18 +702,29 @@ public sealed class WgcScreenCaptureProvider : IScreenCaptureProvider
 
     private void OnFrameArrived(Direct3D11CaptureFramePool sender, object args)
     {
-        if (!_disposed)
-        {
-            _frameReadyEvent.Set();
-        }
+        SignalFrameReadySafely();
     }
 
     private void OnCaptureItemClosed(GraphicsCaptureItem sender, object args)
     {
         _sessionClosed = true;
-        if (!_disposed)
+        SignalFrameReadySafely();
+    }
+
+    private void SignalFrameReadySafely()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        try
         {
             _frameReadyEvent.Set();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Dispose() raced with an in-flight WinRT threadpool callback; safe to ignore.
         }
     }
 
