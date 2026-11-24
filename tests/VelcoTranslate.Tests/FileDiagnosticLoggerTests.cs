@@ -30,6 +30,42 @@ public class FileDiagnosticLoggerTests
     }
 
     [Fact]
+    public async Task ConcurrentLogging_MultiThreaded_WritesWithoutThrowing()
+    {
+        const int workerCount = 8;
+        const int messagesPerWorker = 200;
+
+        var tasks = new Task[workerCount];
+        for (int w = 0; w < workerCount; w++)
+        {
+            int workerId = w;
+            tasks[w] = Task.Run(() =>
+            {
+                for (int i = 0; i < messagesPerWorker; i++)
+                {
+                    switch (i % 4)
+                    {
+                        case 0:
+                            Log.Info("CONCURRENT_TEST", $"worker={workerId} seq={i}");
+                            break;
+                        case 1:
+                            Log.Warn("CONCURRENT_TEST", $"worker={workerId} seq={i}");
+                            break;
+                        case 2:
+                            Log.Debug("CONCURRENT_TEST", $"worker={workerId} seq={i}");
+                            break;
+                        default:
+                            Log.Error("CONCURRENT_TEST", $"worker={workerId} seq={i}");
+                            break;
+                    }
+                }
+            });
+        }
+
+        await Task.WhenAll(tasks);
+    }
+
+    [Fact]
     public void Shutdown_DoesNotThrow()
     {
         Log.Info("TEST", "Kapanış öncesi son mesaj");

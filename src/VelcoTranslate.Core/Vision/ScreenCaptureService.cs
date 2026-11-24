@@ -141,15 +141,30 @@ public class ScreenCaptureService : IDisposable
             try
             {
                 byte[]? wgcFrame = _wgcProvider.CaptureWindowBgra(hwnd, out int wgcWidth, out int wgcHeight);
-                if (wgcFrame != null && wgcWidth > 0 && wgcHeight > 0 && !IsFrameBlack(wgcFrame, wgcWidth, wgcHeight))
+                if (wgcFrame != null && wgcWidth > 0 && wgcHeight > 0)
                 {
-                    RecordWgcSuccess(hwnd);
-                    actualWidth = wgcWidth;
-                    actualHeight = wgcHeight;
-                    return wgcFrame;
-                }
+                    if (!IsFrameBlack(wgcFrame, wgcWidth, wgcHeight))
+                    {
+                        RecordWgcSuccess(hwnd);
+                        actualWidth = wgcWidth;
+                        actualHeight = wgcHeight;
+                        return wgcFrame;
+                    }
 
-                RecordWgcFailure(hwnd, "empty or black frame");
+                    if (HasVerifiedWgcForTarget(hwnd))
+                    {
+                        ResetConsecutiveWgcFailures();
+                        actualWidth = wgcWidth;
+                        actualHeight = wgcHeight;
+                        return wgcFrame;
+                    }
+
+                    RecordWgcFailure(hwnd, "initial black frame");
+                }
+                else
+                {
+                    RecordWgcFailure(hwnd, "empty or null frame");
+                }
             }
             catch (Exception ex)
             {
@@ -163,7 +178,9 @@ public class ScreenCaptureService : IDisposable
     /// <summary>
     /// Captures the target window and crops to the screen-space subtitle ROI mapped via ClientToScreen.
     /// Uses WGC first when Mode == AutoWgcWithGdiFallback, automatically falling back to GDI if WGC
-    /// is unsupported, fails to initialize, loses device, or returns 3 consecutive black/empty frames.
+    /// is unsupported, fails to initialize, loses device, or returns 3 consecutive null/empty or initial black frames.
+    /// Once WGC has delivered at least one non-black frame for the target HWND, black cropped ROIs are treated
+    /// as normal dark scenes/letterboxes and returned directly without triggering GDI fallback.
     /// </summary>
     public byte[]? CaptureWindowRegionBgra(nint hwnd, SubtitleRegion region, out int w, out int h)
     {
@@ -180,15 +197,30 @@ public class ScreenCaptureService : IDisposable
             try
             {
                 byte[]? wgcFrame = _wgcProvider.CaptureWindowRegionBgra(hwnd, region, out int wgcWidth, out int wgcHeight);
-                if (wgcFrame != null && wgcWidth > 0 && wgcHeight > 0 && !IsFrameBlack(wgcFrame, wgcWidth, wgcHeight))
+                if (wgcFrame != null && wgcWidth > 0 && wgcHeight > 0)
                 {
-                    RecordWgcSuccess(hwnd);
-                    w = wgcWidth;
-                    h = wgcHeight;
-                    return wgcFrame;
-                }
+                    if (!IsFrameBlack(wgcFrame, wgcWidth, wgcHeight))
+                    {
+                        RecordWgcSuccess(hwnd);
+                        w = wgcWidth;
+                        h = wgcHeight;
+                        return wgcFrame;
+                    }
 
-                RecordWgcFailure(hwnd, "empty or black frame");
+                    if (HasVerifiedWgcForTarget(hwnd))
+                    {
+                        ResetConsecutiveWgcFailures();
+                        w = wgcWidth;
+                        h = wgcHeight;
+                        return wgcFrame;
+                    }
+
+                    RecordWgcFailure(hwnd, "initial black frame");
+                }
+                else
+                {
+                    RecordWgcFailure(hwnd, "empty or null frame");
+                }
             }
             catch (Exception ex)
             {
@@ -300,7 +332,7 @@ public class ScreenCaptureService : IDisposable
                 if (!_loggedUnsupportedWgc)
                 {
                     _loggedUnsupportedWgc = true;
-                    Log.Warn("CAPTURE", "WGC is not supported on this system. Falling back to GDI capture.");
+                    Log.Warn("CAPTURE", $"[TRACE][CAPTURE] WGC unsupported, switching to {_gdiProvider.ProviderName}");
                 }
 
                 _wgcFallbackActive = true;
@@ -308,6 +340,22 @@ public class ScreenCaptureService : IDisposable
             }
 
             return !_wgcFallbackActive;
+        }
+    }
+
+    private bool HasVerifiedWgcForTarget(nint hwnd)
+    {
+        lock (_stateLock)
+        {
+            return _loggedWgcActiveForTarget && _lastTargetHwnd == hwnd;
+        }
+    }
+
+    private void ResetConsecutiveWgcFailures()
+    {
+        lock (_stateLock)
+        {
+            _consecutiveWgcFailures = 0;
         }
     }
 
@@ -319,7 +367,7 @@ public class ScreenCaptureService : IDisposable
             if (!_loggedWgcActiveForTarget)
             {
                 _loggedWgcActiveForTarget = true;
-                Log.Info("CAPTURE", $"Active window capture provider: {_wgcProvider.ProviderName} (hwnd=0x{hwnd:X})");
+                Log.Info("CAPTURE", $"[TRACE][CAPTURE] WGC activated: provider={_wgcProvider.ProviderName} hwnd=0x{hwnd:X}");
             }
         }
     }
@@ -334,7 +382,13 @@ public class ScreenCaptureService : IDisposable
                 _wgcFallbackActive = true;
                 Log.Warn(
                     "CAPTURE",
-                    $"WGC failed {_consecutiveWgcFailures} consecutive times ({reason}) for hwnd=0x{hwnd:X}. Switching to {_gdiProvider.ProviderName} fallback.");
+                    $"[TRACE][CAPTURE] WGC->GDI fallback: failures={_consecutiveWgcFailures}/{ConsecutiveFailureFallbackThreshold} reason={reason} hwnd=0x{hwnd:X} provider={_gdiProvider.ProviderName}");
+            }
+            else if (!_wgcFallbackActive)
+            {
+                Log.Warn(
+                    "CAPTURE",
+                    $"[TRACE][CAPTURE] WGC failure {_consecutiveWgcFailures}/{ConsecutiveFailureFallbackThreshold} ({reason}) hwnd=0x{hwnd:X}");
             }
         }
     }
@@ -349,7 +403,7 @@ public class ScreenCaptureService : IDisposable
                 _wgcFallbackActive = true;
                 Log.Warn(
                     "CAPTURE",
-                    $"WGC failed immediately ({reason}) for hwnd=0x{hwnd:X}. Switching to {_gdiProvider.ProviderName} fallback.");
+                    $"[TRACE][CAPTURE] WGC->GDI immediate fallback: reason={reason} hwnd=0x{hwnd:X} provider={_gdiProvider.ProviderName}");
             }
         }
     }

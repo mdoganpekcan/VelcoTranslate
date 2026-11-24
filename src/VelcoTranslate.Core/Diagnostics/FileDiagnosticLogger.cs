@@ -26,7 +26,7 @@ public static class Log
     private static readonly string ArchivedFilePath = Path.Combine(LogDirectory, "session.prev.log");
 
     private static readonly Channel<string> _channel = Channel.CreateUnbounded<string>(
-        new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
 
     private static readonly object _initLock = new();
     private static bool _initialized;

@@ -275,7 +275,6 @@ public class ScreenCaptureFallbackTests
     [Fact]
     public void AutoMode_ResetsFailureCounter_WhenValidWgcFrameArrives()
     {
-        var blackFrame = CreateBlackFrame(64, 32);
         var validWgcFrame = CreateNonBlackFrame(64, 32, r: 255);
         var gdiFrame = CreateNonBlackFrame(64, 32, g: 255);
 
@@ -285,8 +284,8 @@ public class ScreenCaptureFallbackTests
             OnCaptureWindowRegion = (_, _) =>
             {
                 callIndex++;
-                // Calls 1, 2 black; call 3 valid; calls 4, 5 black -> never 3 consecutive.
-                return callIndex == 3 ? (validWgcFrame, 64, 32) : (blackFrame, 64, 32);
+                // Calls 1, 2 null; call 3 valid; calls 4, 5 null -> never 3 consecutive.
+                return callIndex == 3 ? (validWgcFrame, 64, 32) : (null, 0, 0);
             }
         };
         var gdi = new FakeCaptureProvider("GDI")
@@ -304,6 +303,72 @@ public class ScreenCaptureFallbackTests
 
         Assert.False(service.IsWgcFallbackActive);
         Assert.Equal(5, wgc.WindowRegionCalls);
+    }
+
+    [Fact]
+    public void AutoMode_DarkRoiAfterVerifiedWgcFrame_DoesNotFallbackToGdi_WhileNullAndInitialBlackStillDo()
+    {
+        var validWgcFrame = CreateNonBlackFrame(64, 32, r: 230);
+        var blackFrame = CreateBlackFrame(64, 32);
+        var gdiFrame = CreateNonBlackFrame(64, 32, g: 230);
+
+        int step = 0;
+        var wgc = new FakeCaptureProvider("WGC")
+        {
+            OnCaptureWindowRegion = (hwnd, _) =>
+            {
+                if (hwnd == TargetHwnd2)
+                {
+                    // New target HWND returns black frames before any valid non-black frame.
+                    return (blackFrame, 64, 32);
+                }
+
+                step++;
+                if (step == 1) return (validWgcFrame, 64, 32);
+                if (step <= 6) return (blackFrame, 64, 32); // 5 consecutive black ROI frames
+                return (null, 0, 0); // 3 consecutive null frames -> should trigger fallback
+            }
+        };
+        var gdi = new FakeCaptureProvider("GDI")
+        {
+            OnCaptureWindowRegion = (_, _) => (gdiFrame, 64, 32)
+        };
+
+        using var service = new ScreenCaptureService(wgc, gdi);
+
+        // 1. Deliver initial valid non-black frame for TargetHwnd1 -> WGC verified active.
+        Assert.Same(validWgcFrame, service.CaptureWindowRegionBgra(TargetHwnd1, ValidRegion, out int w0, out int h0));
+        Assert.Equal(64, w0);
+        Assert.Equal(32, h0);
+        Assert.False(service.IsWgcFallbackActive);
+
+        // 2. Five consecutive black ROI frames must return WGC blackFrame directly without GDI fallback.
+        for (int i = 0; i < 5; i++)
+        {
+            byte[]? darkResult = service.CaptureWindowRegionBgra(TargetHwnd1, ValidRegion, out int dw, out int dh);
+            Assert.Same(blackFrame, darkResult);
+            Assert.Equal(64, dw);
+            Assert.Equal(32, dh);
+            Assert.False(service.IsWgcFallbackActive);
+            Assert.Equal("WGC", service.ActiveWindowProviderName);
+        }
+        Assert.Equal(0, gdi.WindowRegionCalls);
+
+        // 3. Three consecutive null frames on TargetHwnd1 still trigger GDI fallback.
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Same(gdiFrame, service.CaptureWindowRegionBgra(TargetHwnd1, ValidRegion, out _, out _));
+        }
+        Assert.True(service.IsWgcFallbackActive);
+        Assert.Equal("GDI", service.ActiveWindowProviderName);
+
+        // 4. Switching to TargetHwnd2 resets state; 3 initial black frames before any valid frame still trigger GDI fallback.
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Same(gdiFrame, service.CaptureWindowRegionBgra(TargetHwnd2, ValidRegion, out _, out _));
+        }
+        Assert.True(service.IsWgcFallbackActive);
+        Assert.Equal("GDI", service.ActiveWindowProviderName);
     }
 
     [Fact]

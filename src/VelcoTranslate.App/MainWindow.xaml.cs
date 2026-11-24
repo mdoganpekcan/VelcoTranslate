@@ -1250,7 +1250,9 @@ public partial class MainWindow : Window
         var selectedMode = (VisionExecutionMode)Math.Clamp(CmbVisionMode.SelectedIndex, 0, 2);
         bool enablesVision = selectedMode != VisionExecutionMode.Off;
 
-        if (enablesVision && _appSettings != null && !_appSettings.VisionPrivacyConsentAccepted)
+        _appSettings ??= _appSettingsService.Load() ?? new AppSettings();
+
+        if (enablesVision && !_appSettings.VisionPrivacyConsentAccepted)
         {
             var res = MessageBox.Show(
                 "Bağlamsal Vision AI Modu Hakkında:\n\nBu mod açıkken, ekrandaki seçili altyazı bölgesi metin tanıma ve Türkçe çeviri amacıyla doğrudan Google Gemini Vision API'sine iletilir.\n\nKişisel veri veya şifre alanlarını kapsama almayınız. Bu özelliği etkinleştirmeyi onaylıyor musunuz?",
@@ -1270,11 +1272,8 @@ public partial class MainWindow : Window
         }
 
         _engine.CurrentProfile.VisionMode = selectedMode;
-        if (_appSettings != null)
-        {
-            _appSettings.VisionAiEnabled = enablesVision;
-            _engine.TranslationManager.GeminiProvider.Settings = _appSettings;
-        }
+        _appSettings.VisionAiEnabled = enablesVision;
+        _engine.TranslationManager.GeminiProvider.Settings = _appSettings;
 
         if (string.IsNullOrWhiteSpace(_engine.TranslationManager.GeminiProvider.ApiKey))
         {
@@ -1287,6 +1286,7 @@ public partial class MainWindow : Window
         }
         UpdateVisionQuotaBadge();
         SaveAppSettingsAsync();
+        _ = _profileStorage.SaveAsync(_engine.CurrentProfile);
     }
 
     private void UpdateVisionQuotaBadge()

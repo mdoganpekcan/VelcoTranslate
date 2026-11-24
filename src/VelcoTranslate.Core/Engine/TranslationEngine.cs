@@ -425,7 +425,9 @@ public class TranslationEngine : IDisposable
         int height,
         SubtitleRegion effectiveRegion,
         long nowTimestamp,
-        bool hasActiveMask)
+        bool hasActiveMask,
+        VisionExecutionMode visionMode,
+        string triggerReason)
     {
         if (!CanDispatchVisionFrame(nowTimestamp, hasActiveMask))
             return false;
@@ -440,7 +442,7 @@ public class TranslationEngine : IDisposable
             _lastVisionDispatchTimestamp = nowTimestamp;
             _hasPendingVisionChange = false;
             _translationChannel.Writer.TryWrite(new OcrJobPayload(string.Empty, null, effectiveRegion, base64, dHash));
-            Log.Debug("CHANNEL", "Vision AI frame queued for multimodal translation");
+            Log.Info("VISION", $"[TRACE][VISION] Dispatch mode={visionMode} reason={triggerReason} dHash={dHash:X16}");
             return true;
         }
         catch (Exception ex)
@@ -516,7 +518,7 @@ public class TranslationEngine : IDisposable
         // ForceRetroVision: bypass local OCR, strictly enforce quiet debounce, cooldown, and active-mask guard.
         if (visionMode == VisionExecutionMode.ForceRetroVision)
         {
-            return TryQueueVisionFrame(bgra, width, height, effectiveRegion, now, hasActiveMask)
+            return TryQueueVisionFrame(bgra, width, height, effectiveRegion, now, hasActiveMask, visionMode, "retro-settled")
                 ? FrameProcessOutcome.VisionQueued
                 : FrameProcessOutcome.Skipped;
         }
@@ -601,7 +603,7 @@ public class TranslationEngine : IDisposable
 
             // SmartHybrid escalation: settled frame has active mask pixels, but local OCR produced empty/whitespace text
             if (visionMode == VisionExecutionMode.SmartHybrid &&
-                TryQueueVisionFrame(bgra, width, height, effectiveRegion, now, hasActiveMask))
+                TryQueueVisionFrame(bgra, width, height, effectiveRegion, now, hasActiveMask, visionMode, "empty-ocr"))
             {
                 return FrameProcessOutcome.VisionQueued;
             }
@@ -616,7 +618,7 @@ public class TranslationEngine : IDisposable
 
             // SmartHybrid escalation: settled frame has active mask pixels, but local OCR produced gibberish
             if (visionMode == VisionExecutionMode.SmartHybrid &&
-                TryQueueVisionFrame(bgra, width, height, effectiveRegion, now, hasActiveMask))
+                TryQueueVisionFrame(bgra, width, height, effectiveRegion, now, hasActiveMask, visionMode, "gibberish"))
             {
                 return FrameProcessOutcome.VisionQueued;
             }
