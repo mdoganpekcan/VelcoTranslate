@@ -70,5 +70,30 @@
                            Visibility="Collapsed"/>
             </StackPanel>
         </Border>
+
+        <!-- Temporary 1.5s Profile/Status Toast (never steals focus or disturbs active subtitles) -->
+        <Border x:Name="NoticeToastBorder"
+                Background="#E60B1220"
+                BorderBrush="#00E5FF"
+                BorderThickness="1.5"
+                CornerRadius="8"
+                Padding="16,8"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Top"
+                Margin="0,6,0,0"
+                IsHitTestVisible="False"
+                Visibility="Collapsed">
+            <Border.Effect>
+                <DropShadowEffect BlurRadius="12" ShadowDepth="2" Direction="270" Color="#000000" Opacity="0.85"/>
+            </Border.Effect>
+            <TextBlock x:Name="NoticeToastText"
+                       Text=""
+                       FontSize="15"
+                       FontWeight="Bold"
+                       FontFamily="Segoe UI"
+                       Foreground="#00E5FF"
+                       TextAlignment="Center"
+                       HorizontalAlignment="Center"/>
+        </Border>
     </Grid>
 </Window>

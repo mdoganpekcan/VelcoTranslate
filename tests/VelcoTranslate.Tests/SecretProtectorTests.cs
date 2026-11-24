@@ -50,18 +50,13 @@ public class SecretProtectorTests
     [Fact]
     public void Migration_MovesAllThreeProviderKeysAndLeavesZeroPlaintextInActiveFiles()
     {
-        // Hermetik: statik AppDir / SettingsFile alanlarını geçici dizine yönlendir,
+        // Hermetik: doğrudan geçici dizin yoluyla AppSettingsService oluştur,
         // gerçek %APPDATA%/VelcoTranslate dosyasına yazma.
         var tempDir = Path.Combine(Path.GetTempPath(), "VtMig-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(tempDir);
         try
         {
-            typeof(AppSettingsService)
-                .GetField("AppDir", BindingFlags.NonPublic | BindingFlags.Static)!
-                .SetValue(null, tempDir);
-            typeof(AppSettingsService)
-                .GetField("SettingsFile", BindingFlags.NonPublic | BindingFlags.Static)!
-                .SetValue(null, Path.Combine(tempDir, "appsettings.json"));
+            var settingsPath = Path.Combine(tempDir, "appsettings.json");
 
             var profileA = new AppSettings { GeminiApiKey = "GEMINI_KEY_A", DeepLApiKey = "DEEPL_KEY_A", OpenAiApiKey = "OPENAI_KEY_A", SchemaVersion = 2 };
             var profileB = new AppSettings { GeminiApiKey = "GEMINI_KEY_B", DeepLApiKey = "DEEPL_KEY_B", OpenAiApiKey = "OPENAI_KEY_B", SchemaVersion = 2 };
@@ -70,11 +65,10 @@ public class SecretProtectorTests
             File.WriteAllText(Path.Combine(tempDir, "profileB.json"), JsonSerializer.Serialize(profileB, writeOpts));
             File.WriteAllText(Path.Combine(tempDir, "session.log"), "old log content");
 
-            var service = new AppSettingsService();
+            var service = new AppSettingsService(settingsPath);
             service.MigrateLegacyProfileKeys(tempDir);
 
             // appsettings.json oluşturulmuş, anahtarlar DPAPI-şifreli, plaintext yok.
-            var settingsPath = Path.Combine(tempDir, "appsettings.json");
             Assert.True(File.Exists(settingsPath));
             string settingsJson = File.ReadAllText(settingsPath);
             var merged = JsonSerializer.Deserialize<AppSettings>(settingsJson,

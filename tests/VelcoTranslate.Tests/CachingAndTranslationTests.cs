@@ -88,6 +88,12 @@ public class CachingAndTranslationTests
         // Retro OCR single hallucinated diacritic inside English ALL-CAPS must NOT trigger Turkish leak
         Assert.False((bool)leakMethod.Invoke(null, ["fac:illtv MISSION OBüECTIVE Fac:illty'"]));
         Assert.False((bool)leakMethod.Invoke(null, ["MISSION OBüECTIVE Faclllty'Nala"]));
+
+        // Single misread diacritic ('trappeö') inside a long English sentence must NOT be rejected as Turkish overlay leak
+        Assert.False((bool)leakMethod.Invoke(null, ["Corporal Jane Rnwyn is trappeö in tine Waten Treatment Facility."]));
+
+        // Genuine Turkish sentence with 2+ Turkish-specific characters MUST still be rejected
+        Assert.True((bool)leakMethod.Invoke(null, ["Onbaşı Jane Su Arıtma Tesisinde mahsur kaldı ve yardıma ihtiyacı var."]));
     }
 
     private sealed class FakeImageHandler : HttpMessageHandler

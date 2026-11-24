@@ -56,6 +56,8 @@ public class ProfileStorageService
                     TargetProcessName = profile.TargetProcessName,
                     TrackWindowPosition = profile.TrackWindowPosition,
                     SelectedMonitorIndex = profile.SelectedMonitorIndex,
+                    HotkeyModifiers = profile.HotkeyModifiers,
+                    HotkeyVk = profile.HotkeyVk,
                     ActivePreset = profile.ActivePreset,
                     RoiTopPercent = profile.RoiTopPercent,
                     RoiBottomPercent = profile.RoiBottomPercent,

@@ -243,4 +243,100 @@ public class GameProfileManagerTests
         tracker.IsEnabled = false;
         Assert.Null(tracker.EvaluateForegroundProcess("witcher3", pCyber, profiles));
     }
+
+    [Fact]
+    public void FormatHotkeyDisplay_FormatsModifiersAndKeysCorrectly()
+    {
+        Assert.Equal("Yok", GameProfileManager.FormatHotkeyDisplay(0, 0));
+        Assert.Equal("Alt+1", GameProfileManager.FormatHotkeyDisplay(1, 0x31));
+        Assert.Equal("Ctrl+F1", GameProfileManager.FormatHotkeyDisplay(2, 0x70));
+        Assert.Equal("Numpad1", GameProfileManager.FormatHotkeyDisplay(0, 0x61));
+        Assert.Equal("Ctrl+Alt+Shift+A", GameProfileManager.FormatHotkeyDisplay(7, 0x41));
+    }
+
+    [Fact]
+    public void ValidateProfileHotkey_EnforcesReservedForbiddenAndDuplicateRules()
+    {
+        var existing = new List<GameProfile>
+        {
+            new() { Id = "p1", GameName = "Witcher 3", HotkeyModifiers = 1, HotkeyVk = 0x31 }, // Alt+1
+            new() { Id = "p2", GameName = "Shadowgrounds", HotkeyModifiers = 2, HotkeyVk = 0x70 } // Ctrl+F1
+        };
+
+        // None (0,0) is allowed
+        var none = GameProfileManager.ValidateProfileHotkey(0, 0, existing);
+        Assert.True(none.IsValid);
+        Assert.Equal("Yok", none.NormalizedName);
+
+        // Reserved bare F8/F9/F10 rejected, but Alt+F8 allowed
+        Assert.False(GameProfileManager.ValidateProfileHotkey(0, 0x77, existing).IsValid);
+        Assert.False(GameProfileManager.ValidateProfileHotkey(0, 0x78, existing).IsValid);
+        Assert.False(GameProfileManager.ValidateProfileHotkey(0, 0x79, existing).IsValid);
+        Assert.True(GameProfileManager.ValidateProfileHotkey(1, 0x77, existing).IsValid);
+
+        // Bare modifiers and Escape/Tab/Enter/Space rejected
+        Assert.False(GameProfileManager.ValidateProfileHotkey(0, 0x10, existing).IsValid);
+        Assert.False(GameProfileManager.ValidateProfileHotkey(0, 0x11, existing).IsValid);
+        Assert.False(GameProfileManager.ValidateProfileHotkey(0, 0x12, existing).IsValid);
+        Assert.False(GameProfileManager.ValidateProfileHotkey(0, 0x1B, existing).IsValid);
+        Assert.False(GameProfileManager.ValidateProfileHotkey(0, 0x09, existing).IsValid);
+        Assert.False(GameProfileManager.ValidateProfileHotkey(0, 0x0D, existing).IsValid);
+        Assert.False(GameProfileManager.ValidateProfileHotkey(0, 0x20, existing).IsValid);
+
+        // Duplicate rejected, self excluded allowed
+        Assert.False(GameProfileManager.ValidateProfileHotkey(1, 0x31, existing).IsValid);
+        Assert.True(GameProfileManager.ValidateProfileHotkey(1, 0x31, existing, excludeProfileId: "p1").IsValid);
+        Assert.False(GameProfileManager.ValidateProfileHotkey(2, 0x70, existing, excludeProfileId: "p1").IsValid);
+
+        // Unused Numpad1 allowed
+        var num1 = GameProfileManager.ValidateProfileHotkey(0, 0x61, existing);
+        Assert.True(num1.IsValid);
+        Assert.Equal("Numpad1", num1.NormalizedName);
+    }
+
+    [Fact]
+    public async System.Threading.Tasks.Task ProfileHotkey_DuplicateExportImportAndStoragePersistence_WorkCleanlyInIsolatedTempDir()
+    {
+        var existing = new List<GameProfile>
+        {
+            new() { Id = "p1", GameName = "Shadowgrounds", HotkeyModifiers = 1, HotkeyVk = 0x31 }
+        };
+
+        // Duplicate clears hotkey to prevent collisions
+        var dup = GameProfileManager.DuplicateProfile(existing[0], "Shadowgrounds (Kopya)", existing);
+        Assert.Equal(0u, dup.HotkeyModifiers);
+        Assert.Equal(0u, dup.HotkeyVk);
+
+        // Export preserves hotkey
+        var exported = GameProfileManager.CreateSanitizedExportCopy(existing[0]);
+        Assert.Equal(1u, exported.HotkeyModifiers);
+        Assert.Equal(0x31u, exported.HotkeyVk);
+
+        // Import clears colliding hotkey, keeps non-colliding hotkey
+        var collidingImport = GameProfileManager.PrepareImportedProfile(exported, existing);
+        Assert.Equal(0u, collidingImport.HotkeyModifiers);
+        Assert.Equal(0u, collidingImport.HotkeyVk);
+
+        var nonColliding = new GameProfile { Id = "p9", GameName = "New Game", HotkeyModifiers = 2, HotkeyVk = 0x70 };
+        var cleanImport = GameProfileManager.PrepareImportedProfile(nonColliding, existing);
+        Assert.Equal(2u, cleanImport.HotkeyModifiers);
+        Assert.Equal(0x70u, cleanImport.HotkeyVk);
+
+        // Storage round-trip in isolated temp dir (never touches real AppData)
+        string tempDir = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "VtProfilesTest-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var storage = new ProfileStorageService(tempDir);
+            Assert.True(await storage.SaveAsync(cleanImport));
+            var loaded = await storage.LoadAsync(cleanImport.Id);
+            Assert.NotNull(loaded);
+            Assert.Equal(2u, loaded!.HotkeyModifiers);
+            Assert.Equal(0x70u, loaded.HotkeyVk);
+        }
+        finally
+        {
+            if (System.IO.Directory.Exists(tempDir))
+                System.IO.Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

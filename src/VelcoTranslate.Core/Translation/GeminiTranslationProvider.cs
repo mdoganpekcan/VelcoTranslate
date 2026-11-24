@@ -79,7 +79,15 @@ public partial class GeminiTranslationProvider : ITranslationProvider
     }
     private readonly object _visionLock = new();
     private DateTime _visionUsageDate = DateTime.UtcNow.Date;
+    private string? _cachedVisionFallbackModel;
+    private string? _cachedVisionFallbackForModel;
     private static readonly string[] ThinkingBudgetRetryModels = { "gemini-2.5-flash", "gemini-2.5-flash-lite" };
+    private static readonly string[] VisionFallbackModels =
+    {
+        "gemini-2.5-flash",
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest"
+    };
 
     public GeminiTranslationProvider(HttpClient? httpClient = null, AppSettings? settings = null)
     {
@@ -417,7 +425,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             using var request = new HttpRequestMessage(HttpMethod.Get, url);
             // API anahtarı URL sorgusundan çıkarıldı, istek başlığına taşındı (log sızıntı koruması).
             request.Headers.Add("x-goog-api-key", apiKey.Trim());
-            using var response = await _modelHttpClient.SendAsync(request, cts.Token);
+            using var response = await (_injectedHttpClient ?? _modelHttpClient).SendAsync(request, cts.Token);
             if (!response.IsSuccessStatusCode)
             {
                 return GetDefaultFallbackModels();
@@ -527,7 +535,16 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         }
 
         var sw = Stopwatch.StartNew();
-        string activeModel = string.IsNullOrWhiteSpace(ModelName) ? DefaultModelName : ModelName.Trim();
+        string configuredModel = string.IsNullOrWhiteSpace(ModelName) ? DefaultModelName : ModelName.Trim();
+        string activeModel = configuredModel;
+        lock (_visionLock)
+        {
+            if (!string.IsNullOrEmpty(_cachedVisionFallbackModel) &&
+                string.Equals(_cachedVisionFallbackForModel, configuredModel, StringComparison.OrdinalIgnoreCase))
+            {
+                activeModel = _cachedVisionFallbackModel;
+            }
+        }
 
         try
         {
@@ -571,33 +588,69 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             string jsonPayload = JsonSerializer.Serialize(requestBody);
             HttpClient client = _injectedHttpClient ?? _visionHttpClient;
 
-            string url = $"https://generativelanguage.googleapis.com/v1beta/models/{activeModel}:generateContent";
-            using var request = new HttpRequestMessage(HttpMethod.Post, url)
+            async Task<HttpResponseMessage> SendVisionAsync(string modelId)
             {
-                Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
-            };
-            request.Headers.Add("x-goog-api-key", ApiKey.Trim());
+                string url = $"https://generativelanguage.googleapis.com/v1beta/models/{modelId}:generateContent";
+                using var req = new HttpRequestMessage(HttpMethod.Post, url)
+                {
+                    Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
+                };
+                req.Headers.Add("x-goog-api-key", ApiKey.Trim());
+                return await client.SendAsync(req, ct);
+            }
 
-            HttpResponseMessage response = await client.SendAsync(request, ct);
+            var triedModels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { activeModel };
+            HttpResponseMessage response = await SendVisionAsync(activeModel);
             try
             {
-                if (response.StatusCode == HttpStatusCode.NotFound &&
-                    !string.Equals(activeModel, DefaultModelName, StringComparison.OrdinalIgnoreCase))
+                if (response.StatusCode == HttpStatusCode.NotFound)
                 {
-                    Log.Warn("VISION", $"[TRACE][VISION] Model '{activeModel}' returned 404, falling back to '{DefaultModelName}'");
-                    response.Dispose();
-
-                    activeModel = DefaultModelName;
-                    string fallbackUrl = $"https://generativelanguage.googleapis.com/v1beta/models/{activeModel}:generateContent";
-                    using var retryRequest = new HttpRequestMessage(HttpMethod.Post, fallbackUrl)
+                    foreach (string candidate in VisionFallbackModels)
                     {
-                        Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
-                    };
-                    retryRequest.Headers.Add("x-goog-api-key", ApiKey.Trim());
-                    response = await client.SendAsync(retryRequest, ct);
+                        if (!triedModels.Add(candidate))
+                            continue;
+
+                        Log.Warn("VISION", $"[TRACE][VISION] Model '{activeModel}' returned 404, falling back to '{candidate}'");
+                        response.Dispose();
+                        activeModel = candidate;
+                        response = await SendVisionAsync(activeModel);
+                        if (response.StatusCode != HttpStatusCode.NotFound)
+                            break;
+                    }
+                }
+
+                // If all static fallback candidates returned 404, query available models once and pick first untried flash model
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    var available = await FetchAvailableModelsAsync(ApiKey, ct);
+                    string? dynamicCandidate = available
+                        .Select(m => m.ModelId)
+                        .FirstOrDefault(id =>
+                            !string.IsNullOrWhiteSpace(id) &&
+                            id.Contains("flash", StringComparison.OrdinalIgnoreCase) &&
+                            !triedModels.Contains(id));
+
+                    if (!string.IsNullOrWhiteSpace(dynamicCandidate))
+                    {
+                        triedModels.Add(dynamicCandidate);
+                        Log.Warn("VISION", $"[TRACE][VISION] Static fallbacks returned 404, trying discovered model '{dynamicCandidate}'");
+                        response.Dispose();
+                        activeModel = dynamicCandidate;
+                        response = await SendVisionAsync(activeModel);
+                    }
                 }
 
                 response.EnsureSuccessStatusCode();
+
+                // Cache working fallback model so subsequent Vision calls skip repeating 404s
+                if (!string.Equals(activeModel, configuredModel, StringComparison.OrdinalIgnoreCase))
+                {
+                    lock (_visionLock)
+                    {
+                        _cachedVisionFallbackModel = activeModel;
+                        _cachedVisionFallbackForModel = configuredModel;
+                    }
+                }
 
                 string json = await response.Content.ReadAsStringAsync(ct);
                 sw.Stop();

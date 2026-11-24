@@ -927,6 +927,14 @@ public class TranslationEngine : IDisposable
         }
 
         var tokens = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+        // A single Turkish-specific character inside a longer sentence (4+ words or 25+ chars)
+        // is almost always a single misread OCR diacritic (e.g. "trappeö") rather than a Turkish overlay leak.
+        if (tokens.Length >= 4 || text.Length >= 25)
+        {
+            return false;
+        }
+
         foreach (var rawToken in tokens)
         {
             if (OcrQualityScorer.HasMidWordColon(rawToken) ||

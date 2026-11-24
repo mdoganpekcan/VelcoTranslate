@@ -303,4 +303,124 @@ public class GeminiHardeningTests
         Assert.Equal(751, settings.VisionUsageCount);
         Assert.Equal(1, handler.CallCount);
     }
+
+    [Fact]
+    public async Task VisionLlm_FallsBackToFlashLiteLatestAndCaches_WhenGemini25FlashReturns404()
+    {
+        string today = DateTime.UtcNow.Date.ToString("yyyy-MM-dd");
+        var settings = new AppSettings
+        {
+            GeminiApiKey = "test-api-key",
+            VisionPrivacyConsentAccepted = true,
+            DailyVisionRequestLimit = 10,
+            VisionUsageDate = today,
+            VisionUsageCount = 0
+        };
+
+        var requestedUrls = new List<string>();
+        var handler = new FakeHandler();
+        handler.Handler = (req, ct) =>
+        {
+            string url = req.RequestUri!.ToString();
+            requestedUrls.Add(url);
+
+            if (url.Contains("/models/gemini-2.5-flash:generateContent", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
+                {
+                    Content = new StringContent("{\"error\":{\"code\":404,\"message\":\"Model not found\"}}",
+                        Encoding.UTF8, "application/json")
+                });
+            }
+
+            if (url.Contains("/models/gemini-flash-lite-latest:generateContent", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Su Arıtma Tesisine Git\"}]}}]}",
+                        Encoding.UTF8, "application/json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        };
+
+        var provider = new GeminiTranslationProvider(new HttpClient(handler), settings)
+        {
+            ModelName = "gemini-2.5-flash",
+            ApiKey = "test-api-key"
+        };
+
+        // First call: 404 on gemini-2.5-flash -> falls back and succeeds on gemini-flash-lite-latest
+        var result1 = await provider.TranslateImageAsync("dGVzdA==", "en", "tr");
+        Assert.True(result1.IsSuccess);
+        Assert.Equal("Su Arıtma Tesisine Git", result1.TranslatedText);
+        Assert.Equal(2, requestedUrls.Count);
+        Assert.Contains("/models/gemini-2.5-flash:generateContent", requestedUrls[0]);
+        Assert.Contains("/models/gemini-flash-lite-latest:generateContent", requestedUrls[1]);
+
+        // Second call: uses cached fallback model directly without repeating 404 on gemini-2.5-flash
+        var result2 = await provider.TranslateImageAsync("dGVzdA==", "en", "tr");
+        Assert.True(result2.IsSuccess);
+        Assert.Equal(3, requestedUrls.Count);
+        Assert.Contains("/models/gemini-flash-lite-latest:generateContent", requestedUrls[2]);
+        Assert.Equal(2, settings.VisionUsageCount);
+    }
+
+    [Fact]
+    public async Task VisionLlm_QueriesAvailableModels_WhenAllStaticFallbacksReturn404()
+    {
+        string today = DateTime.UtcNow.Date.ToString("yyyy-MM-dd");
+        var settings = new AppSettings
+        {
+            GeminiApiKey = "test-api-key",
+            VisionPrivacyConsentAccepted = true,
+            DailyVisionRequestLimit = 10,
+            VisionUsageDate = today,
+            VisionUsageCount = 0
+        };
+
+        var requestedUrls = new List<string>();
+        var handler = new FakeHandler();
+        handler.Handler = (req, ct) =>
+        {
+            string url = req.RequestUri!.ToString();
+            requestedUrls.Add(url);
+
+            if (req.Method == HttpMethod.Get && url.EndsWith("/v1beta/models", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "{\"models\":[{\"name\":\"models/gemini-2.0-flash-exp\",\"supportedGenerationMethods\":[\"generateContent\"]}]}",
+                        Encoding.UTF8, "application/json")
+                });
+            }
+
+            if (url.Contains("/models/gemini-2.0-flash-exp:generateContent", StringComparison.OrdinalIgnoreCase))
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Dinamik Model Başarılı\"}]}}]}",
+                        Encoding.UTF8, "application/json")
+                });
+            }
+
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        };
+
+        var provider = new GeminiTranslationProvider(new HttpClient(handler), settings)
+        {
+            ModelName = "gemini-2.5-flash",
+            ApiKey = "test-api-key"
+        };
+
+        var result = await provider.TranslateImageAsync("dGVzdA==", "en", "tr");
+        Assert.True(result.IsSuccess);
+        Assert.Equal("Dinamik Model Başarılı", result.TranslatedText);
+        Assert.Contains(requestedUrls, u => u.EndsWith("/v1beta/models", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(requestedUrls, u => u.Contains("/models/gemini-2.0-flash-exp:generateContent", StringComparison.OrdinalIgnoreCase));
+    }
 }

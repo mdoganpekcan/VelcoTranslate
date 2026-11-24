@@ -87,6 +87,10 @@ public class GameProfile
     public bool TrackWindowPosition { get; set; } = true;
     public int SelectedMonitorIndex { get; set; } = 0;
 
+    // Per-Profile Global Hotkey (Modifiers: 1=Alt, 2=Ctrl, 4=Shift; Vk: Win32 virtual-key code, 0=none)
+    public uint HotkeyModifiers { get; set; } = 0;
+    public uint HotkeyVk { get; set; } = 0;
+
     // Dual-Box & Normalized ROI Presets
     public RoiPreset ActivePreset { get; set; } = RoiPreset.BottomCenter;
     public double RoiTopPercent { get; set; } = 72.0;

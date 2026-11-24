@@ -1,5 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using VelcoTranslate.Core.Caching;
 using VelcoTranslate.Core.Models;
 
@@ -23,6 +25,8 @@ public partial class ProfileEditorDialog : Window
     public string ProfileName { get; private set; } = string.Empty;
     public ProfileStarterTemplate SelectedTemplate { get; private set; } = ProfileStarterTemplate.CopyCurrent;
     public string TargetProcessName { get; private set; } = "All";
+    public uint HotkeyModifiers { get; private set; }
+    public uint HotkeyVk { get; private set; }
 
     public ProfileEditorDialog(
         ProfileEditorMode mode,
@@ -30,16 +34,21 @@ public partial class ProfileEditorDialog : Window
         IEnumerable<string> runningProcessNames,
         string initialName = "",
         string? initialProcessName = null,
-        string? excludeProfileId = null)
+        string? excludeProfileId = null,
+        uint initialHotkeyModifiers = 0,
+        uint initialHotkeyVk = 0)
     {
         InitializeComponent();
 
         _mode = mode;
         _existingProfiles = existingProfiles ?? Array.Empty<GameProfile>();
         _excludeProfileId = excludeProfileId;
+        HotkeyModifiers = initialHotkeyModifiers & 0x7u;
+        HotkeyVk = initialHotkeyVk;
 
         ConfigureModeUi();
         PopulateProcessCombo(runningProcessNames, initialProcessName);
+        UpdateHotkeyRecorderDisplay();
 
         TxtProfileName.Text = initialName ?? string.Empty;
         TxtProfileName.SelectAll();
@@ -165,5 +174,74 @@ public partial class ProfileEditorDialog : Window
     {
         DialogResult = false;
         Close();
+    }
+
+    private void UpdateHotkeyRecorderDisplay()
+    {
+        if (TxtHotkeyRecorder == null) return;
+        string display = GameProfileManager.FormatHotkeyDisplay(HotkeyModifiers, HotkeyVk);
+        TxtHotkeyRecorder.Text = display;
+        TxtHotkeyRecorder.Foreground = HotkeyVk != 0
+            ? new SolidColorBrush(Color.FromRgb(0, 229, 255))
+            : new SolidColorBrush(Color.FromRgb(143, 155, 179));
+    }
+
+    private void OnHotkeyGotFocus(object sender, RoutedEventArgs e)
+    {
+        TxtHotkeyRecorder.BorderBrush = new SolidColorBrush(Color.FromRgb(0, 229, 255));
+        TxtHotkeyRecorder.Text = HotkeyVk != 0
+            ? $"{GameProfileManager.FormatHotkeyDisplay(HotkeyModifiers, HotkeyVk)}  (yeni tuşa basın...)"
+            : "Tuşa basın ve kaydedin...";
+    }
+
+    private void OnHotkeyLostFocus(object sender, RoutedEventArgs e)
+    {
+        TxtHotkeyRecorder.BorderBrush = new SolidColorBrush(Color.FromRgb(45, 58, 79));
+        UpdateHotkeyRecorderDisplay();
+    }
+
+    private void OnHotkeyPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        e.Handled = true;
+
+        Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+        if (key == Key.None) return;
+
+        // Wait for a non-modifier key while user holds Ctrl/Alt/Shift
+        if (key is Key.LeftCtrl or Key.RightCtrl or Key.LeftAlt or Key.RightAlt
+            or Key.LeftShift or Key.RightShift or Key.LWin or Key.RWin)
+        {
+            return;
+        }
+
+        uint mods = 0;
+        if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0) mods |= 1u;
+        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0) mods |= 2u;
+        if ((Keyboard.Modifiers & ModifierKeys.Shift) != 0) mods |= 4u;
+
+        uint vk = (uint)KeyInterop.VirtualKeyFromKey(key);
+        var validation = GameProfileManager.ValidateProfileHotkey(mods, vk, _existingProfiles, _excludeProfileId);
+
+        if (!validation.IsValid)
+        {
+            TxtHotkeyValidationError.Text = validation.ErrorMessage ?? "Geçersiz kısayol tuşu.";
+            TxtHotkeyValidationError.Visibility = Visibility.Visible;
+            return;
+        }
+
+        HotkeyModifiers = mods;
+        HotkeyVk = vk;
+        TxtHotkeyValidationError.Text = string.Empty;
+        TxtHotkeyValidationError.Visibility = Visibility.Collapsed;
+        UpdateHotkeyRecorderDisplay();
+    }
+
+    private void OnClearHotkeyClicked(object sender, RoutedEventArgs e)
+    {
+        HotkeyModifiers = 0;
+        HotkeyVk = 0;
+        TxtHotkeyValidationError.Text = string.Empty;
+        TxtHotkeyValidationError.Visibility = Visibility.Collapsed;
+        UpdateHotkeyRecorderDisplay();
     }
 }

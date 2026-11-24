@@ -3,6 +3,7 @@ using System.Windows.Documents;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using System.Windows.Threading;
 using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
 using VelcoTranslate.Core.Text;
@@ -20,6 +21,8 @@ public partial class SubtitleOverlayWindow : Window
     private string _lastOriginalText = string.Empty;
     private string _lastTranslatedText = string.Empty;
     private OcrBounds? _lastOcrBounds;
+    private DispatcherTimer? _noticeTimer;
+    private bool _showingNoticeOnly;
 
     public SubtitleOverlayWindow()
     {
@@ -450,6 +453,8 @@ public partial class SubtitleOverlayWindow : Window
             if (!_profile.OverlayVisible) return;
 
             _hasReceivedSubtitle = true;
+            _showingNoticeOnly = false;
+            OverlayBorder.Visibility = Visibility.Visible;
             _lastTranslatedText = text ?? string.Empty;
             _lastOriginalText = originalText ?? _lastTranslatedText;
             _lastOcrBounds = ocrBounds;
@@ -499,8 +504,72 @@ public partial class SubtitleOverlayWindow : Window
     {
         Dispatcher.Invoke(() =>
         {
+            if (_showingNoticeOnly) return;
             var anim = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(400));
             BeginAnimation(OpacityProperty, anim);
+        });
+    }
+
+    /// <summary>
+    /// Displays a brief non-intrusive toast (e.g. profile switch confirmation) without disturbing
+    /// active subtitles or stealing focus from the foreground game window.
+    /// </summary>
+    public void ShowTemporaryNotice(string message, int durationMs = 1500)
+    {
+        if (string.IsNullOrWhiteSpace(message)) return;
+
+        Dispatcher.BeginInvoke(() =>
+        {
+            NoticeToastText.Text = message;
+            NoticeToastBorder.Visibility = Visibility.Visible;
+
+            bool noActiveSubtitle = !_hasReceivedSubtitle || Opacity < 0.05;
+            if (noActiveSubtitle && _isClickThrough)
+            {
+                _showingNoticeOnly = true;
+                OverlayBorder.Visibility = Visibility.Collapsed;
+                BeginAnimation(OpacityProperty, null);
+                Opacity = 1.0;
+
+                if (!IsVisible)
+                {
+                    Show();
+                }
+                AssertTopMost();
+            }
+            else
+            {
+                _showingNoticeOnly = false;
+                if (!IsVisible && _profile.OverlayVisible)
+                {
+                    Show();
+                }
+                AssertTopMost();
+            }
+
+            if (_noticeTimer == null)
+            {
+                _noticeTimer = new DispatcherTimer();
+                _noticeTimer.Tick += (_, _) =>
+                {
+                    _noticeTimer.Stop();
+                    NoticeToastBorder.Visibility = Visibility.Collapsed;
+                    if (_showingNoticeOnly)
+                    {
+                        _showingNoticeOnly = false;
+                        OverlayBorder.Visibility = Visibility.Visible;
+                        if (!_hasReceivedSubtitle && _isClickThrough)
+                        {
+                            BeginAnimation(OpacityProperty, null);
+                            Opacity = 0.0;
+                        }
+                    }
+                };
+            }
+
+            _noticeTimer.Stop();
+            _noticeTimer.Interval = TimeSpan.FromMilliseconds(Math.Max(300, durationMs));
+            _noticeTimer.Start();
         });
     }
 }

@@ -162,4 +162,64 @@ public class GlobalHotkeyServiceTests
             },
             triggered);
     }
+
+    [Fact]
+    public void ProfileHotkeys_ExactModifierMatchAndSharedDebounceAcrossAllThreeLayers()
+    {
+        long nowMs = 2000;
+        var keyStates = new Dictionary<int, short>();
+
+        using var service = new GlobalHotkeyService(
+            vk => keyStates.TryGetValue(vk, out var state) ? state : (short)0,
+            () => nowMs,
+            FrequencyMs,
+            debounceMs: 250);
+
+        service.SetProfileHotkeys(new[]
+        {
+            ("prof-alt1", (uint)NativeMethods.MOD_ALT, 0x31u),    // Alt+1 (ID 9100)
+            ("prof-num1", 0u, 0x61u)                               // Numpad1 (ID 9101)
+        });
+
+        var triggeredProfiles = new List<string>();
+        service.ProfileHotkeyTriggered += id => triggeredProfiles.Add(id);
+
+        // Pressing '1' WITHOUT Alt must NOT trigger Alt+1
+        keyStates[0x31] = unchecked((short)0x8000);
+        service.PollKeyStates();
+        Assert.Empty(triggeredProfiles);
+
+        // Pressing Alt+Shift+1 (extra modifier) must NOT trigger Alt+1
+        keyStates[(int)NativeMethods.VK_MENU] = unchecked((short)0x8000);
+        keyStates[(int)NativeMethods.VK_SHIFT] = unchecked((short)0x8000);
+        service.PollKeyStates();
+        Assert.Empty(triggeredProfiles);
+
+        // Releasing Shift so exact Alt+1 is held -> triggers via Layer 3 polling
+        keyStates[(int)NativeMethods.VK_SHIFT] = 0;
+        service.PollKeyStates();
+        Assert.Single(triggeredProfiles);
+        Assert.Equal("prof-alt1", triggeredProfiles[0]);
+
+        // Layer 1 (WM_HOTKEY 9100) & Layer 2 (WH_KEYBOARD_LL) within 250ms are debounced
+        nowMs = 2100;
+        Assert.True(service.TryHandleWmHotkey(GlobalHotkeyService.HotkeyIdProfileBase));
+        Assert.False(service.HandleLowLevelKeyDown(0x31));
+        Assert.Single(triggeredProfiles);
+
+        // After 250ms, Layer 2 triggers again
+        nowMs = 2260;
+        Assert.True(service.HandleLowLevelKeyDown(0x31));
+        Assert.Equal(2, triggeredProfiles.Count);
+        Assert.Equal("prof-alt1", triggeredProfiles[1]);
+
+        // Distinct profile hotkey (Numpad1, ID 9101) triggers independently via Layer 1
+        Assert.True(service.TryHandleWmHotkey(GlobalHotkeyService.HotkeyIdProfileBase + 1));
+        Assert.Equal(3, triggeredProfiles.Count);
+        Assert.Equal("prof-num1", triggeredProfiles[2]);
+
+        // Replacing profile hotkeys clears old bindings
+        service.SetProfileHotkeys(Array.Empty<(string, uint, uint)>());
+        Assert.False(service.TryHandleWmHotkey(GlobalHotkeyService.HotkeyIdProfileBase));
+    }
 }

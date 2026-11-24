@@ -21,6 +21,161 @@
             <Setter Property="FontSize" Value="13"/>
             <Setter Property="CaretBrush" Value="#00E5FF"/>
         </Style>
+
+        <!-- Dark ComboBoxItem Style -->
+        <Style TargetType="ComboBoxItem">
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="Padding" Value="12,8"/>
+            <Setter Property="HorizontalContentAlignment" Value="Left"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Background" Value="#141B26"/>
+            <Setter Property="Foreground" Value="#ECEFF4"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBoxItem">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                Padding="{TemplateBinding Padding}"
+                                SnapsToDevicePixels="True">
+                            <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                              SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#1E2B3E"/>
+                                <Setter Property="Foreground" Value="#00E5FF"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#00E5FF"/>
+                                <Setter Property="Foreground" Value="#0A0E17"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Dark ComboBox ToggleButton Template -->
+        <ControlTemplate x:Key="DialogComboBoxToggleButton" TargetType="ToggleButton">
+            <Border x:Name="Border"
+                    Background="#141B26"
+                    BorderBrush="#2D3A4F"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    SnapsToDevicePixels="True">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="28"/>
+                    </Grid.ColumnDefinitions>
+                    <Path Grid.Column="1"
+                          HorizontalAlignment="Center"
+                          VerticalAlignment="Center"
+                          Data="M 0 0 L 4 4 L 8 0 Z"
+                          Fill="#8F9BB3"/>
+                </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                    <Setter TargetName="Border" Property="BorderBrush" Value="#00E5FF"/>
+                    <Setter TargetName="Border" Property="Background" Value="#1E2B3E"/>
+                </Trigger>
+                <Trigger Property="IsChecked" Value="True">
+                    <Setter TargetName="Border" Property="BorderBrush" Value="#00E5FF"/>
+                </Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
+
+        <!-- Dark ComboBox Style (supports both standard and IsEditable="True") -->
+        <Style TargetType="ComboBox">
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto"/>
+            <Setter Property="ScrollViewer.CanContentScroll" Value="True"/>
+            <Setter Property="Foreground" Value="#ECEFF4"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="MinHeight" Value="36"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton x:Name="ToggleButton"
+                                          Template="{StaticResource DialogComboBoxToggleButton}"
+                                          Focusable="False"
+                                          IsChecked="{Binding Path=IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                          ClickMode="Press"/>
+                            <ContentPresenter x:Name="ContentSite"
+                                              IsHitTestVisible="False"
+                                              Content="{TemplateBinding SelectionBoxItem}"
+                                              ContentTemplate="{TemplateBinding SelectionBoxItemTemplate}"
+                                              ContentTemplateSelector="{TemplateBinding ItemTemplateSelector}"
+                                              Margin="12,0,30,0"
+                                              VerticalAlignment="Center"
+                                              HorizontalAlignment="Left">
+                                <ContentPresenter.Resources>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Foreground" Value="#ECEFF4"/>
+                                    </Style>
+                                </ContentPresenter.Resources>
+                            </ContentPresenter>
+                            <TextBox x:Name="PART_EditableTextBox"
+                                     Visibility="Hidden"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Foreground="#ECEFF4"
+                                     CaretBrush="#00E5FF"
+                                     SelectionBrush="#00E5FF"
+                                     Padding="10,0,4,0"
+                                     Margin="2,2,28,2"
+                                     VerticalContentAlignment="Center"
+                                     Focusable="True"
+                                     IsReadOnly="{TemplateBinding IsReadOnly}"/>
+                            <Popup x:Name="Popup"
+                                   Placement="Bottom"
+                                   IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   AllowsTransparency="True"
+                                   Focusable="False"
+                                   PopupAnimation="Slide">
+                                <Grid x:Name="DropDown"
+                                      SnapsToDevicePixels="True"
+                                      MinWidth="{TemplateBinding ActualWidth}"
+                                      MaxHeight="240">
+                                    <Border x:Name="DropDownBorder"
+                                            Background="#101520"
+                                            BorderBrush="#2D3A4F"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Margin="0,4,0,4">
+                                        <Border.Effect>
+                                            <DropShadowEffect BlurRadius="10" ShadowDepth="4" Direction="270" Color="#000000" Opacity="0.7"/>
+                                        </Border.Effect>
+                                        <ScrollViewer Margin="2" SnapsToDevicePixels="True">
+                                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                        </ScrollViewer>
+                                    </Border>
+                                </Grid>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEditable" Value="True">
+                                <Setter TargetName="PART_EditableTextBox" Property="Visibility" Value="Visible"/>
+                                <Setter TargetName="ContentSite" Property="Visibility" Value="Hidden"/>
+                            </Trigger>
+                            <Trigger Property="HasItems" Value="False">
+                                <Setter TargetName="DropDownBorder" Property="MinHeight" Value="36"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Foreground" Value="#64748B"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Border Background="#101520" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="10" Margin="14" Padding="18">
@@ -52,6 +207,38 @@
                       Background="#141B26" Foreground="#ECEFF4" BorderBrush="#2D3A4F"
                       Padding="10,6" FontSize="13"/>
             <TextBlock Text="Oyun penceresi odaklandığında bu profil otomatik seçilir. 'Bağlı Değil (All)' genel profil olarak kalır."
+                       FontSize="10.5" Foreground="#64748B" TextWrapping="Wrap" Margin="0,4,0,12"/>
+
+            <!-- Per-Profile Custom Hotkey -->
+            <TextBlock Text="Profil Kısayol Tuşu (İsteğe Bağlı)" FontSize="12" FontWeight="SemiBold" Foreground="#CBD5E1" Margin="0,0,0,4"/>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="TxtHotkeyRecorder"
+                         Grid.Column="0"
+                         IsReadOnly="True"
+                         Cursor="Hand"
+                         Text="Yok"
+                         ToolTip="Kutuya tıklayın ve kısayol tuşuna basın"
+                         PreviewKeyDown="OnHotkeyPreviewKeyDown"
+                         GotFocus="OnHotkeyGotFocus"
+                         LostFocus="OnHotkeyLostFocus"/>
+                <Button x:Name="BtnClearHotkey"
+                        Grid.Column="1"
+                        Content="Temizle"
+                        Margin="8,0,0,0"
+                        Padding="12,7"
+                        Background="#1C2738"
+                        Foreground="#CBD5E1"
+                        FontWeight="SemiBold"
+                        BorderThickness="0"
+                        Cursor="Hand"
+                        Click="OnClearHotkeyClicked"/>
+            </Grid>
+            <TextBlock x:Name="TxtHotkeyValidationError" Text="" FontSize="11" Foreground="#FF5252" Margin="0,4,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
+            <TextBlock Text="Kutuya tıklayın ve atamak istediğiniz tuşa basın (örn. Alt+1, Ctrl+F1, Numpad1). Oyun içindeyken bu profile hızlı geçiş yapar."
                        FontSize="10.5" Foreground="#64748B" TextWrapping="Wrap" Margin="0,4,0,16"/>
 
             <!-- Action Buttons -->

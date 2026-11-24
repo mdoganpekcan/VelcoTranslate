@@ -26,6 +26,9 @@ public static class NativeMethods
     public const int WM_KEYDOWN = 0x0100;
     public const int WM_SYSKEYDOWN = 0x0104;
 
+    public const uint VK_SHIFT = 0x10;
+    public const uint VK_CONTROL = 0x11;
+    public const uint VK_MENU = 0x12;
     public const uint VK_F8 = 0x77;
     public const uint VK_F9 = 0x78;
     public const uint VK_F10 = 0x79;

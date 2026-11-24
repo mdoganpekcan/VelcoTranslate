@@ -453,7 +453,9 @@ public partial class MainWindow : Window
 
         _hotkeyService = new GlobalHotkeyService();
         _hotkeyService.HotkeyTriggered += OnGlobalHotkeyTriggered;
+        _hotkeyService.ProfileHotkeyTriggered += OnProfileHotkeyTriggered;
         _hotkeyService.Start(hwnd);
+        SyncProfileHotkeysToService();
 
         _hotkeyPollTimer.Tick += (_, _) => _hotkeyService?.PollKeyStates();
         _hotkeyPollTimer.Start();
@@ -572,6 +574,41 @@ public partial class MainWindow : Window
         {
             if (_hotkeyService == null) return;
             ExecuteHotkeyAction(action);
+        });
+    }
+
+    private void SyncProfileHotkeysToService()
+    {
+        if (_hotkeyService == null) return;
+        _hotkeyService.SetProfileHotkeys(
+            _profiles
+                .Where(p => p.HotkeyVk != 0)
+                .Select(p => (p.Id, p.HotkeyModifiers, p.HotkeyVk)));
+    }
+
+    private void OnProfileHotkeyTriggered(string profileId)
+    {
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (_hotkeyService == null) return;
+            int idx = _profiles.FindIndex(p => string.Equals(p.Id, profileId, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0) return;
+
+            var target = _profiles[idx];
+            Log.Info("PROFILE", $"[TRACE][PROFILE] Profile hotkey triggered -> switching to '{target.GameName}' (id={target.Id})");
+            _autoSwitchTracker.NotifyManualProfileSelection();
+
+            if (CmbProfiles.SelectedIndex != idx)
+            {
+                CmbProfiles.SelectedIndex = idx;
+            }
+            else
+            {
+                _engine.CurrentProfile = target;
+                ApplyProfileToOverlay();
+            }
+
+            _overlay?.ShowTemporaryNotice($"📌 Profil: {target.GameName}");
         });
     }
 
@@ -1201,6 +1238,7 @@ public partial class MainWindow : Window
             _engine.CurrentProfile.OcrEngine = "WinRt";
             _engine.SetOcrEngine(new WinRtOcrEngine());
         }
+        UpdateActiveOcrBadge();
         SaveAppSettingsAsync();
     }
 
@@ -1279,14 +1317,26 @@ public partial class MainWindow : Window
 
     private void UpdateActiveOcrBadge()
     {
-        bool rapidAvailable = _engine.CurrentProfile.OcrEngine.Equals("RapidOcr", StringComparison.OrdinalIgnoreCase)
-            && new ModelDownloaderService().AreAllModelsPresent();
-        TxtActiveOcrBadge.Text = rapidAvailable
-            ? "RapidOCR (PP-OCRv4, modeller yüklü)"
-            : "WinRT OCR (Fallback — RapidOCR modelleri indirilmedi)";
-        TxtActiveOcrBadge.Foreground = rapidAvailable
-            ? new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399"))
-            : new SolidColorBrush((Color)ColorConverter.ConvertFromString("#38BDF8"));
+        if (TxtActiveOcrBadge == null) return;
+
+        bool modelsPresent = new ModelDownloaderService().AreAllModelsPresent();
+        bool isRapidSelected = _engine.CurrentProfile.OcrEngine.Equals("RapidOcr", StringComparison.OrdinalIgnoreCase);
+
+        if (isRapidSelected && modelsPresent)
+        {
+            TxtActiveOcrBadge.Text = "RapidOCR (PP-OCRv4, modeller yüklü)";
+            TxtActiveOcrBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#34D399"));
+        }
+        else if (!isRapidSelected && modelsPresent)
+        {
+            TxtActiveOcrBadge.Text = "WinRT OCR (Aktif — RapidOCR modelleri hazır)";
+            TxtActiveOcrBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#38BDF8"));
+        }
+        else
+        {
+            TxtActiveOcrBadge.Text = "WinRT OCR (Fallback — RapidOCR modelleri indirilmedi)";
+            TxtActiveOcrBadge.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#F59E0B"));
+        }
     }
 
     private string GetActiveGeminiKeyFromUi()
@@ -1864,6 +1914,10 @@ public partial class MainWindow : Window
                 SliderTtsVolume.Value = p.TtsVolume * 100.0;
                 if (CmbVisionMode != null) CmbVisionMode.SelectedIndex = (int)p.VisionMode;
                 if (CmbPreprocessPreset != null) CmbPreprocessPreset.SelectedIndex = (int)p.PreprocessPreset;
+
+                bool isRapidOcr = string.Equals(p.OcrEngine, "RapidOcr", StringComparison.OrdinalIgnoreCase);
+                if (RbOcrRapid != null) RbOcrRapid.IsChecked = isRapidOcr;
+                if (RbOcrWinRt != null) RbOcrWinRt.IsChecked = !isRapidOcr;
             }
             finally
             {
@@ -1875,6 +1929,7 @@ public partial class MainWindow : Window
                 _autoSwitchTracker.NotifyManualProfileSelection();
             }
 
+            UpdateActiveOcrBadge();
             UpdateProfileManagementUi();
             RefreshGlossaryUi();
             UpdatePreviewRoiBox();
@@ -1945,12 +2000,26 @@ public partial class MainWindow : Window
         if (TxtBoundProcessBadge != null && _engine?.CurrentProfile != null)
         {
             string norm = GameProfileManager.NormalizeProcessName(_engine.CurrentProfile.TargetProcessName);
-            TxtBoundProcessBadge.Text = norm.Equals("All", StringComparison.OrdinalIgnoreCase)
+            string procText = norm.Equals("All", StringComparison.OrdinalIgnoreCase)
                 ? "Bağlı Süreç: Yok (Genel)"
                 : $"Bağlı Süreç: {norm}.exe";
-            TxtBoundProcessBadge.Foreground = norm.Equals("All", StringComparison.OrdinalIgnoreCase)
-                ? new SolidColorBrush(Color.FromRgb(143, 155, 179))
-                : new SolidColorBrush(Color.FromRgb(0, 229, 255));
+
+            if (_engine.CurrentProfile.HotkeyVk != 0)
+            {
+                string hotkeyLabel = GameProfileManager.FormatHotkeyDisplay(
+                    _engine.CurrentProfile.HotkeyModifiers,
+                    _engine.CurrentProfile.HotkeyVk);
+                TxtBoundProcessBadge.Text = $"{procText}  •  Kısayol: {hotkeyLabel}";
+            }
+            else
+            {
+                TxtBoundProcessBadge.Text = procText;
+            }
+
+            bool hasHighlight = !norm.Equals("All", StringComparison.OrdinalIgnoreCase) || _engine.CurrentProfile.HotkeyVk != 0;
+            TxtBoundProcessBadge.Foreground = hasHighlight
+                ? new SolidColorBrush(Color.FromRgb(0, 229, 255))
+                : new SolidColorBrush(Color.FromRgb(143, 155, 179));
         }
 
         if (BtnDeleteProfile != null)
@@ -1980,6 +2049,7 @@ public partial class MainWindow : Window
             _isAutoSwitchingProfile = false;
         }
 
+        SyncProfileHotkeysToService();
         UpdateProfileManagementUi();
     }
 
@@ -2050,11 +2120,13 @@ public partial class MainWindow : Window
                 dialog.SelectedTemplate,
                 _engine.CurrentProfile,
                 dialog.TargetProcessName);
+            newProfile.HotkeyModifiers = dialog.HotkeyModifiers;
+            newProfile.HotkeyVk = dialog.HotkeyVk;
 
             _profiles.Add(newProfile);
             _profileStorage.SaveAsync(newProfile).GetAwaiter().GetResult();
             RebuildProfilesComboAndSelect(_profiles.Count - 1, isManual: true);
-            Log.Info("PROFILE", $"[TRACE][PROFILE] Created profile '{newProfile.GameName}' (template={dialog.SelectedTemplate}, process='{newProfile.TargetProcessName}')");
+            Log.Info("PROFILE", $"[TRACE][PROFILE] Created profile '{newProfile.GameName}' (template={dialog.SelectedTemplate}, process='{newProfile.TargetProcessName}', hotkey='{GameProfileManager.FormatHotkeyDisplay(newProfile.HotkeyModifiers, newProfile.HotkeyVk)}')");
         }
     }
 
@@ -2071,7 +2143,9 @@ public partial class MainWindow : Window
             GetRunningProcessNamesForDialog(),
             initialName: current.GameName,
             initialProcessName: current.TargetProcessName,
-            excludeProfileId: current.Id)
+            excludeProfileId: current.Id,
+            initialHotkeyModifiers: current.HotkeyModifiers,
+            initialHotkeyVk: current.HotkeyVk)
         {
             Owner = this
         };
@@ -2086,13 +2160,15 @@ public partial class MainWindow : Window
             }
 
             current.TargetProcessName = dialog.TargetProcessName;
+            current.HotkeyModifiers = dialog.HotkeyModifiers;
+            current.HotkeyVk = dialog.HotkeyVk;
             _profileStorage.SaveAsync(current).GetAwaiter().GetResult();
 
             int idx = _profiles.IndexOf(current);
             RebuildProfilesComboAndSelect(idx, isManual: false);
             SaveLastSelectedProfileName(current.GameName);
             SaveAppSettingsAsync();
-            Log.Info("PROFILE", $"[TRACE][PROFILE] Renamed/rebound profile '{current.GameName}' (process='{current.TargetProcessName}')");
+            Log.Info("PROFILE", $"[TRACE][PROFILE] Renamed/rebound profile '{current.GameName}' (process='{current.TargetProcessName}', hotkey='{GameProfileManager.FormatHotkeyDisplay(current.HotkeyModifiers, current.HotkeyVk)}')");
         }
     }
 
@@ -2124,11 +2200,13 @@ public partial class MainWindow : Window
         {
             var duplicated = GameProfileManager.DuplicateProfile(current, dialog.ProfileName, _profiles);
             duplicated.TargetProcessName = dialog.TargetProcessName;
+            duplicated.HotkeyModifiers = dialog.HotkeyModifiers;
+            duplicated.HotkeyVk = dialog.HotkeyVk;
 
             _profiles.Add(duplicated);
             _profileStorage.SaveAsync(duplicated).GetAwaiter().GetResult();
             RebuildProfilesComboAndSelect(_profiles.Count - 1, isManual: true);
-            Log.Info("PROFILE", $"[TRACE][PROFILE] Duplicated profile '{current.GameName}' -> '{duplicated.GameName}' (process='{duplicated.TargetProcessName}')");
+            Log.Info("PROFILE", $"[TRACE][PROFILE] Duplicated profile '{current.GameName}' -> '{duplicated.GameName}' (process='{duplicated.TargetProcessName}', hotkey='{GameProfileManager.FormatHotkeyDisplay(duplicated.HotkeyModifiers, duplicated.HotkeyVk)}')");
         }
     }
 
