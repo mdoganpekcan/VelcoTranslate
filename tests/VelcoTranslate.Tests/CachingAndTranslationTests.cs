@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Reflection;
@@ -130,5 +132,155 @@ public class CachingAndTranslationTests
         var r2 = await manager.TranslateImageAsync(base64, "en", "tr");
         Assert.True(r2.IsFromCache);
         Assert.Equal(1, fake.CallCount); // ikinci çağrıda yeni HTTP isteği yapılmaz
+    }
+
+    [Fact]
+    public async Task TranslateImageAsync_WithVisualHash_HitsExactAndNearShimmerWithinHamming4()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"velco_vhash_{Guid.NewGuid():N}.json");
+        try
+        {
+            using var diskCache = new DiskCacheService(tempPath, TimeSpan.FromSeconds(3));
+            var manager = new TranslationManager(diskCache);
+            var gemini = manager.GeminiProvider;
+            gemini.ApiKey = "test-api-key";
+
+            var settingsField = typeof(GeminiTranslationProvider).GetField("_settings", BindingFlags.NonPublic | BindingFlags.Instance);
+            var settings = (AppSettings)settingsField!.GetValue(gemini)!;
+            settings.VisionPrivacyConsentAccepted = true;
+            settings.DailyVisionRequestLimit = 10;
+
+            int responseIndex = 0;
+            var fake = new FakeImageHandler();
+            fake.Handler = (req, ct) =>
+            {
+                int idx = Interlocked.Increment(ref responseIndex);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        $"{{\"candidates\":[{{\"content\":{{\"parts\":[{{\"text\":\"Görsel çeviri #{idx}\"}}]}}}}]}}",
+                        Encoding.UTF8, "application/json")
+                });
+            };
+
+            var httpClientField = typeof(GeminiTranslationProvider).GetField("_injectedHttpClient", BindingFlags.NonPublic | BindingFlags.Instance);
+            httpClientField!.SetValue(gemini, new HttpClient(fake));
+
+            ulong baseHash = 0x123456789ABCDEF0UL;
+            ulong shimmerHash3Bits = baseHash ^ 0b0111UL; // Hamming distance 3 (<= 4)
+            ulong distinctHash6Bits = baseHash ^ 0b11_1111UL; // Hamming distance 6 (> 4)
+
+            string img1 = Convert.ToBase64String(Encoding.UTF8.GetBytes("frame-1"));
+            string img2 = Convert.ToBase64String(Encoding.UTF8.GetBytes("frame-2-shimmer"));
+            string img3 = Convert.ToBase64String(Encoding.UTF8.GetBytes("frame-3-new-subtitle"));
+
+            // 1. Initial call populates cache & ring buffer
+            var r1 = await manager.TranslateImageAsync(img1, "en", "tr", baseHash);
+            Assert.True(r1.IsSuccess, r1.ErrorMessage);
+            Assert.Equal("Görsel çeviri #1", r1.TranslatedText);
+            Assert.Equal(1, fake.CallCount);
+
+            // 2. Exact visualHash hit (different base64 bytes, same perceptual hash)
+            var rExact = await manager.TranslateImageAsync(img2, "en", "tr", baseHash);
+            Assert.True(rExact.IsFromCache);
+            Assert.Equal(0, rExact.LatencyMs);
+            Assert.Equal("Görsel çeviri #1", rExact.TranslatedText);
+            Assert.Equal(1, fake.CallCount);
+
+            // 3. Shimmer hit within HammingDistance <= 4 via ring buffer
+            var rShimmer = await manager.TranslateImageAsync(img2, "en", "tr", shimmerHash3Bits);
+            Assert.True(rShimmer.IsFromCache);
+            Assert.Equal(0, rShimmer.LatencyMs);
+            Assert.Equal("Görsel çeviri #1", rShimmer.TranslatedText);
+            Assert.Equal(1, fake.CallCount);
+
+            // 4. Distinct hash (HammingDistance > 4) must miss and call Gemini
+            var rDistinct = await manager.TranslateImageAsync(img3, "en", "tr", distinctHash6Bits);
+            Assert.False(rDistinct.IsFromCache);
+            Assert.Equal("Görsel çeviri #2", rDistinct.TranslatedText);
+            Assert.Equal(2, fake.CallCount);
+
+            // 5. FlushCache() persists img_dhash_<16-hex> to disk atomically
+            manager.FlushCache();
+            Assert.True(File.Exists(tempPath));
+            Assert.False(File.Exists(tempPath + ".tmp"));
+
+            using var reloadedDiskCache = new DiskCacheService(tempPath, TimeSpan.FromSeconds(3));
+            Assert.True(reloadedDiskCache.TryGet($"img_dhash_{baseHash:X16}", out var persisted));
+            Assert.Equal("Görsel çeviri #1", persisted);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            if (File.Exists(tempPath + ".tmp")) File.Delete(tempPath + ".tmp");
+        }
+    }
+
+    [Fact]
+    public async Task DiskCacheService_DebouncedFlush_CoalescesAndWritesAtomically()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"velco_debounce_{Guid.NewGuid():N}.json");
+        try
+        {
+            using (var cache = new DiskCacheService(tempPath, TimeSpan.FromMilliseconds(150)))
+            {
+                cache.Set("k1", "v1");
+                cache.Flush();
+                cache.Set("k2", "v2");
+                cache.Flush();
+
+                // Debounced: should not have written synchronously yet
+                Assert.False(File.Exists(tempPath));
+
+                // Wait for debounce timer to fire
+                var deadline = DateTime.UtcNow.AddSeconds(2);
+                while (!File.Exists(tempPath) && DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(30);
+                }
+
+                Assert.True(File.Exists(tempPath));
+                Assert.False(File.Exists(tempPath + ".tmp"));
+            }
+
+            using var reloaded = new DiskCacheService(tempPath);
+            Assert.True(reloaded.TryGet("k1", out var v1));
+            Assert.True(reloaded.TryGet("k2", out var v2));
+            Assert.Equal("v1", v1);
+            Assert.Equal("v2", v2);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            if (File.Exists(tempPath + ".tmp")) File.Delete(tempPath + ".tmp");
+        }
+    }
+
+    [Fact]
+    public void DiskCacheService_Dispose_FlushesPendingDirtyWritesSynchronously()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"velco_dispose_{Guid.NewGuid():N}.json");
+        try
+        {
+            using (var cache = new DiskCacheService(tempPath, TimeSpan.FromSeconds(30)))
+            {
+                cache.Set("shutdown_key", "shutdown_value");
+                cache.Flush();
+                Assert.False(File.Exists(tempPath));
+            }
+
+            // Dispose must have flushed synchronously
+            Assert.True(File.Exists(tempPath));
+            Assert.False(File.Exists(tempPath + ".tmp"));
+
+            using var reloaded = new DiskCacheService(tempPath);
+            Assert.True(reloaded.TryGet("shutdown_key", out var val));
+            Assert.Equal("shutdown_value", val);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            if (File.Exists(tempPath + ".tmp")) File.Delete(tempPath + ".tmp");
+        }
     }
 }

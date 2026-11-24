@@ -2,15 +2,24 @@ using System.Text.Json;
 
 namespace VelcoTranslate.Core.Caching;
 
-public class DiskCacheService
+public class DiskCacheService : IDisposable
 {
+    private static readonly TimeSpan DefaultDebounceInterval = TimeSpan.FromSeconds(3);
+    private static readonly JsonSerializerOptions SerializerOptions = new() { WriteIndented = true };
+
     private readonly string _cacheFilePath;
     private readonly Dictionary<string, string> _diskCache = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
+    private readonly object _writeLock = new();
+    private readonly Timer _debounceTimer;
+    private readonly TimeSpan _debounceInterval;
     private bool _isDirty;
+    private bool _disposed;
 
-    public DiskCacheService(string? customPath = null)
+    public DiskCacheService(string? customPath = null, TimeSpan? debounceInterval = null)
     {
+        _debounceInterval = debounceInterval ?? DefaultDebounceInterval;
+
         if (!string.IsNullOrWhiteSpace(customPath))
         {
             _cacheFilePath = customPath;
@@ -23,6 +32,7 @@ public class DiskCacheService
             _cacheFilePath = Path.Combine(dir, "translations_cache.json");
         }
 
+        _debounceTimer = new Timer(OnDebounceTimerElapsed, null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         LoadFromDisk();
     }
 
@@ -69,12 +79,52 @@ public class DiskCacheService
         }
     }
 
+    /// <summary>
+    /// Schedules an asynchronous debounced flush to disk (coalesced over a 3-second window by default).
+    /// </summary>
     public void Flush()
     {
         lock (_lock)
         {
-            if (!_isDirty) return;
+            if (_disposed || !_isDirty) return;
+            _debounceTimer.Change(_debounceInterval, Timeout.InfiniteTimeSpan);
+        }
+    }
 
+    /// <summary>
+    /// Cancels any pending debounce timer and synchronously writes pending cache changes to disk atomically.
+    /// </summary>
+    public void FlushNow()
+    {
+        lock (_lock)
+        {
+            if (!_disposed)
+            {
+                _debounceTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+        }
+
+        WriteToDiskCore();
+    }
+
+    private void OnDebounceTimerElapsed(object? state)
+    {
+        WriteToDiskCore();
+    }
+
+    private void WriteToDiskCore()
+    {
+        lock (_writeLock)
+        {
+            Dictionary<string, string>? snapshot;
+            lock (_lock)
+            {
+                if (!_isDirty) return;
+                snapshot = new Dictionary<string, string>(_diskCache, StringComparer.OrdinalIgnoreCase);
+                _isDirty = false;
+            }
+
+            string tempPath = _cacheFilePath + ".tmp";
             try
             {
                 string? dir = Path.GetDirectoryName(_cacheFilePath);
@@ -83,31 +133,61 @@ public class DiskCacheService
                     Directory.CreateDirectory(dir);
                 }
 
-                string json = JsonSerializer.Serialize(_diskCache, new JsonSerializerOptions { WriteIndented = true });
-                File.WriteAllText(_cacheFilePath, json);
-                _isDirty = false;
+                string json = JsonSerializer.Serialize(snapshot, SerializerOptions);
+                File.WriteAllText(tempPath, json);
+                File.Move(tempPath, _cacheFilePath, overwrite: true);
             }
             catch
             {
-                // Non-critical persistence failure
+                // Non-critical persistence failure; re-mark dirty for a future retry
+                lock (_lock)
+                {
+                    _isDirty = true;
+                }
+
+                try
+                {
+                    if (File.Exists(tempPath))
+                    {
+                        File.Delete(tempPath);
+                    }
+                }
+                catch
+                {
+                    // Ignore temp cleanup failure
+                }
             }
         }
     }
 
     /// <summary>
-    /// Tüm önbelleği temizler: RAM'deki dictionary ve diskteki translations_cache.json dosyası.
+    /// Clears all cached entries in memory and removes the cache file on disk.
     /// </summary>
     public void Clear()
     {
-        lock (_lock)
+        lock (_writeLock)
         {
-            _diskCache.Clear();
-            _isDirty = true;
+            lock (_lock)
+            {
+                _diskCache.Clear();
+                _isDirty = false;
+                if (!_disposed)
+                {
+                    _debounceTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+                }
+            }
+
             try
             {
                 if (File.Exists(_cacheFilePath))
                 {
                     File.Delete(_cacheFilePath);
+                }
+
+                string tempPath = _cacheFilePath + ".tmp";
+                if (File.Exists(tempPath))
+                {
+                    File.Delete(tempPath);
                 }
             }
             catch
@@ -115,5 +195,18 @@ public class DiskCacheService
                 // Non-critical; memory already cleared
             }
         }
+    }
+
+    public void Dispose()
+    {
+        lock (_lock)
+        {
+            if (_disposed) return;
+            _disposed = true;
+            _debounceTimer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+
+        WriteToDiskCore();
+        _debounceTimer.Dispose();
     }
 }
