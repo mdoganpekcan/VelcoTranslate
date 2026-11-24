@@ -552,13 +552,13 @@ public partial class MainWindow : Window
 
     private void OnGlobalHotkeyTriggered(GlobalHotkeyAction action)
     {
-        if (!Dispatcher.CheckAccess())
+        // Always post asynchronously to the UI Dispatcher so WH_KEYBOARD_LL callbacks
+        // return CallNextHookEx immediately and never risk LowLevelHooksTimeout (e.g. modal F9 ROI dialog).
+        Dispatcher.BeginInvoke(() =>
         {
-            Dispatcher.BeginInvoke(() => ExecuteHotkeyAction(action));
-            return;
-        }
-
-        ExecuteHotkeyAction(action);
+            if (_hotkeyService == null) return;
+            ExecuteHotkeyAction(action);
+        });
     }
 
     private void ExecuteHotkeyAction(GlobalHotkeyAction action)
