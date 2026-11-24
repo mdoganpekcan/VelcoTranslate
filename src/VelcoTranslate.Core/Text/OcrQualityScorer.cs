@@ -140,6 +140,7 @@ public static class OcrQualityScorer
         int midWordDigitCount = 0;
         int garbageSymbolCount = 0;
         int straySingleCharCount = 0;
+        int garbledFragmentCount = 0;
 
         foreach (var rawToken in rawTokens)
         {
@@ -153,6 +154,9 @@ public static class OcrQualityScorer
 
             validTokens++;
             double tokenScore = 0.50;
+            bool hasBrokenDashFragment = HasBrokenDashFragment(rawToken);
+            bool hasStrayColonFragment = rawToken.EndsWith(':') && token.Length <= 2 &&
+                                         !CommonEnglishWords.Contains(token) && !token.All(char.IsUpper);
 
             bool hasLetter = false;
             bool hasDigit = false;
@@ -232,6 +236,12 @@ public static class OcrQualityScorer
                         bool isShortAcronym = token.Length <= 3 && token.All(char.IsUpper);
                         tokenScore = isShortAcronym ? 0.60 : 0.15;
                     }
+                    else if (vowels == 0 && letterCount == 2 && !token.All(char.IsUpper))
+                    {
+                        // 2-letter vowel-less non-dictionary fragment (e.g. "tr", "vc")
+                        garbledFragmentCount++;
+                        tokenScore = 0.15;
+                    }
                     else if (vowelRatio >= 0.20 && vowelRatio <= 0.70)
                     {
                         tokenScore = 0.62;
@@ -246,6 +256,17 @@ public static class OcrQualityScorer
                         tokenScore -= 0.25;
                     }
                 }
+            }
+
+            if (hasBrokenDashFragment)
+            {
+                garbledFragmentCount++;
+                tokenScore -= 0.35;
+            }
+            else if (hasStrayColonFragment)
+            {
+                garbledFragmentCount++;
+                tokenScore -= 0.25;
             }
 
             totalTokenScore += Math.Clamp(tokenScore, 0.0, 1.0);
@@ -269,6 +290,10 @@ public static class OcrQualityScorer
         // Extra penalties for OCR garbage indicators
         avgScore -= midWordDigitCount * 0.18;
         avgScore -= garbageSymbolCount * 0.15;
+        if (garbledFragmentCount >= 2)
+        {
+            avgScore -= Math.Min(0.35, garbledFragmentCount * 0.08);
+        }
         if (straySingleCharCount >= 2)
         {
             avgScore -= 0.15;
@@ -361,6 +386,42 @@ public static class OcrQualityScorer
         'a' or 'e' or 'i' or 'o' or 'u' or 'y' or
         'A' or 'E' or 'I' or 'O' or 'U' or 'Y' or
         'ö' or 'ü' or 'ı' or 'İ' or 'Ö' or 'Ü';
+
+    private static bool HasBrokenDashFragment(string rawToken)
+    {
+        if (rawToken.IndexOf('—') < 0 && rawToken.IndexOf('-') < 0)
+            return false;
+
+        int dashCount = 0;
+        bool hasEmDash = false;
+        bool hasLetter = false;
+        for (int i = 0; i < rawToken.Length; i++)
+        {
+            char c = rawToken[i];
+            if (c == '—') { hasEmDash = true; dashCount++; }
+            else if (c == '-') { dashCount++; }
+            else if (char.IsLetter(c)) { hasLetter = true; }
+        }
+
+        if (!hasLetter || !hasEmDash) return false;
+
+        var parts = rawToken.Split(new[] { '—', '-' }, StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return false;
+        if (dashCount >= 2) return true;
+
+        foreach (var part in parts)
+        {
+            string cleanPart = part.Trim(TrimPunctuation);
+            if (cleanPart.Length == 0) continue;
+            if (cleanPart.Length <= 2 && !CommonEnglishWords.Contains(cleanPart))
+                return true;
+            if (cleanPart.Length >= 3 && !cleanPart.Any(IsVowel) &&
+                !CommonEnglishWords.Contains(cleanPart) && !cleanPart.All(char.IsUpper))
+                return true;
+        }
+
+        return false;
+    }
 
     private static bool IsValidAlphanumericOrdinal(string token)
     {

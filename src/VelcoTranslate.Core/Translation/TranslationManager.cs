@@ -37,7 +37,8 @@ public class TranslationManager
 
     private const int MaxRecentVisualHashes = 64;
     private const int VisualHashHammingThreshold = 4;
-    private readonly (ulong Hash, string Translation)[] _recentVisualHashes = new (ulong, string)[MaxRecentVisualHashes];
+    private readonly (ulong Hash, string SourceLanguage, string TargetLanguage, string Translation)[] _recentVisualHashes =
+        new (ulong, string, string, string)[MaxRecentVisualHashes];
     private int _recentVisualHashCount;
     private int _recentVisualHashNextIndex;
 
@@ -209,9 +210,10 @@ public class TranslationManager
         if (string.IsNullOrWhiteSpace(base64Image))
             return TranslationResult.Failed(string.Empty, "Manager", "Görüntü verisi boş.");
 
-        string cacheKey = visualHash.HasValue
-            ? $"img_dhash_{visualHash.Value:X16}"
-            : "img_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(base64Image)));
+        bool useVisualHash = visualHash is > 0UL;
+        string cacheKey = useVisualHash
+            ? $"img_dhash_{sourceLanguage}_{targetLanguage}_{visualHash!.Value:X16}"
+            : $"img_{sourceLanguage}_{targetLanguage}_" + Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(base64Image)));
 
         // 1. Exact memory cache lookup
         if (_memoryCache.TryGet(cacheKey, out var memCached) && !string.IsNullOrEmpty(memCached))
@@ -222,7 +224,7 @@ public class TranslationManager
         }
 
         // 1b. Bounded perceptual dHash ring buffer lookup (HammingDistance <= 4) for 1-2px shimmer tolerance
-        if (visualHash.HasValue && TryLookupVisualHashRingBuffer(visualHash.Value, out var nearCached) && !string.IsNullOrEmpty(nearCached))
+        if (useVisualHash && TryLookupVisualHashRingBuffer(visualHash!.Value, sourceLanguage, targetLanguage, out var nearCached) && !string.IsNullOrEmpty(nearCached))
         {
             var res = TranslationResult.Cached(string.Empty, nearCached, "Bellek Önbelleği (dHash)");
             TranslationCompleted?.Invoke(res);
@@ -233,9 +235,9 @@ public class TranslationManager
         if (_diskCache.TryGet(cacheKey, out var diskCached) && !string.IsNullOrEmpty(diskCached))
         {
             _memoryCache.Set(cacheKey, diskCached);
-            if (visualHash.HasValue)
+            if (useVisualHash)
             {
-                TrackRecentVisualHash(visualHash.Value, diskCached);
+                TrackRecentVisualHash(visualHash!.Value, sourceLanguage, targetLanguage, diskCached);
             }
 
             var res = TranslationResult.Cached(string.Empty, diskCached, "Disk Önbelleği");
@@ -253,9 +255,9 @@ public class TranslationManager
             _diskCache.Set(cacheKey, result.TranslatedText);
             _diskCache.Flush();
 
-            if (visualHash.HasValue)
+            if (useVisualHash)
             {
-                TrackRecentVisualHash(visualHash.Value, result.TranslatedText);
+                TrackRecentVisualHash(visualHash!.Value, sourceLanguage, targetLanguage, result.TranslatedText);
             }
         }
 
@@ -351,11 +353,11 @@ public class TranslationManager
         }
     }
 
-    private void TrackRecentVisualHash(ulong hash, string translation)
+    private void TrackRecentVisualHash(ulong hash, string sourceLanguage, string targetLanguage, string translation)
     {
         lock (_lock)
         {
-            _recentVisualHashes[_recentVisualHashNextIndex] = (hash, translation);
+            _recentVisualHashes[_recentVisualHashNextIndex] = (hash, sourceLanguage, targetLanguage, translation);
             _recentVisualHashNextIndex = (_recentVisualHashNextIndex + 1) % MaxRecentVisualHashes;
             if (_recentVisualHashCount < MaxRecentVisualHashes)
             {
@@ -364,7 +366,7 @@ public class TranslationManager
         }
     }
 
-    private bool TryLookupVisualHashRingBuffer(ulong hash, out string? translation)
+    private bool TryLookupVisualHashRingBuffer(ulong hash, string sourceLanguage, string targetLanguage, out string? translation)
     {
         lock (_lock)
         {
@@ -374,6 +376,12 @@ public class TranslationManager
             for (int i = 0; i < _recentVisualHashCount; i++)
             {
                 var entry = _recentVisualHashes[i];
+                if (!string.Equals(entry.SourceLanguage, sourceLanguage, StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(entry.TargetLanguage, targetLanguage, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
                 int distance = PerceptualImageHash.HammingDistance(entry.Hash, hash);
                 if (distance < bestDistance)
                 {

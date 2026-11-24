@@ -157,4 +157,110 @@ public class SecretProtectorTests
             httpClientField.SetValue(null, originalClient);
         }
     }
+
+    [Fact]
+    public void MigrateLegacyProfileKeys_EmptyOrAlreadyMigratedProfiles_DoesNotOverwriteExistingSettings()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "VtNoWipe-" + Guid.NewGuid().ToString("N"));
+        var profilesDir = Path.Combine(tempDir, "Profiles");
+        Directory.CreateDirectory(profilesDir);
+        try
+        {
+            string settingsPath = Path.Combine(tempDir, "appsettings.json");
+            var service = new AppSettingsService(settingsPath);
+
+            var existing = new AppSettings
+            {
+                GeminiApiKey = "AIzaSy-EXISTING-GEMINI-KEY",
+                DeepLApiKey = "DEEPL-EXISTING-KEY",
+                OpenAiApiKey = "OPENAI-EXISTING-KEY",
+                GeminiModel = "gemini-2.5-pro",
+                PreferredProvider = "Gemini",
+                OcrEngine = "RapidOcr",
+                VisionAiEnabled = true,
+                VisionPrivacyConsentAccepted = true,
+                VisionUsageCount = 7,
+                DailyVisionRequestLimit = 75,
+                LastSelectedProfileName = "Cyberpunk 2077"
+            };
+            service.Save(existing);
+
+            // Already-migrated profile files with empty API keys
+            var writeOpts = new JsonSerializerOptions { WriteIndented = true, PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
+            File.WriteAllText(
+                Path.Combine(profilesDir, "default.json"),
+                JsonSerializer.Serialize(new AppSettings { GeminiApiKey = "", DeepLApiKey = "", OpenAiApiKey = "" }, writeOpts));
+
+            // Running migration must NOT touch or wipe appsettings.json
+            service.MigrateLegacyProfileKeys(profilesDir);
+
+            var reloaded = service.Load();
+            Assert.Equal("AIzaSy-EXISTING-GEMINI-KEY", reloaded.GeminiApiKey);
+            Assert.Equal("DEEPL-EXISTING-KEY", reloaded.DeepLApiKey);
+            Assert.Equal("OPENAI-EXISTING-KEY", reloaded.OpenAiApiKey);
+            Assert.Equal("gemini-2.5-pro", reloaded.GeminiModel);
+            Assert.Equal("RapidOcr", reloaded.OcrEngine);
+            Assert.True(reloaded.VisionAiEnabled);
+            Assert.True(reloaded.VisionPrivacyConsentAccepted);
+            Assert.Equal(7, reloaded.VisionUsageCount);
+            Assert.Equal(75, reloaded.DailyVisionRequestLimit);
+            Assert.Equal("Cyberpunk 2077", reloaded.LastSelectedProfileName);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Save_DoesNotMutateCallerObject_AndRepeatedSavesPreservePlaintextKeys()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "VtSaveNoMutate-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string settingsPath = Path.Combine(tempDir, "appsettings.json");
+            var service = new AppSettingsService(settingsPath);
+
+            var liveSettings = new AppSettings
+            {
+                GeminiApiKey = "AIzaSy-LIVE-KEY-123",
+                DeepLApiKey = "DEEPL-LIVE-KEY-456",
+                OpenAiApiKey = "OPENAI-LIVE-KEY-789",
+                VisionPrivacyConsentAccepted = true,
+                VisionUsageCount = 3
+            };
+
+            // Save repeatedly with the same live instance
+            service.Save(liveSettings);
+            Assert.Equal("AIzaSy-LIVE-KEY-123", liveSettings.GeminiApiKey);
+            Assert.Equal("DEEPL-LIVE-KEY-456", liveSettings.DeepLApiKey);
+            Assert.Equal("OPENAI-LIVE-KEY-789", liveSettings.OpenAiApiKey);
+
+            liveSettings.VisionUsageCount = 4;
+            service.Save(liveSettings);
+            Assert.Equal("AIzaSy-LIVE-KEY-123", liveSettings.GeminiApiKey);
+            Assert.Equal("DEEPL-LIVE-KEY-456", liveSettings.DeepLApiKey);
+            Assert.Equal("OPENAI-LIVE-KEY-789", liveSettings.OpenAiApiKey);
+
+            // On disk, keys must be encrypted (no plaintext)
+            string diskJson = File.ReadAllText(settingsPath);
+            Assert.DoesNotContain("AIzaSy-LIVE-KEY-123", diskJson);
+            Assert.DoesNotContain("DEEPL-LIVE-KEY-456", diskJson);
+            Assert.DoesNotContain("OPENAI-LIVE-KEY-789", diskJson);
+
+            // Reloading decrypts exact original plaintext keys and updated metadata
+            var loaded = service.Load();
+            Assert.False(loaded.NeedsKeyReentry);
+            Assert.Equal("AIzaSy-LIVE-KEY-123", loaded.GeminiApiKey);
+            Assert.Equal("DEEPL-LIVE-KEY-456", loaded.DeepLApiKey);
+            Assert.Equal("OPENAI-LIVE-KEY-789", loaded.OpenAiApiKey);
+            Assert.True(loaded.VisionPrivacyConsentAccepted);
+            Assert.Equal(4, loaded.VisionUsageCount);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
 }

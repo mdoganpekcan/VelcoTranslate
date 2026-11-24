@@ -197,7 +197,7 @@ public class VisionPipelineIntegrationTests
             Assert.False(File.Exists(tempCachePath + ".tmp"));
 
             using var reloaded = new DiskCacheService(tempCachePath, TimeSpan.FromSeconds(30));
-            Assert.True(reloaded.TryGet($"img_dhash_{expectedHash1:X16}", out var persisted));
+            Assert.True(reloaded.TryGet($"img_dhash_en_tr_{expectedHash1:X16}", out var persisted));
             Assert.Equal("Tavernaya gel #1", persisted);
         }
         finally

@@ -200,14 +200,105 @@ public class CachingAndTranslationTests
             Assert.Equal("Görsel çeviri #2", rDistinct.TranslatedText);
             Assert.Equal(2, fake.CallCount);
 
-            // 5. FlushCache() persists img_dhash_<16-hex> to disk atomically
+            // 5. FlushCache() persists img_dhash_<src>_<tgt>_<16-hex> to disk atomically
             manager.FlushCache();
             Assert.True(File.Exists(tempPath));
             Assert.False(File.Exists(tempPath + ".tmp"));
 
             using var reloadedDiskCache = new DiskCacheService(tempPath, TimeSpan.FromSeconds(3));
-            Assert.True(reloadedDiskCache.TryGet($"img_dhash_{baseHash:X16}", out var persisted));
+            Assert.True(reloadedDiskCache.TryGet($"img_dhash_en_tr_{baseHash:X16}", out var persisted));
             Assert.Equal("Görsel çeviri #1", persisted);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+            if (File.Exists(tempPath + ".tmp")) File.Delete(tempPath + ".tmp");
+        }
+    }
+
+    [Fact]
+    public async Task TranslateImageAsync_VisualCache_IsolatesLanguagePairsAndFallsBackToSha256WhenHashIsZero()
+    {
+        string tempPath = Path.Combine(Path.GetTempPath(), $"velco_vhash_lang_{Guid.NewGuid():N}.json");
+        try
+        {
+            using var diskCache = new DiskCacheService(tempPath, TimeSpan.FromSeconds(3));
+            var manager = new TranslationManager(diskCache);
+            var gemini = manager.GeminiProvider;
+            gemini.ApiKey = "test-api-key";
+
+            var settingsField = typeof(GeminiTranslationProvider).GetField("_settings", BindingFlags.NonPublic | BindingFlags.Instance);
+            var settings = (AppSettings)settingsField!.GetValue(gemini)!;
+            settings.VisionPrivacyConsentAccepted = true;
+            settings.DailyVisionRequestLimit = 20;
+
+            int responseIndex = 0;
+            var fake = new FakeImageHandler();
+            fake.Handler = (req, ct) =>
+            {
+                int idx = Interlocked.Increment(ref responseIndex);
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        $"{{\"candidates\":[{{\"content\":{{\"parts\":[{{\"text\":\"VisionResult #{idx}\"}}]}}}}]}}",
+                        Encoding.UTF8, "application/json")
+                });
+            };
+
+            var httpClientField = typeof(GeminiTranslationProvider).GetField("_injectedHttpClient", BindingFlags.NonPublic | BindingFlags.Instance);
+            httpClientField!.SetValue(gemini, new HttpClient(fake));
+
+            ulong hash = 0xAABBCCDDEEFF0011UL;
+            ulong nearHash = hash ^ 0b0011UL; // Hamming distance 2
+            string imgA = Convert.ToBase64String(Encoding.UTF8.GetBytes("frame-lang-A"));
+            string imgB = Convert.ToBase64String(Encoding.UTF8.GetBytes("frame-lang-B"));
+
+            // 1. Same visualHash for different target languages must NOT collide (memory, ring buffer, or disk)
+            var enTr = await manager.TranslateImageAsync(imgA, "en", "tr", hash);
+            Assert.False(enTr.IsFromCache);
+            Assert.Equal("VisionResult #1", enTr.TranslatedText);
+
+            var enDe = await manager.TranslateImageAsync(imgA, "en", "de", hash);
+            Assert.False(enDe.IsFromCache);
+            Assert.Equal("VisionResult #2", enDe.TranslatedText);
+
+            // Near-shimmer hash for en->tr hits #1; for en->de hits #2
+            var enTrNear = await manager.TranslateImageAsync(imgB, "en", "tr", nearHash);
+            Assert.True(enTrNear.IsFromCache);
+            Assert.Equal("VisionResult #1", enTrNear.TranslatedText);
+
+            var enDeNear = await manager.TranslateImageAsync(imgB, "en", "de", nearHash);
+            Assert.True(enDeNear.IsFromCache);
+            Assert.Equal("VisionResult #2", enDeNear.TranslatedText);
+            Assert.Equal(2, fake.CallCount);
+
+            // 2. visualHash == 0UL must fall back to SHA-256 (distinct images must NOT collide even with 0UL)
+            var zeroA = await manager.TranslateImageAsync(imgA, "en", "tr", 0UL);
+            Assert.False(zeroA.IsFromCache);
+            Assert.Equal("VisionResult #3", zeroA.TranslatedText);
+
+            var zeroB = await manager.TranslateImageAsync(imgB, "en", "tr", 0UL);
+            Assert.False(zeroB.IsFromCache);
+            Assert.Equal("VisionResult #4", zeroB.TranslatedText);
+
+            // Same image with visualHash == 0UL hits SHA-256 cache for same language pair
+            var zeroACached = await manager.TranslateImageAsync(imgA, "en", "tr", 0UL);
+            Assert.True(zeroACached.IsFromCache);
+            Assert.Equal("VisionResult #3", zeroACached.TranslatedText);
+
+            // Same image with visualHash == 0UL but different language pair misses
+            var zeroAOtherLang = await manager.TranslateImageAsync(imgA, "en", "fr", 0UL);
+            Assert.False(zeroAOtherLang.IsFromCache);
+            Assert.Equal("VisionResult #5", zeroAOtherLang.TranslatedText);
+            Assert.Equal(5, fake.CallCount);
+
+            manager.FlushCache();
+            using var reloaded = new DiskCacheService(tempPath, TimeSpan.FromSeconds(3));
+            Assert.True(reloaded.TryGet($"img_dhash_en_tr_{hash:X16}", out var persistedTr));
+            Assert.Equal("VisionResult #1", persistedTr);
+            Assert.True(reloaded.TryGet($"img_dhash_en_de_{hash:X16}", out var persistedDe));
+            Assert.Equal("VisionResult #2", persistedDe);
+            Assert.False(reloaded.TryGet($"img_dhash_en_tr_{0UL:X16}", out _));
         }
         finally
         {

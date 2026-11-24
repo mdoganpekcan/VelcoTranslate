@@ -91,14 +91,30 @@ public class AppSettingsService
         PropertyNameCaseInsensitive = true
     };
 
+    private readonly string? _customSettingsFile;
+
+    private string EffectiveSettingsFile => _customSettingsFile ?? SettingsFile;
+    private string EffectiveAppDir => _customSettingsFile != null
+        ? (Path.GetDirectoryName(_customSettingsFile) ?? AppDir)
+        : AppDir;
+
+    public AppSettingsService(string? customSettingsFilePath = null)
+    {
+        if (!string.IsNullOrWhiteSpace(customSettingsFilePath))
+        {
+            _customSettingsFile = customSettingsFilePath;
+        }
+    }
+
     public AppSettings Load()
     {
         lock (_fileLock)
         {
-            if (!File.Exists(SettingsFile))
+            string settingsFile = EffectiveSettingsFile;
+            if (!File.Exists(settingsFile))
                 return new AppSettings();
 
-            string json = File.ReadAllText(SettingsFile);
+            string json = File.ReadAllText(settingsFile);
             if (string.IsNullOrWhiteSpace(json))
                 return new AppSettings();
 
@@ -134,23 +150,47 @@ public class AppSettingsService
 
         lock (_fileLock)
         {
-            if (!Directory.Exists(AppDir))
-                Directory.CreateDirectory(AppDir);
+            string appDir = EffectiveAppDir;
+            string settingsFile = EffectiveSettingsFile;
 
-            // Sağlayıcı bazında ayrı ayrı şifrele (hiçbir düz metin anahtar diske düşmez).
-            settings.GeminiApiKey = SecretProtector.Protect(settings.GeminiApiKey);
-            settings.DeepLApiKey = SecretProtector.Protect(settings.DeepLApiKey);
-            settings.OpenAiApiKey = SecretProtector.Protect(settings.OpenAiApiKey);
+            if (!Directory.Exists(appDir))
+                Directory.CreateDirectory(appDir);
 
-            string json = JsonSerializer.Serialize(settings, _jsonOptions);
-            string tmp = SettingsFile + ".tmp";
+            // Shallow copy so caller's in-memory settings object stays plaintext and is never mutated.
+            var persisted = new AppSettings
+            {
+                SchemaVersion = settings.SchemaVersion,
+                GeminiApiKey = SecretProtector.Protect(settings.GeminiApiKey),
+                GeminiModel = settings.GeminiModel,
+                DeepLApiKey = SecretProtector.Protect(settings.DeepLApiKey),
+                OpenAiApiKey = SecretProtector.Protect(settings.OpenAiApiKey),
+                OpenAiBaseUrl = settings.OpenAiBaseUrl,
+                OpenAiModel = settings.OpenAiModel,
+                PreferredProvider = settings.PreferredProvider,
+                VisionHotkeyModifiers = settings.VisionHotkeyModifiers,
+                VisionHotkeyVk = settings.VisionHotkeyVk,
+                VisionPrivacyConsentAccepted = settings.VisionPrivacyConsentAccepted,
+                DailyVisionRequestLimit = settings.DailyVisionRequestLimit,
+                VisionUsageDate = settings.VisionUsageDate,
+                VisionUsageCount = settings.VisionUsageCount,
+                VisionAiEnabled = settings.VisionAiEnabled,
+                OcrEngine = settings.OcrEngine,
+                HardwareDevice = settings.HardwareDevice,
+                PreprocessPreset = settings.PreprocessPreset,
+                LastSelectedProfileName = settings.LastSelectedProfileName,
+                EnableTextStabilization = settings.EnableTextStabilization,
+                ForceWinRtOcr = settings.ForceWinRtOcr
+            };
+
+            string json = JsonSerializer.Serialize(persisted, _jsonOptions);
+            string tmp = settingsFile + ".tmp";
             File.WriteAllText(tmp, json);
 
             // Doğrula: geçici dosyayı tekrar okuyup çözebiliyor muyuz?
             string verifyJson = File.ReadAllText(tmp);
             _ = JsonSerializer.Deserialize<AppSettings>(verifyJson, _jsonOptions);
 
-            File.Move(tmp, SettingsFile, overwrite: true);
+            File.Move(tmp, settingsFile, overwrite: true);
             // Hiçbir .bak bırakma.
         }
     }
@@ -174,12 +214,16 @@ public class AppSettingsService
             return;
 
         var profileFiles = Directory.GetFiles(profilesDir, "*.json");
+        string settingsFileName = Path.GetFileName(EffectiveSettingsFile);
 
         string? firstGemini = null, firstDeepL = null, firstOpenAi = null;
         var noticeParts = new System.Collections.Generic.List<string>();
 
         foreach (string file in profileFiles)
         {
+            if (Path.GetFileName(file).Equals(settingsFileName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
             try
             {
                 string json = File.ReadAllText(file);
@@ -219,20 +263,29 @@ public class AppSettingsService
             }
         }
 
-        var merged = new AppSettings
-        {
-            SchemaVersion = 2,
-            GeminiApiKey = firstGemini ?? string.Empty,
-            DeepLApiKey = firstDeepL ?? string.Empty,
-            OpenAiApiKey = firstOpenAi ?? string.Empty,
-            MigrationNotice = string.Join(" ", noticeParts)
-        };
+        // No legacy plaintext keys found in any profile file -> do NOT touch or overwrite appsettings.json.
+        if (firstGemini == null && firstDeepL == null && firstOpenAi == null)
+            return;
+
+        var merged = Load();
+        merged.SchemaVersion = 2;
+        if (string.IsNullOrEmpty(merged.GeminiApiKey) && !string.IsNullOrEmpty(firstGemini))
+            merged.GeminiApiKey = firstGemini;
+        if (string.IsNullOrEmpty(merged.DeepLApiKey) && !string.IsNullOrEmpty(firstDeepL))
+            merged.DeepLApiKey = firstDeepL;
+        if (string.IsNullOrEmpty(merged.OpenAiApiKey) && !string.IsNullOrEmpty(firstOpenAi))
+            merged.OpenAiApiKey = firstOpenAi;
+        if (noticeParts.Count > 0)
+            merged.MigrationNotice = string.Join(" ", noticeParts);
 
         Save(merged);
 
         // Tüm profil dosyalarından anahtarları temizle (düz metin kalmasın).
         foreach (string file in profileFiles)
         {
+            if (Path.GetFileName(file).Equals(settingsFileName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
             try
             {
                 string json = File.ReadAllText(file);

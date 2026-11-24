@@ -43,4 +43,11 @@ public class OcrQualityScorerEdgeTests
         Assert.False(OcrQualityScorer.IsGibberish(cleaned));
         Assert.Contains("Stay focused", cleaned);
     }
+
+    [Fact]
+    public void IsGibberish_HeavilyGarbledRetroOcrLine_ReturnsTrue()
+    {
+        const string garbledRetro = "is tr— in the \"Nat er— Tr—eatrrier-tt c: vc: art IlK2 the hell is qira herse?!";
+        Assert.True(OcrQualityScorer.IsGibberish(garbledRetro));
+    }
 }
