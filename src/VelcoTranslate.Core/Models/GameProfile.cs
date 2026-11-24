@@ -50,6 +50,16 @@ public enum SubtitlePlacement
     Fixed = 3
 }
 
+/// <summary>
+/// Controls how Gemini Multimodal Vision AI is executed in the capture pipeline.
+/// </summary>
+public enum VisionExecutionMode
+{
+    Off = 0,
+    SmartHybrid = 1,
+    ForceRetroVision = 2
+}
+
 public static class RoiPresetBounds
 {
     /// <summary>
@@ -95,10 +105,48 @@ public class GameProfile
     public bool DetectYellowSubtitles { get; set; } = true;
     public int StabilityDebounceMs { get; set; } = 130;
 
+    private VisionExecutionMode _visionMode = VisionExecutionMode.Off;
+
     /// <summary>
-    /// Klasik OCR yerine ekrandaki görseli doğrudan Gemini Multimodal Vision API'ye gönderen hibrit mod.
+    /// Vision AI execution strategy (Off, SmartHybrid, ForceRetroVision).
     /// </summary>
-    public bool VisionAiEnabled { get; set; } = false;
+    public VisionExecutionMode VisionMode
+    {
+        get => _visionMode;
+        set => _visionMode = value;
+    }
+
+    /// <summary>
+    /// Minimum quiet duration (ms) with no significant pixel changes before dispatching a Vision frame.
+    /// </summary>
+    public int VisionQuietDebounceMs { get; set; } = 250;
+
+    /// <summary>
+    /// Minimum cooldown (ms) between consecutive Vision AI dispatches to protect API quota.
+    /// </summary>
+    public int VisionCooldownMs { get; set; } = 1200;
+
+    /// <summary>
+    /// Backward-compatible toggle synced with <see cref="VisionMode"/> (!= <see cref="VisionExecutionMode.Off"/>).
+    /// </summary>
+    public bool VisionAiEnabled
+    {
+        get => _visionMode != VisionExecutionMode.Off;
+        set
+        {
+            if (value)
+            {
+                if (_visionMode == VisionExecutionMode.Off)
+                {
+                    _visionMode = VisionExecutionMode.SmartHybrid;
+                }
+            }
+            else
+            {
+                _visionMode = VisionExecutionMode.Off;
+            }
+        }
+    }
 
     /// <summary>
     /// Preset-scoped image preprocessing preset applied before OCR.

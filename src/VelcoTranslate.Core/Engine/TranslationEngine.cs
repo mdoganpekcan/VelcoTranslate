@@ -47,6 +47,7 @@ public class TranslationEngine : IDisposable
     private bool _hasActiveTranslation;
     private long _minDisplayEndTimestamp;
     private long _lastOcrTimestamp;
+    private int _consecutiveEmptyOcr;
     private SubtitleRegion? _lastEmittedEffectiveRegion;
     private OcrBounds? _pendingCandidateBounds;
     private OcrBounds? _lastOcrBounds;
@@ -55,6 +56,20 @@ public class TranslationEngine : IDisposable
     private long _candidateTimestamp;
     private long _activeTranslationStartTimestamp;
     private readonly object _lock = new();
+
+    // Smart Hybrid Vision AI & Quota Protection state
+    private long _lastPixelChangeTimestamp;
+    private long _lastVisionDispatchTimestamp;
+    private bool _hasPendingVisionChange;
+    private long _lastVisionFailureWarnTimestamp;
+    private const double VisionWarningRateLimitMs = 10_000.0;
+
+    public enum FrameProcessOutcome
+    {
+        Skipped = 0,
+        OcrQueued = 1,
+        VisionQueued = 2
+    }
 
     // Self-OCR Loop guard (Kendi Çevirisini Görmeme Kuralı):
     // When running in desktop mode (no target window), the overlay's own translated text
@@ -147,6 +162,11 @@ public class TranslationEngine : IDisposable
             _hasActiveTranslation = false;
             _minDisplayEndTimestamp = 0;
             _lastOcrTimestamp = 0;
+            _consecutiveEmptyOcr = 0;
+            _lastPixelChangeTimestamp = 0;
+            _lastVisionDispatchTimestamp = 0;
+            _hasPendingVisionChange = false;
+            Interlocked.Exchange(ref _lastVisionFailureWarnTimestamp, 0);
             _lastEmittedEffectiveRegion = null;
             _pendingCandidateBounds = null;
             _lastOcrBounds = null;
@@ -245,7 +265,7 @@ public class TranslationEngine : IDisposable
         }
         catch { }
 
-        int consecutiveEmptyOcr = 0;
+        _consecutiveEmptyOcr = 0;
 
         Log.Info("CAPTURE", "OCR capture loop started");
 
@@ -320,7 +340,7 @@ public class TranslationEngine : IDisposable
                     else if (now >= _minDisplayEndTimestamp)
                     {
                         double postTimeoutSeconds = (double)(now - _minDisplayEndTimestamp) / Stopwatch.Frequency;
-                        if (consecutiveEmptyOcr >= 2 || postTimeoutSeconds >= 1.5)
+                        if (_consecutiveEmptyOcr >= 2 || postTimeoutSeconds >= 1.5)
                         {
                             _hasActiveTranslation = false;
                             _activeTranslationStartTimestamp = 0;
@@ -352,207 +372,8 @@ public class TranslationEngine : IDisposable
                     continue;
                 }
 
-                // 4. Threshold & Luminance Filtering (~1 ms)
-                int pixelCount = width * height;
-                if (_maskBuffer.Length != pixelCount)
-                {
-                    _maskBuffer = new byte[pixelCount];
-                }
-
-                LuminanceFilter.ApplyThresholdBgra32(
-                    bgra,
-                    _maskBuffer,
-                    CurrentProfile.LuminanceThreshold,
-                    CurrentProfile.DetectYellowSubtitles
-                );
-
-                // 5. Frame Diff Check + Periodic OCR Heartbeat (~200 ms)
-                bool hasSignificantChange = _diffDetector.HasSignificantChange(_maskBuffer);
-                bool shouldRunHeartbeat = false;
-
-                // Vision AI Modu: Ekran değiştiğinde klasik OCR yerine doğrudan görseli kodlayıp kuyruğa yazar.
-                if (CurrentProfile.VisionAiEnabled)
-                {
-                    if (hasSignificantChange)
-                    {
-                        string base64 = ImageEncoder.ToJpegBase64(bgra, width, height, quality: 75);
-                        if (!string.IsNullOrEmpty(base64))
-                        {
-                            _translationChannel.Writer.TryWrite(new OcrJobPayload(string.Empty, null, effectiveRegion, base64));
-                            Log.Debug("CHANNEL", "Vision AI frame queued for multimodal translation");
-                        }
-                    }
-                    await Task.Delay(LoopDelayMs, ct);
-                    continue;
-                }
-
-                if (CurrentProfile.EnableTextStabilization && hasSignificantChange)
-                {
-                    _debouncer.OnPixelChanged(DateTimeOffset.UtcNow);
-                }
-
-                if (!hasSignificantChange)
-                {
-                    double msSinceLastOcr = _lastOcrTimestamp == 0
-                        ? double.MaxValue
-                        : (double)(now - _lastOcrTimestamp) / Stopwatch.Frequency * 1000.0;
-
-                    if (msSinceLastOcr >= OcrHeartbeatIntervalMs &&
-                        (_hasActiveTranslation || HasActiveMaskPixels(_maskBuffer)))
-                    {
-                        shouldRunHeartbeat = true;
-                    }
-                }
-
-                // If neither frame change nor heartbeat trigger, rest briefly (16 ms)
-                if (!hasSignificantChange && !shouldRunHeartbeat)
-                {
-                    await Task.Delay(LoopDelayMs, ct);
-                    continue;
-                }
-
-                // 6. Run WinRT OCR (~12-20 ms) with exact word bounding box & 1500ms anti-freeze watchdog
-                _lastOcrTimestamp = Stopwatch.GetTimestamp();
-                var swOcr = Stopwatch.StartNew();
-                OcrRecognitionResult ocrResult;
-                using (var ocrCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
-                {
-                    ocrCts.CancelAfter(OcrTimeoutMs);
-                    try
-                    {
-                        ocrResult = await _ocrEngine.RecognizeWithBoundsFromBgra32Async(bgra, width, height, ocrCts.Token);
-                    }
-                    catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                    {
-                        Debug.WriteLine($"[VelcoTranslate] OCR watchdog timeout ({OcrTimeoutMs}ms) — recovering loop.");
-                        ConsecutiveErrors++;
-                        if (ConsecutiveErrors >= 10)
-                        {
-                            _diffDetector.Reset();
-                            ConsecutiveErrors = 0;
-                        }
-                        await Task.Delay(LoopDelayMs, ct);
-                        continue;
-                    }
-                }
-                swOcr.Stop();
-                ConsecutiveErrors = 0;
-
-                string dialogueOnly = OcrNoiseFilter.CleanDialogueLines(ocrResult.Text);
-                string cleaned = TextStabilityDebouncer.CleanOcrText(dialogueOnly);
-
-                // STAGE 3 — Per-profile OCR typo correction, applied BEFORE TextStabilityDebouncer (per pipeline diagram)
-                cleaned = PostOcrCorrectionDictionary.Apply(cleaned, CurrentProfile.OcrTypoCorrections);
-
-                Log.Debug("OCR", $"Cleaned text: '{cleaned}'");
-
-                if (string.IsNullOrWhiteSpace(cleaned) || cleaned.Length < 2)
-                {
-                    consecutiveEmptyOcr++;
-
-                    if (CurrentProfile.EnableTextStabilization)
-                    {
-                        _debouncer.OnEmptyFrame();
-                        // Boş kareda da sessizlik/tavan kontrolüyle bekleyen emit'i sonuçlandır.
-                        string? quietEmit = _debouncer.TryEmitIfQuietOrMaxWait();
-                        if (quietEmit != null)
-                        {
-                            _lastEmittedText = quietEmit;
-                            _translationChannel.Writer.TryWrite(new OcrJobPayload(quietEmit, ocrResult.Bounds, effectiveRegion));
-                            Log.Debug("CHANNEL", $"Job queued (debouncer empty-frame quiet): {quietEmit}");
-                        }
-                    }
-
-                    await Task.Delay(LoopDelayMs, ct);
-                    continue;
-                }
-
-                // Gibberish Gate: never translate or display garbled OCR like "ancigish abot me2"
-                if (OcrQualityScorer.IsGibberish(cleaned))
-                {
-                    Log.Debug("OCR_NOISE", $"Gibberish discarded: {cleaned}");
-                    await Task.Delay(LoopDelayMs, ct);
-                    continue;
-                }
-
-                // Self-OCR Loop guard (all modes): drop text that is >= 0.80 similar
-                // to a recently emitted translation — prevents overlay text from being re-OCR'd
-                // and re-translated endlessly.
-                // Türkçe kalkanı: Kaynak dil İngilizce iken OCR metni Türkçe'ye özgü
-                // karakterler içeriyorsa kendi altyazı sızıntımız olduğu için reddedilir.
-                if (IsSelfOcrCandidate(cleaned) || (CurrentProfile.SourceLanguage == "en" && IsTurkishOverlayLeak(cleaned)))
-                {
-                    if (IsTurkishOverlayLeak(cleaned))
-                    {
-                        Log.Warn("SELF_OCR", $"Detected Turkish overlay leak in OCR: '{cleaned}' — rejected!");
-                    }
-                    else
-                    {
-                        Log.Debug("OCR_NOISE", $"Self-OCR candidate discarded: {cleaned}");
-                    }
-                    await Task.Delay(LoopDelayMs, ct);
-                    continue;
-                }
-
-                consecutiveEmptyOcr = 0;
-
-                if (CurrentProfile.EnableTextStabilization)
-                {
-                    // Piksel-sessir debouncer akışı (v5.5 Dalga 2A):
-                    //   - Boş kare -> OnEmptyFrame (zaten üstte işlendi, cleaned boşsa devam etmez)
-                    //   - OCR sonucu -> OnOcrResult (null dönerse henüz emit yok)
-                    //   - Değişmeyen/boş kare -> TryEmitIfQuietOrMaxWait (piksel sessizliği veya 300ms tavan)
-                    string? emitted = _debouncer.OnOcrResult(cleaned, CurrentProfile.GlossaryTerms);
-                    if (emitted != null)
-                    {
-                        _lastEmittedText = emitted;
-                        _translationChannel.Writer.TryWrite(new OcrJobPayload(emitted, ocrResult.Bounds, effectiveRegion));
-                        Log.Debug("CHANNEL", $"Job queued (debouncer emit): {emitted}");
-                    }
-                    else
-                    {
-                        // Henüz emit yoksa, sessizlik/tavan kontrolü yap (45ms piksel sessiz veya 300ms tavan).
-                        string? quietEmit = _debouncer.TryEmitIfQuietOrMaxWait();
-                        if (quietEmit != null)
-                        {
-                            _lastEmittedText = quietEmit;
-                            _translationChannel.Writer.TryWrite(new OcrJobPayload(quietEmit, ocrResult.Bounds, effectiveRegion));
-                            Log.Debug("CHANNEL", $"Job queued (debouncer quiet/max-wait): {quietEmit}");
-                        }
-                    }
-
-                    await Task.Delay(LoopDelayMs, ct);
-                    continue;
-                }
-
-                // Eski v4.1 davranışı (rollback anahtarı: EnableTextStabilization == false).
-                // If identical to what we already emitted, extend display time and continue
-                if (string.Equals(cleaned, _lastEmittedText, StringComparison.OrdinalIgnoreCase))
-                {
-                    ExtendDisplayDuration(cleaned);
-                    await Task.Delay(LoopDelayMs, ct);
-                    continue;
-                }
-
-                // Determine if sentence is complete or typewriter fragment
-                bool isCompleteSentence = IsCompleteSentence(cleaned);
-
-                if (isCompleteSentence)
-                {
-                    // Complete sentence or in database -> write to channel immediately without delay!
-                    _pendingCandidate = null;
-                    _pendingCandidateBounds = null;
-                    _lastEmittedText = cleaned;
-                    _translationChannel.Writer.TryWrite(new OcrJobPayload(cleaned, ocrResult.Bounds, effectiveRegion));
-                }
-                else
-                {
-                    // Short fragment (typewriter in progress) -> buffer candidate
-                    _pendingCandidate = cleaned;
-                    _pendingCandidateBounds = ocrResult.Bounds;
-                    _candidateTimestamp = Stopwatch.GetTimestamp();
-                }
-
+                // 4-6. Luminance filter, diff, Smart Hybrid Vision / OCR pipeline
+                await ProcessCapturedFrameAsync(bgra, width, height, effectiveRegion, now, ct);
                 await Task.Delay(LoopDelayMs, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -570,6 +391,318 @@ public class TranslationEngine : IDisposable
                 }
                 try { await Task.Delay(100, ct); } catch (OperationCanceledException) { break; }
             }
+        }
+    }
+
+    /// <summary>
+    /// Evaluates whether a Vision AI frame may be dispatched under all quota-protection guards:
+    /// (a) active mask pixels present (never send blank frames),
+    /// (b) frame has been quiet (no significant pixel change) for at least VisionQuietDebounceMs,
+    /// (c) at least VisionCooldownMs elapsed since last Vision dispatch (and frame changed since then).
+    /// </summary>
+    public bool CanDispatchVisionFrame(long nowTimestamp, bool hasActiveMask)
+    {
+        if (!hasActiveMask) return false;
+        if (!_hasPendingVisionChange || _lastPixelChangeTimestamp == 0) return false;
+
+        int quietDebounceMs = Math.Max(0, CurrentProfile.VisionQuietDebounceMs);
+        double quietMs = (double)(nowTimestamp - _lastPixelChangeTimestamp) / Stopwatch.Frequency * 1000.0;
+        if (quietMs < quietDebounceMs) return false;
+
+        if (_lastVisionDispatchTimestamp != 0)
+        {
+            int cooldownMs = Math.Max(0, CurrentProfile.VisionCooldownMs);
+            double sinceLastVisionMs = (double)(nowTimestamp - _lastVisionDispatchTimestamp) / Stopwatch.Frequency * 1000.0;
+            if (sinceLastVisionMs < cooldownMs) return false;
+        }
+
+        return true;
+    }
+
+    private bool TryQueueVisionFrame(
+        byte[] bgra,
+        int width,
+        int height,
+        SubtitleRegion effectiveRegion,
+        long nowTimestamp,
+        bool hasActiveMask)
+    {
+        if (!CanDispatchVisionFrame(nowTimestamp, hasActiveMask))
+            return false;
+
+        try
+        {
+            string base64 = ImageEncoder.ToJpegBase64(bgra, width, height, quality: 75);
+            if (string.IsNullOrEmpty(base64))
+                return false;
+
+            _lastVisionDispatchTimestamp = nowTimestamp;
+            _hasPendingVisionChange = false;
+            _translationChannel.Writer.TryWrite(new OcrJobPayload(string.Empty, null, effectiveRegion, base64));
+            Log.Debug("CHANNEL", "Vision AI frame queued for multimodal translation");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            LogRateLimitedVisionWarning($"Vision frame encoding failed: {ex.Message}", nowTimestamp);
+            return false;
+        }
+    }
+
+    private void LogRateLimitedVisionWarning(string message, long? nowTimestamp = null)
+    {
+        long now = nowTimestamp ?? Stopwatch.GetTimestamp();
+        long prev = Interlocked.Read(ref _lastVisionFailureWarnTimestamp);
+        if (prev != 0)
+        {
+            double elapsedMs = (double)(now - prev) / Stopwatch.Frequency * 1000.0;
+            if (elapsedMs < VisionWarningRateLimitMs)
+                return;
+        }
+
+        if (Interlocked.CompareExchange(ref _lastVisionFailureWarnTimestamp, now, prev) == prev)
+        {
+            Log.Warn("VISION", message);
+        }
+    }
+
+    /// <summary>
+    /// Processes a single captured BGRA frame through luminance masking, frame diffing,
+    /// Smart Hybrid / ForceRetroVision quota guards, and local OCR.
+    /// Uses ValueTask to avoid any heap allocations on the synchronous idle hot path.
+    /// </summary>
+    public async ValueTask<FrameProcessOutcome> ProcessCapturedFrameAsync(
+        byte[] bgra,
+        int width,
+        int height,
+        SubtitleRegion effectiveRegion,
+        long now,
+        CancellationToken ct)
+    {
+        // 4. Threshold & Luminance Filtering (~1 ms)
+        int pixelCount = width * height;
+        if (_maskBuffer.Length != pixelCount)
+        {
+            _maskBuffer = new byte[pixelCount];
+        }
+
+        LuminanceFilter.ApplyThresholdBgra32(
+            bgra,
+            _maskBuffer,
+            CurrentProfile.LuminanceThreshold,
+            CurrentProfile.DetectYellowSubtitles
+        );
+
+        // 5. Frame Diff Check + Periodic OCR Heartbeat (~200 ms)
+        bool hasSignificantChange = _diffDetector.HasSignificantChange(_maskBuffer);
+        VisionExecutionMode visionMode = CurrentProfile.VisionMode;
+
+        bool hasActiveMask = false;
+        if (visionMode != VisionExecutionMode.Off)
+        {
+            hasActiveMask = HasActiveMaskPixels(_maskBuffer);
+            if (hasSignificantChange)
+            {
+                _lastPixelChangeTimestamp = now;
+                _hasPendingVisionChange = hasActiveMask;
+            }
+            else if (!hasActiveMask)
+            {
+                _hasPendingVisionChange = false;
+            }
+        }
+
+        // ForceRetroVision: bypass local OCR, strictly enforce quiet debounce, cooldown, and active-mask guard.
+        if (visionMode == VisionExecutionMode.ForceRetroVision)
+        {
+            return TryQueueVisionFrame(bgra, width, height, effectiveRegion, now, hasActiveMask)
+                ? FrameProcessOutcome.VisionQueued
+                : FrameProcessOutcome.Skipped;
+        }
+
+        if (CurrentProfile.EnableTextStabilization && hasSignificantChange)
+        {
+            _debouncer.OnPixelChanged(DateTimeOffset.UtcNow);
+        }
+
+        bool shouldRunHeartbeat = false;
+        if (!hasSignificantChange)
+        {
+            double msSinceLastOcr = _lastOcrTimestamp == 0
+                ? double.MaxValue
+                : (double)(now - _lastOcrTimestamp) / Stopwatch.Frequency * 1000.0;
+
+            if (msSinceLastOcr >= OcrHeartbeatIntervalMs &&
+                (_hasActiveTranslation || (visionMode != VisionExecutionMode.Off ? hasActiveMask : HasActiveMaskPixels(_maskBuffer))))
+            {
+                shouldRunHeartbeat = true;
+            }
+        }
+
+        bool smartHybridVisionReady = visionMode == VisionExecutionMode.SmartHybrid
+            && CanDispatchVisionFrame(now, hasActiveMask);
+
+        // If neither frame change, heartbeat, nor settled SmartHybrid Vision check, return immediately (zero allocations)
+        if (!hasSignificantChange && !shouldRunHeartbeat && !smartHybridVisionReady)
+        {
+            return FrameProcessOutcome.Skipped;
+        }
+
+        // 6. Run local OCR (~12-20 ms) with exact word bounding box & 1500ms anti-freeze watchdog
+        _lastOcrTimestamp = now;
+        OcrRecognitionResult ocrResult;
+        using (var ocrCts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            ocrCts.CancelAfter(OcrTimeoutMs);
+            try
+            {
+                ocrResult = await _ocrEngine.RecognizeWithBoundsFromBgra32Async(bgra, width, height, ocrCts.Token);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                Debug.WriteLine($"[VelcoTranslate] OCR watchdog timeout ({OcrTimeoutMs}ms) — recovering loop.");
+                ConsecutiveErrors++;
+                if (ConsecutiveErrors >= 10)
+                {
+                    _diffDetector.Reset();
+                    ConsecutiveErrors = 0;
+                }
+                return FrameProcessOutcome.Skipped;
+            }
+        }
+        ConsecutiveErrors = 0;
+
+        string dialogueOnly = OcrNoiseFilter.CleanDialogueLines(ocrResult.Text);
+        string cleaned = TextStabilityDebouncer.CleanOcrText(dialogueOnly);
+
+        // STAGE 3 — Per-profile OCR typo correction, applied BEFORE TextStabilityDebouncer (per pipeline diagram)
+        cleaned = PostOcrCorrectionDictionary.Apply(cleaned, CurrentProfile.OcrTypoCorrections);
+
+        Log.Debug("OCR", $"Cleaned text: '{cleaned}'");
+
+        if (string.IsNullOrWhiteSpace(cleaned) || cleaned.Length < 2)
+        {
+            _consecutiveEmptyOcr++;
+
+            if (CurrentProfile.EnableTextStabilization)
+            {
+                _debouncer.OnEmptyFrame();
+                // Boş karede de sessizlik/tavan kontrolüyle bekleyen emit'i sonuçlandır.
+                string? quietEmit = _debouncer.TryEmitIfQuietOrMaxWait();
+                if (quietEmit != null)
+                {
+                    _lastEmittedText = quietEmit;
+                    _translationChannel.Writer.TryWrite(new OcrJobPayload(quietEmit, ocrResult.Bounds, effectiveRegion));
+                    Log.Debug("CHANNEL", $"Job queued (debouncer empty-frame quiet): {quietEmit}");
+                    return FrameProcessOutcome.OcrQueued;
+                }
+            }
+
+            // SmartHybrid escalation: settled frame has active mask pixels, but local OCR produced empty/whitespace text
+            if (visionMode == VisionExecutionMode.SmartHybrid &&
+                TryQueueVisionFrame(bgra, width, height, effectiveRegion, now, hasActiveMask))
+            {
+                return FrameProcessOutcome.VisionQueued;
+            }
+
+            return FrameProcessOutcome.Skipped;
+        }
+
+        // Gibberish Gate: never translate or display garbled OCR like "ancigish abot me2"
+        if (OcrQualityScorer.IsGibberish(cleaned))
+        {
+            Log.Debug("OCR_NOISE", $"Gibberish discarded: {cleaned}");
+
+            // SmartHybrid escalation: settled frame has active mask pixels, but local OCR produced gibberish
+            if (visionMode == VisionExecutionMode.SmartHybrid &&
+                TryQueueVisionFrame(bgra, width, height, effectiveRegion, now, hasActiveMask))
+            {
+                return FrameProcessOutcome.VisionQueued;
+            }
+
+            return FrameProcessOutcome.Skipped;
+        }
+
+        // Self-OCR Loop guard (all modes): drop text that is >= 0.80 similar
+        // to a recently emitted translation — prevents overlay text from being re-OCR'd
+        // and re-translated endlessly.
+        // Türkçe kalkanı: Kaynak dil İngilizce iken OCR metni Türkçe'ye özgü
+        // karakterler içeriyorsa kendi altyazı sızıntımız olduğu için reddedilir.
+        if (IsSelfOcrCandidate(cleaned) || (CurrentProfile.SourceLanguage == "en" && IsTurkishOverlayLeak(cleaned)))
+        {
+            if (IsTurkishOverlayLeak(cleaned))
+            {
+                Log.Warn("SELF_OCR", $"Detected Turkish overlay leak in OCR: '{cleaned}' — rejected!");
+            }
+            else
+            {
+                Log.Debug("OCR_NOISE", $"Self-OCR candidate discarded: {cleaned}");
+            }
+            _hasPendingVisionChange = false;
+            return FrameProcessOutcome.Skipped;
+        }
+
+        _consecutiveEmptyOcr = 0;
+        // Local OCR succeeded with clean text -> clear pending Vision escalation for this frame
+        _hasPendingVisionChange = false;
+
+        if (CurrentProfile.EnableTextStabilization)
+        {
+            // Piksel-sessiz debouncer akışı (v5.5 Dalga 2A):
+            //   - Boş kare -> OnEmptyFrame (zaten üstte işlendi, cleaned boşsa devam etmez)
+            //   - OCR sonucu -> OnOcrResult (null dönerse henüz emit yok)
+            //   - Değişmeyen/boş kare -> TryEmitIfQuietOrMaxWait (piksel sessizliği veya 300ms tavan)
+            string? emitted = _debouncer.OnOcrResult(cleaned, CurrentProfile.GlossaryTerms);
+            if (emitted != null)
+            {
+                _lastEmittedText = emitted;
+                _translationChannel.Writer.TryWrite(new OcrJobPayload(emitted, ocrResult.Bounds, effectiveRegion));
+                Log.Debug("CHANNEL", $"Job queued (debouncer emit): {emitted}");
+                return FrameProcessOutcome.OcrQueued;
+            }
+            else
+            {
+                // Henüz emit yoksa, sessizlik/tavan kontrolü yap (45ms piksel sessiz veya 300ms tavan).
+                string? quietEmit = _debouncer.TryEmitIfQuietOrMaxWait();
+                if (quietEmit != null)
+                {
+                    _lastEmittedText = quietEmit;
+                    _translationChannel.Writer.TryWrite(new OcrJobPayload(quietEmit, ocrResult.Bounds, effectiveRegion));
+                    Log.Debug("CHANNEL", $"Job queued (debouncer quiet/max-wait): {quietEmit}");
+                    return FrameProcessOutcome.OcrQueued;
+                }
+            }
+
+            return FrameProcessOutcome.Skipped;
+        }
+
+        // Eski v4.1 davranışı (rollback anahtarı: EnableTextStabilization == false).
+        // If identical to what we already emitted, extend display time and continue
+        if (string.Equals(cleaned, _lastEmittedText, StringComparison.OrdinalIgnoreCase))
+        {
+            ExtendDisplayDuration(cleaned);
+            return FrameProcessOutcome.Skipped;
+        }
+
+        // Determine if sentence is complete or typewriter fragment
+        bool isCompleteSentence = IsCompleteSentence(cleaned);
+
+        if (isCompleteSentence)
+        {
+            // Complete sentence or in database -> write to channel immediately without delay!
+            _pendingCandidate = null;
+            _pendingCandidateBounds = null;
+            _lastEmittedText = cleaned;
+            _translationChannel.Writer.TryWrite(new OcrJobPayload(cleaned, ocrResult.Bounds, effectiveRegion));
+            return FrameProcessOutcome.OcrQueued;
+        }
+        else
+        {
+            // Short fragment (typewriter in progress) -> buffer candidate
+            _pendingCandidate = cleaned;
+            _pendingCandidateBounds = ocrResult.Bounds;
+            _candidateTimestamp = Stopwatch.GetTimestamp();
+            return FrameProcessOutcome.Skipped;
         }
     }
 
@@ -656,8 +789,14 @@ public class TranslationEngine : IDisposable
                     }
                     else if (!result.IsSuccess)
                     {
-                        string jobDesc = string.IsNullOrWhiteSpace(job.Text) ? "Vision frame" : $"'{job.Text}'";
-                        Log.Warn("TRANSLATE", $"Translation failed ({jobDesc}) [{result.ProviderName}]: {result.ErrorMessage}");
+                        if (!string.IsNullOrEmpty(job.Base64Image))
+                        {
+                            LogRateLimitedVisionWarning($"Vision translation failed [{result.ProviderName}]: {result.ErrorMessage}");
+                        }
+                        else
+                        {
+                            Log.Warn("TRANSLATE", $"Translation failed ('{job.Text}') [{result.ProviderName}]: {result.ErrorMessage}");
+                        }
                     }
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -666,11 +805,25 @@ public class TranslationEngine : IDisposable
                 }
                 catch (OperationCanceledException)
                 {
-                    Log.Warn("TIMEOUT", $"Translation watchdog expired (2500ms) for: '{job.Text}'");
+                    if (!string.IsNullOrEmpty(job.Base64Image))
+                    {
+                        LogRateLimitedVisionWarning("Vision translation watchdog expired (7000ms).");
+                    }
+                    else
+                    {
+                        Log.Warn("TIMEOUT", $"Translation watchdog expired (2500ms) for: '{job.Text}'");
+                    }
                 }
                 catch (Exception ex)
                 {
-                    Log.Error("TRANSLATE", ex.Message);
+                    if (!string.IsNullOrEmpty(job.Base64Image))
+                    {
+                        LogRateLimitedVisionWarning($"Vision translation error: {ex.Message}");
+                    }
+                    else
+                    {
+                        Log.Error("TRANSLATE", ex.Message);
+                    }
                 }
             }
         }
@@ -788,8 +941,8 @@ public class TranslationEngine : IDisposable
         var bgra = _captureService.CaptureRegionBgra(customRegion, out int width, out int height);
         if (bgra == null || width <= 0 || height <= 0) return null;
 
-        // Vision AI modu: ekrandaki görseli doğrudan multimodal çeviriye götürür, klasik OCR atlanır.
-        if (CurrentProfile.VisionAiEnabled)
+        // Vision AI mode: send captured region directly to multimodal translation when Vision is active.
+        if (CurrentProfile.VisionMode != VisionExecutionMode.Off)
         {
             string base64 = ImageEncoder.ToJpegBase64(bgra, width, height, quality: 75);
             if (string.IsNullOrEmpty(base64)) return null;

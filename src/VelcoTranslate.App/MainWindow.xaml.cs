@@ -340,6 +340,7 @@ public partial class MainWindow : Window
 
                     if (TxtLastOriginal != null) TxtLastOriginal.Text = orig;
                     if (TxtLastTranslated != null) TxtLastTranslated.Text = trans;
+                    UpdateVisionQuotaBadge();
 
                     var item = new TranslationItemViewModel(orig, trans);
                     if (_logItems.Count > 200) _logItems.RemoveAt(0);
@@ -498,11 +499,15 @@ public partial class MainWindow : Window
                     _engine.CurrentProfile.PreprocessPreset = appSettings.PreprocessPreset;
                 }
 
-                _engine.CurrentProfile.VisionAiEnabled = appSettings.VisionAiEnabled;
-                if (ChkVisionAiMode != null && !_isUpdatingUi)
+                if (_engine.CurrentProfile.VisionMode == VisionExecutionMode.Off && appSettings.VisionAiEnabled)
+                {
+                    _engine.CurrentProfile.VisionMode = VisionExecutionMode.SmartHybrid;
+                }
+
+                if (CmbVisionMode != null && !_isUpdatingUi)
                 {
                     _isUpdatingUi = true;
-                    ChkVisionAiMode.IsChecked = appSettings.VisionAiEnabled;
+                    CmbVisionMode.SelectedIndex = (int)_engine.CurrentProfile.VisionMode;
                     _isUpdatingUi = false;
                 }
                 UpdateVisionQuotaBadge();
@@ -1229,17 +1234,23 @@ public partial class MainWindow : Window
             settings.ForceWinRtOcr = _engine.CurrentProfile.ForceWinRtOcr;
             settings.PreprocessPreset = _engine.CurrentProfile.PreprocessPreset;
             settings.VisionAiEnabled = _engine.CurrentProfile.VisionAiEnabled;
+            if (_appSettings != null)
+            {
+                settings.VisionPrivacyConsentAccepted = _appSettings.VisionPrivacyConsentAccepted;
+            }
             await _appSettingsService.SaveAsync(settings);
         }
         catch { }
     }
 
-    private void OnVisionAiModeToggled(object sender, RoutedEventArgs e)
+    private void OnVisionModeChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_isUpdatingUi) return;
-        bool val = ChkVisionAiMode?.IsChecked == true;
+        if (_isUpdatingUi || CmbVisionMode == null) return;
 
-        if (val && !_appSettings.VisionPrivacyConsentAccepted)
+        var selectedMode = (VisionExecutionMode)Math.Clamp(CmbVisionMode.SelectedIndex, 0, 2);
+        bool enablesVision = selectedMode != VisionExecutionMode.Off;
+
+        if (enablesVision && _appSettings != null && !_appSettings.VisionPrivacyConsentAccepted)
         {
             var res = MessageBox.Show(
                 "Bağlamsal Vision AI Modu Hakkında:\n\nBu mod açıkken, ekrandaki seçili altyazı bölgesi metin tanıma ve Türkçe çeviri amacıyla doğrudan Google Gemini Vision API'sine iletilir.\n\nKişisel veri veya şifre alanlarını kapsama almayınız. Bu özelliği etkinleştirmeyi onaylıyor musunuz?",
@@ -1250,7 +1261,7 @@ public partial class MainWindow : Window
             if (res != MessageBoxResult.Yes)
             {
                 _isUpdatingUi = true;
-                ChkVisionAiMode.IsChecked = false;
+                CmbVisionMode.SelectedIndex = (int)_engine.CurrentProfile.VisionMode;
                 _isUpdatingUi = false;
                 return;
             }
@@ -1258,9 +1269,13 @@ public partial class MainWindow : Window
             _appSettings.VisionPrivacyConsentAccepted = true;
         }
 
-        _engine.CurrentProfile.VisionAiEnabled = val;
-        _appSettings.VisionAiEnabled = val;
-        _engine.TranslationManager.GeminiProvider.Settings = _appSettings;
+        _engine.CurrentProfile.VisionMode = selectedMode;
+        if (_appSettings != null)
+        {
+            _appSettings.VisionAiEnabled = enablesVision;
+            _engine.TranslationManager.GeminiProvider.Settings = _appSettings;
+        }
+
         if (string.IsNullOrWhiteSpace(_engine.TranslationManager.GeminiProvider.ApiKey))
         {
             string key = PwdGeminiApiKey.Password.Trim();
@@ -1276,7 +1291,7 @@ public partial class MainWindow : Window
 
     private void UpdateVisionQuotaBadge()
     {
-        if (TxtVisionQuotaBadge == null) return;
+        if (TxtVisionQuotaBadge == null || _appSettings == null) return;
         TxtVisionQuotaBadge.Text = $"Kota: {_appSettings.VisionUsageCount}/{_appSettings.DailyVisionRequestLimit}";
     }
 
@@ -1653,6 +1668,7 @@ public partial class MainWindow : Window
 
                 ChkTtsEnabled.IsChecked = p.TtsEnabled;
                 SliderTtsVolume.Value = p.TtsVolume * 100.0;
+                if (CmbVisionMode != null) CmbVisionMode.SelectedIndex = (int)p.VisionMode;
             }
             finally
             {
