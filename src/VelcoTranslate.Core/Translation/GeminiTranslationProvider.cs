@@ -520,7 +520,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                 _settings.VisionUsageCount = 0;
             }
 
-            if (_settings.VisionUsageCount >= _settings.DailyVisionRequestLimit)
+            if (_settings.DailyVisionRequestLimit > 0 && _settings.VisionUsageCount >= _settings.DailyVisionRequestLimit)
             {
                 return TranslationResult.Failed(string.Empty, Name, "Günlük Vision-LLM istek kotası dolu.");
             }

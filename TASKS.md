@@ -1,38 +1,32 @@
-# Tasks: Contextual Vision AI Hybrid Subtitle Localization
+# Tasks: Game Profile Management, Auto-Switching & Configurable Vision Limit
 
-- [x] **Task 1: Core Image Encoding Layer (`ImageEncoder`)**
-  - Implement `ImageEncoder.ToJpegBase64(byte[] bgra, int width, int height, int quality = 75)` in `VelcoTranslate.Core.Vision`.
-  - Add unit tests in `VisionAndFilterTests.cs` verifying valid JPEG header, non-empty base64 string, and handling of empty/corrupt buffers.
-  - Acceptance Criteria: `dotnet test` PASS with zero allocations on invalid input.
+- [x] **Task 1: Core Profile Manager & Auto-Switch State Machine (`VelcoTranslate.Core`)**
+  - Create `src/VelcoTranslate.Core/Caching/GameProfileManager.cs` with `ProfileStarterTemplate` (`CopyCurrent`, `ModernGameOcr`, `RetroGameVision`), `ValidateProfileName`, `CreateProfile`, `RenameProfile`, `DuplicateProfile`, `CanDeleteProfile`, `CreateSanitizedExportCopy`, `PrepareImportedProfile`, and `FindMatchingProfileForProcess`.
+  - Create `src/VelcoTranslate.Core/Caching/ProfileAutoSwitchTracker.cs` handling foreground process matching, self-process exclusion (`VelcoTranslate.App`), deduplication, and 15-second manual-override cooldown.
+  - Add `WindowHelper.GetForegroundProcessInfo()` in `src/VelcoTranslate.Core/Interop/WindowHelper.cs` safely resolving foreground `Hwnd`, `ProcessName`, and `Title`.
+  - Acceptance Criteria: Offline unit tests verify name validation, all 3 starter templates, last-profile deletion guard, sanitized export/import (no API keys), and auto-switch cooldown/self-exclusion logic.
 
-- [x] **Task 2: Gemini Multimodal Vision API Implementation**
-  - Complete `GeminiTranslationProvider.TranslateImageAsync` with actual `inline_data` JPEG payload, system instructions, and temperature config.
-  - Implement quota decrement and date rollover persistence in `AppSettings`.
-  - Add offline unit tests in `GeminiHardeningTests.cs` with `FakeHandler` verifying payload JSON structure, successful response parsing, and error redaction.
-  - Acceptance Criteria: Unit tests assert correct JSON multipart format sent to Gemini endpoint.
+- [x] **Task 2: Configurable & Unlimited Vision AI Daily Limit (`VelcoTranslate.Core`)**
+  - Update `AppSettings.DailyVisionRequestLimit` default to `500` (keeping existing user values intact) and add `bool AutoSwitchProfileEnabled { get; set; } = true;` in `src/VelcoTranslate.Core/Caching/AppSettingsService.cs`.
+  - Update `GeminiTranslationProvider.TranslateImageAsync` in `src/VelcoTranslate.Core/Translation/GeminiTranslationProvider.cs` so `DailyVisionRequestLimit <= 0` acts as **Unlimited** (never blocks on quota while still tracking daily count).
+  - Acceptance Criteria: Offline unit tests in `GeminiHardeningTests.cs` verify `DailyVisionRequestLimit == 0` allows unlimited Vision calls while `DailyVisionRequestLimit > 0` still enforces the cap.
 
-- [x] **Task 3: TranslationManager & ITranslationProvider Orchestration**
-  - Expose `TranslateImageAsync` in `ITranslationProvider` and implement orchestrator in `TranslationManager`.
-  - Add visual caching (cache key based on hash of compressed image or text response).
-  - Add unit tests verifying cache hits avoid duplicate Vision HTTP calls.
-  - Acceptance Criteria: Second identical image query returns in 0 ms from cache.
+- [x] **Task 3: Dark-Themed `ProfileEditorDialog` (`VelcoTranslate.App`)**
+  - Create `src/VelcoTranslate.App/Views/ProfileEditorDialog.xaml` and `ProfileEditorDialog.xaml.cs` matching VelcoTranslate's dark UI palette (`#0B0E14`, `#101520`, `#00E5FF`).
+  - Support Create (Name + Starter Template + `.exe` process selector), Rename/Edit Binding (Name + `.exe` process selector), and Duplicate (Name + `.exe` process selector) modes with inline validation feedback.
+  - Acceptance Criteria: Compiles cleanly with zero warnings, enforces non-empty/unique names before closing with `DialogResult = true`.
 
-- [x] **Task 4: TranslationEngine Hybrid Execution Flow**
-  - Add `VisionAiEnabled` property in `GameProfile`.
-  - In `TranslationEngine.OcrCaptureLoopAsync`, when `VisionAiEnabled` is true, pipe changed frame BGRA directly to `TranslationManager.TranslateImageAsync`.
-  - Ensure overlay timing, TTS invocation, and self-OCR suppression are properly triggered on Vision success.
-  - Add unit tests in `AdvancedFeaturesTests.cs` verifying hybrid flow execution.
-  - Acceptance Criteria: `TranslationEngine` fires `SubtitleTranslated` when given valid image frames.
+- [x] **Task 4: MainWindow Profile CRUD, Auto-Switch Timer & Vision Limit UI (`VelcoTranslate.App`)**
+  - Update `src/VelcoTranslate.App/MainWindow.xaml` and `MainWindow.xaml.cs`:
+    - Add `✏️` (Rename/Edit Binding), `📋` (Duplicate), and `🗑️` (Delete with confirmation & last-profile guard) buttons alongside `+ Yeni`, `💾 Kaydet`, `📤 Dışa Aktar`, `📥 İçe Aktar`.
+    - Wire `+ Yeni` to `ProfileEditorDialog` (Create mode), persist immediately to disk, and sync UI.
+    - Fix `OnExportProfileClicked` to export `CreateSanitizedExportCopy` (zero API key leakage) and `OnImportProfileClicked` to sanitize, disambiguate, and immediately persist via `_profileStorage.SaveAsync`.
+    - Display active process binding badge (`Bağlı Süreç: ...`) and `Oyun odaklanınca profili otomatik seç` toggle; wire `CmbGameWindows` selection + lightweight `1500 ms` `DispatcherTimer` to `ProfileAutoSwitchTracker`.
+    - Add `CmbVisionDailyLimit` (`250`, `500`, `1000`, `Sınırsız`) in the Vision AI card, persist in `AppSettings`, and render `Kota: X/∞` when unlimited.
+  - Acceptance Criteria: All profile CRUD operations preserve global encrypted API keys; auto-switching respects manual override cooldown and logs `[TRACE][PROFILE]` transitions.
 
-- [x] **Task 5: UI Controls & Privacy Consent Dialog**
-  - Add "Bağlamsal Vision AI Modu" CheckBox in Game Profile settings.
-  - Add privacy confirmation dialog before first enabling Vision AI (`VisionPrivacyConsentAccepted = true`).
-  - Display daily usage counter badge in UI (`[Vision: X/100]`).
-  - Acceptance Criteria: Setting persists across app restart in `AppSettings.json`.
-
-- [x] **Task 6: Full Verification, Clean Build & Release Packaging**
-  - Run full test suite: `dotnet test VelcoTranslate.slnx --filter "Category!=Benchmark&Category!=Integration"`.
-  - Clean intermediate `bin` and `obj` folders.
-  - Publish Release executable to `publish/VelcoTranslate.App.exe`.
-  - Git commit with descriptive message.
-  - Acceptance Criteria: 130+ unit tests PASS, single executable produced.
+- [x] **Task 5: Full Verification, Clean Release Publish & Git Checkpoint (`AGENTS.md`)**
+  - Run full offline test suite: `dotnet test VelcoTranslate.slnx --filter "Category!=Benchmark&Category!=Integration"`.
+  - Follow `AGENTS.md` strict publish protocol: verify no `VelcoTranslate*` process lock, clean `publish/`, publish `Release` `win-x64`, clean `src/` & `tests/` `bin`/`obj`, verify `publish/VelcoTranslate.App.exe` exists and 0 test assemblies exist in `publish/`.
+  - Commit on `master` with descriptive English commit message (do not push).
+  - Acceptance Criteria: All unit tests PASS (0 failures), clean Release executable produced in `publish/VelcoTranslate.App.exe`.

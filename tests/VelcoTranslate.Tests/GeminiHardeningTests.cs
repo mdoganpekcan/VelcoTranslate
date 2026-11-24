@@ -268,4 +268,39 @@ public class GeminiHardeningTests
         Assert.Equal("gemini-2.5-flash", settings.GeminiModel);
         Assert.Equal("gemini-2.5-flash", GeminiTranslationProvider.NormalizeModelName("gemini-3.5-flash-lite"));
     }
+
+    [Fact]
+    public async Task VisionLlm_UnlimitedQuota_WhenDailyLimitIsZero_AllowsCallsAndIncrementsCount()
+    {
+        string today = DateTime.UtcNow.Date.ToString("yyyy-MM-dd");
+        var settings = new AppSettings
+        {
+            GeminiApiKey = "test-api-key",
+            VisionPrivacyConsentAccepted = true,
+            DailyVisionRequestLimit = 0, // 0 = Sınırsız
+            VisionUsageDate = today,
+            VisionUsageCount = 750
+        };
+
+        var handler = new FakeHandler();
+        handler.Handler = (req, ct) => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent(
+                "{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Sınırsız Çeviri Başarılı\"}]}}]}",
+                Encoding.UTF8, "application/json")
+        });
+
+        var provider = new GeminiTranslationProvider(new HttpClient(handler), settings)
+        {
+            ModelName = "gemini-2.5-flash",
+            ApiKey = "test-api-key"
+        };
+
+        var result = await provider.TranslateImageAsync("dGVzdA==", "en", "tr");
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal("Sınırsız Çeviri Başarılı", result.TranslatedText);
+        Assert.Equal(751, settings.VisionUsageCount);
+        Assert.Equal(1, handler.CallCount);
+    }
 }

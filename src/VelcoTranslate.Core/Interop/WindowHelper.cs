@@ -262,4 +262,55 @@ public static class WindowHelper
         }
         return rect;
     }
+
+    /// <summary>
+    /// Safely resolves the current foreground window's handle, process name, and title.
+    /// Returns <c>null</c> if no foreground window exists or if the owning process exited/denies access.
+    /// </summary>
+    public static (nint Hwnd, string ProcessName, string Title)? GetForegroundProcessInfo()
+    {
+        try
+        {
+            nint hwnd = GetForegroundWindow();
+            if (hwnd == 0) return null;
+
+            GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == 0) return null;
+
+            string processName;
+            try
+            {
+                using var proc = Process.GetProcessById((int)pid);
+                processName = proc.ProcessName;
+            }
+            catch
+            {
+                return null;
+            }
+
+            if (string.IsNullOrWhiteSpace(processName)) return null;
+
+            string title = string.Empty;
+            try
+            {
+                int len = GetWindowTextLength(hwnd);
+                if (len > 0)
+                {
+                    var sb = new StringBuilder(len + 1);
+                    GetWindowText(hwnd, sb, sb.Capacity);
+                    title = sb.ToString().Trim();
+                }
+            }
+            catch
+            {
+                // Window title is best-effort
+            }
+
+            return (hwnd, processName, title);
+        }
+        catch
+        {
+            return null;
+        }
+    }
 }

@@ -1,0 +1,68 @@
+<Window x:Class="VelcoTranslate.App.Views.ProfileEditorDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Oyun Profili"
+        Width="460"
+        SizeToContent="Height"
+        ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner"
+        Background="#0B0E14"
+        Foreground="#ECEFF4">
+    <Window.Resources>
+        <Style TargetType="TextBlock">
+            <Setter Property="FontFamily" Value="Segoe UI, Segoe UI Variable, Arial"/>
+        </Style>
+        <Style TargetType="TextBox">
+            <Setter Property="Background" Value="#141B26"/>
+            <Setter Property="Foreground" Value="#ECEFF4"/>
+            <Setter Property="BorderBrush" Value="#2D3A4F"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="Padding" Value="10,7"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="CaretBrush" Value="#00E5FF"/>
+        </Style>
+    </Window.Resources>
+
+    <Border Background="#101520" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="10" Margin="14" Padding="18">
+        <StackPanel>
+            <TextBlock x:Name="TxtDialogHeader" Text="Yeni Oyun Profili" FontSize="17" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,4"/>
+            <TextBlock x:Name="TxtDialogSubtitle" Text="Profil adını, şablonunu ve otomatik eşleşecek oyun sürecini belirleyin." FontSize="11" Foreground="#8F9BB3" TextWrapping="Wrap" Margin="0,0,0,14"/>
+
+            <!-- Profile Name -->
+            <TextBlock Text="Profil Adı" FontSize="12" FontWeight="SemiBold" Foreground="#CBD5E1" Margin="0,0,0,4"/>
+            <TextBox x:Name="TxtProfileName" MaxLength="64" TextChanged="OnProfileNameChanged"/>
+            <TextBlock x:Name="TxtValidationError" Text="" FontSize="11" Foreground="#FF5252" Margin="0,4,0,10" Visibility="Collapsed" TextWrapping="Wrap"/>
+
+            <!-- Starter Template (Create Mode Only) -->
+            <StackPanel x:Name="PanelStarterTemplate" Margin="0,2,0,12">
+                <TextBlock Text="Başlangıç Şablonu" FontSize="12" FontWeight="SemiBold" Foreground="#CBD5E1" Margin="0,0,0,4"/>
+                <ComboBox x:Name="CmbStarterTemplate"
+                          Background="#141B26" Foreground="#ECEFF4" BorderBrush="#2D3A4F"
+                          Padding="10,7" FontSize="13" SelectedIndex="0">
+                    <ComboBoxItem Content="Mevcut Ayarlardan Kopyala" Tag="CopyCurrent" Background="#141B26" Foreground="#ECEFF4"/>
+                    <ComboBoxItem Content="Modern Oyun (Yerel OCR)" Tag="ModernGameOcr" Background="#141B26" Foreground="#ECEFF4"/>
+                    <ComboBoxItem Content="Retro Oyun (Akıllı Hibrit Vision)" Tag="RetroGameVision" Background="#141B26" Foreground="#ECEFF4"/>
+                </ComboBox>
+            </StackPanel>
+
+            <!-- Process Binding -->
+            <TextBlock Text="Bağlı Oyun Süreci (.exe)" FontSize="12" FontWeight="SemiBold" Foreground="#CBD5E1" Margin="0,0,0,4"/>
+            <ComboBox x:Name="CmbProcessBinding"
+                      IsEditable="True"
+                      Background="#141B26" Foreground="#ECEFF4" BorderBrush="#2D3A4F"
+                      Padding="10,6" FontSize="13"/>
+            <TextBlock Text="Oyun penceresi odaklandığında bu profil otomatik seçilir. 'Bağlı Değil (All)' genel profil olarak kalır."
+                       FontSize="10.5" Foreground="#64748B" TextWrapping="Wrap" Margin="0,4,0,16"/>
+
+            <!-- Action Buttons -->
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Content="İptal" Width="92" Padding="12,8" Margin="0,0,8,0"
+                        Background="#1C2738" Foreground="#CBD5E1" FontWeight="SemiBold" BorderThickness="0"
+                        Cursor="Hand" IsCancel="True" Click="OnCancelClicked"/>
+                <Button x:Name="BtnConfirm" Content="Kaydet" MinWidth="110" Padding="16,8"
+                        Background="#00E5FF" Foreground="#0A0E17" FontWeight="Bold" BorderThickness="0"
+                        Cursor="Hand" IsDefault="True" Click="OnConfirmClicked"/>
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

@@ -36,7 +36,7 @@ public class AppSettings
     public uint VisionHotkeyModifiers { get; set; } = 0;
     public uint VisionHotkeyVk { get; set; } = 0;
     public bool VisionPrivacyConsentAccepted { get; set; } = false;
-    public int DailyVisionRequestLimit { get; set; } = 50;
+    public int DailyVisionRequestLimit { get; set; } = 500;
     public string VisionUsageDate { get; set; } = string.Empty;
     public int VisionUsageCount { get; set; } = 0;
     public bool VisionAiEnabled { get; set; } = false;
@@ -44,6 +44,7 @@ public class AppSettings
     public string HardwareDevice { get; set; } = "Cpu"; // "Cpu" veya "DirectML_Gpu"
     public OcrPreprocessPreset PreprocessPreset { get; set; } = OcrPreprocessPreset.Auto;
     public string LastSelectedProfileName { get; set; } = string.Empty;
+    public bool AutoSwitchProfileEnabled { get; set; } = true;
 
     public bool EnableTextStabilization { get; set; } = true;
     public bool ForceWinRtOcr { get; set; } = false;
@@ -186,6 +187,7 @@ public class AppSettingsService
                 HardwareDevice = settings.HardwareDevice,
                 PreprocessPreset = settings.PreprocessPreset,
                 LastSelectedProfileName = settings.LastSelectedProfileName,
+                AutoSwitchProfileEnabled = settings.AutoSwitchProfileEnabled,
                 EnableTextStabilization = settings.EnableTextStabilization,
                 ForceWinRtOcr = settings.ForceWinRtOcr
             };

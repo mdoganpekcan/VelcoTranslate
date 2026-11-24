@@ -28,6 +28,8 @@ public partial class MainWindow : Window
     private readonly ScreenCaptureService _previewCaptureService = new();
     private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private readonly DispatcherTimer _hotkeyPollTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private readonly DispatcherTimer _autoSwitchTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private readonly ProfileAutoSwitchTracker _autoSwitchTracker = new();
     private GlobalHotkeyService? _hotkeyService;
     private SubtitleOverlayWindow? _overlay;
     private HwndSource? _hwndSource;
@@ -38,6 +40,7 @@ public partial class MainWindow : Window
     private readonly List<WindowInfo> _windows = new();
     private bool _isInteractiveOverlayMode;
     private bool _isUpdatingUi;
+    private bool _isAutoSwitchingProfile;
     private AppSettings? _appSettings;
 
     public record TranslationItemViewModel(string OriginalText, string TranslatedText);
@@ -236,6 +239,9 @@ public partial class MainWindow : Window
                 }
                 ChkEnableStabilization.IsChecked = appSettings.EnableTextStabilization;
                 ChkForceWinRtOcr.IsChecked = appSettings.ForceWinRtOcr;
+                if (ChkAutoSwitchProfile != null) ChkAutoSwitchProfile.IsChecked = appSettings.AutoSwitchProfileEnabled;
+                _autoSwitchTracker.IsEnabled = appSettings.AutoSwitchProfileEnabled;
+                SyncVisionDailyLimitCombo(appSettings.DailyVisionRequestLimit);
                 _engine.CurrentProfile.EnableTextStabilization = appSettings.EnableTextStabilization;
                 _engine.CurrentProfile.ForceWinRtOcr = appSettings.ForceWinRtOcr;
             }
@@ -268,6 +274,7 @@ public partial class MainWindow : Window
                 _engine.TranslationManager.DeepLProvider.ApiKey = _appSettings.DeepLApiKey;
             }
         }
+        UpdateProfileManagementUi();
     }
 
     private string? LoadLastSelectedProfileName()
@@ -492,6 +499,9 @@ public partial class MainWindow : Window
         CaptureLivePreview();
         UpdatePreviewRoiBox();
 
+        _autoSwitchTimer.Tick += OnAutoSwitchTimerTick;
+        _autoSwitchTimer.Start();
+
         // v5.5 Task 5: Arayüz ayarlarını uygulama ayarlarından yükle
         try
         {
@@ -520,9 +530,13 @@ public partial class MainWindow : Window
                 {
                     _isUpdatingUi = true;
                     CmbVisionMode.SelectedIndex = (int)_engine.CurrentProfile.VisionMode;
+                    SyncVisionDailyLimitCombo(appSettings.DailyVisionRequestLimit);
+                    if (ChkAutoSwitchProfile != null) ChkAutoSwitchProfile.IsChecked = appSettings.AutoSwitchProfileEnabled;
+                    _autoSwitchTracker.IsEnabled = appSettings.AutoSwitchProfileEnabled;
                     _isUpdatingUi = false;
                 }
                 UpdateVisionQuotaBadge();
+                UpdateProfileManagementUi();
             }
 
             if (CmbPreprocessPreset != null && !_isUpdatingUi && _engine.CurrentProfile != null)
@@ -865,6 +879,8 @@ public partial class MainWindow : Window
 
     private async void OnGameWindowSelected(object sender, SelectionChangedEventArgs e)
     {
+        if (_isUpdatingUi) return;
+
         int idx = CmbGameWindows.SelectedIndex;
         if (idx < 0) return;
 
@@ -873,7 +889,6 @@ public partial class MainWindow : Window
             _engine.TargetWindowHwnd = 0;
             _engine.CurrentProfile.SelectedMonitorIndex = idx;
             _engine.CurrentProfile.TargetWindowTitle = _monitors[idx].DisplayLabel;
-            _engine.CurrentProfile.TargetProcessName = "Monitor";
         }
         else
         {
@@ -881,9 +896,32 @@ public partial class MainWindow : Window
             if (winIdx >= 0 && winIdx < _windows.Count)
             {
                 var win = _windows[winIdx];
+
+                // If a profile is bound to this game process, switch to it cleanly before binding HWND
+                if (_autoSwitchTracker.IsEnabled)
+                {
+                    var matched = GameProfileManager.FindMatchingProfileForProcess(win.ProcessName, _profiles);
+                    if (matched != null && !string.Equals(matched.Id, _engine.CurrentProfile.Id, StringComparison.OrdinalIgnoreCase))
+                    {
+                        int matchIdx = _profiles.IndexOf(matched);
+                        if (matchIdx >= 0)
+                        {
+                            Log.Info("PROFILE", $"[TRACE][PROFILE] Auto-switched profile to '{matched.GameName}' via window selection '{win.ProcessName}'");
+                            _isAutoSwitchingProfile = true;
+                            try
+                            {
+                                CmbProfiles.SelectedIndex = matchIdx;
+                            }
+                            finally
+                            {
+                                _isAutoSwitchingProfile = false;
+                            }
+                        }
+                    }
+                }
+
                 _engine.TargetWindowHwnd = win.Hwnd;
                 _engine.CurrentProfile.TargetWindowTitle = win.Title;
-                _engine.CurrentProfile.TargetProcessName = win.ProcessName;
                 WindowHelper.BringWindowToFront(win.Hwnd);
                 await Task.Delay(200);
             }
@@ -1322,6 +1360,8 @@ public partial class MainWindow : Window
             _appSettings.VisionAiEnabled = profile.VisionAiEnabled;
         }
 
+        _appSettings.AutoSwitchProfileEnabled = ChkAutoSwitchProfile?.IsChecked ?? _autoSwitchTracker.IsEnabled;
+
         _engine.TranslationManager.GeminiProvider.Settings = _appSettings;
         return _appSettings;
     }
@@ -1396,7 +1436,48 @@ public partial class MainWindow : Window
     private void UpdateVisionQuotaBadge()
     {
         if (TxtVisionQuotaBadge == null || _appSettings == null) return;
-        TxtVisionQuotaBadge.Text = $"Kota: {_appSettings.VisionUsageCount}/{_appSettings.DailyVisionRequestLimit}";
+        TxtVisionQuotaBadge.Text = _appSettings.DailyVisionRequestLimit <= 0
+            ? $"Kota: {_appSettings.VisionUsageCount}/∞"
+            : $"Kota: {_appSettings.VisionUsageCount}/{_appSettings.DailyVisionRequestLimit}";
+    }
+
+    private void SyncVisionDailyLimitCombo(int dailyLimit)
+    {
+        if (CmbVisionDailyLimit == null) return;
+
+        string targetTag = dailyLimit <= 0 ? "0" : dailyLimit.ToString();
+        int matchIdx = -1;
+        for (int i = 0; i < CmbVisionDailyLimit.Items.Count; i++)
+        {
+            if (CmbVisionDailyLimit.Items[i] is ComboBoxItem cbi &&
+                string.Equals(cbi.Tag?.ToString(), targetTag, StringComparison.Ordinal))
+            {
+                matchIdx = i;
+                break;
+            }
+        }
+
+        if (matchIdx < 0)
+        {
+            // Fallback to 500 (index 1) for legacy non-preset positive values
+            matchIdx = 1;
+        }
+
+        CmbVisionDailyLimit.SelectedIndex = matchIdx;
+    }
+
+    private void OnVisionDailyLimitChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingUi || CmbVisionDailyLimit?.SelectedItem is not ComboBoxItem cbi) return;
+        if (!int.TryParse(cbi.Tag?.ToString(), out int limit)) limit = 500;
+
+        _appSettings ??= _appSettingsService.Load() ?? new AppSettings();
+        _appSettings.DailyVisionRequestLimit = limit;
+        _engine.TranslationManager.GeminiProvider.Settings = _appSettings;
+
+        Log.Info("UI", $"[TRACE][UI] DailyVisionRequestLimit changed via UI: {(limit <= 0 ? "Unlimited" : limit.ToString())}");
+        UpdateVisionQuotaBadge();
+        SaveAppSettingsAsync();
     }
 
     private string GetSelectedGeminiModelId()
@@ -1782,12 +1863,19 @@ public partial class MainWindow : Window
                 ChkTtsEnabled.IsChecked = p.TtsEnabled;
                 SliderTtsVolume.Value = p.TtsVolume * 100.0;
                 if (CmbVisionMode != null) CmbVisionMode.SelectedIndex = (int)p.VisionMode;
+                if (CmbPreprocessPreset != null) CmbPreprocessPreset.SelectedIndex = (int)p.PreprocessPreset;
             }
             finally
             {
                 _isUpdatingUi = false;
             }
 
+            if (!_isAutoSwitchingProfile)
+            {
+                _autoSwitchTracker.NotifyManualProfileSelection();
+            }
+
+            UpdateProfileManagementUi();
             RefreshGlossaryUi();
             UpdatePreviewRoiBox();
             ApplyProfileToOverlay();
@@ -1837,13 +1925,240 @@ public partial class MainWindow : Window
         await _engine.TtsService.SpeakAsync("VelcoTranslate oyun altyazı seslendirmesi başarıyla çalışıyor.");
     }
 
+    private IEnumerable<string> GetRunningProcessNamesForDialog()
+    {
+        try
+        {
+            var fresh = WindowHelper.GetRunningWindows();
+            if (fresh.Count > 0)
+            {
+                return fresh.Select(w => w.ProcessName);
+            }
+        }
+        catch { }
+
+        return _windows.Select(w => w.ProcessName);
+    }
+
+    private void UpdateProfileManagementUi()
+    {
+        if (TxtBoundProcessBadge != null && _engine?.CurrentProfile != null)
+        {
+            string norm = GameProfileManager.NormalizeProcessName(_engine.CurrentProfile.TargetProcessName);
+            TxtBoundProcessBadge.Text = norm.Equals("All", StringComparison.OrdinalIgnoreCase)
+                ? "Bağlı Süreç: Yok (Genel)"
+                : $"Bağlı Süreç: {norm}.exe";
+            TxtBoundProcessBadge.Foreground = norm.Equals("All", StringComparison.OrdinalIgnoreCase)
+                ? new SolidColorBrush(Color.FromRgb(143, 155, 179))
+                : new SolidColorBrush(Color.FromRgb(0, 229, 255));
+        }
+
+        if (BtnDeleteProfile != null)
+        {
+            BtnDeleteProfile.IsEnabled = GameProfileManager.CanDeleteProfile(_profiles);
+            BtnDeleteProfile.Opacity = BtnDeleteProfile.IsEnabled ? 1.0 : 0.45;
+        }
+    }
+
+    private void RebuildProfilesComboAndSelect(int targetIndex, bool isManual)
+    {
+        if (_profiles.Count == 0) return;
+        int safeIdx = Math.Clamp(targetIndex, 0, _profiles.Count - 1);
+
+        _isAutoSwitchingProfile = !isManual;
+        try
+        {
+            CmbProfiles.Items.Clear();
+            foreach (var p in _profiles)
+            {
+                CmbProfiles.Items.Add(p.GameName);
+            }
+            CmbProfiles.SelectedIndex = safeIdx;
+        }
+        finally
+        {
+            _isAutoSwitchingProfile = false;
+        }
+
+        UpdateProfileManagementUi();
+    }
+
+    private void OnAutoSwitchProfileChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        bool enabled = ChkAutoSwitchProfile?.IsChecked ?? true;
+        _autoSwitchTracker.IsEnabled = enabled;
+        _appSettings ??= _appSettingsService.Load() ?? new AppSettings();
+        _appSettings.AutoSwitchProfileEnabled = enabled;
+        Log.Info("PROFILE", $"[TRACE][PROFILE] Auto-switch enabled={enabled}");
+        SaveAppSettingsAsync();
+    }
+
+    private void OnAutoSwitchTimerTick(object? sender, EventArgs e)
+    {
+        if (!_autoSwitchTracker.IsEnabled || _isUpdatingUi || _profiles.Count <= 1)
+            return;
+
+        var fg = WindowHelper.GetForegroundProcessInfo();
+        if (fg == null) return;
+
+        var matched = _autoSwitchTracker.EvaluateForegroundProcess(
+            fg.Value.ProcessName,
+            _engine.CurrentProfile,
+            _profiles);
+
+        if (matched == null) return;
+
+        int idx = _profiles.IndexOf(matched);
+        if (idx < 0) return;
+
+        Log.Info("PROFILE", $"[TRACE][PROFILE] Auto-switched profile to '{matched.GameName}' (process='{fg.Value.ProcessName}', hwnd=0x{fg.Value.Hwnd:X})");
+
+        _isAutoSwitchingProfile = true;
+        try
+        {
+            CmbProfiles.SelectedIndex = idx;
+        }
+        finally
+        {
+            _isAutoSwitchingProfile = false;
+        }
+
+        _engine.TargetWindowHwnd = fg.Value.Hwnd;
+        ApplyProfileToOverlay();
+    }
+
     private void OnNewProfileClicked(object sender, RoutedEventArgs e)
     {
-        string newName = $"Özel Oyun {_profiles.Count + 1}";
-        var newProfile = new GameProfile { GameName = newName };
-        _profiles.Add(newProfile);
-        CmbProfiles.Items.Add(newName);
-        CmbProfiles.SelectedIndex = _profiles.Count - 1;
+        SyncProfileFromUi();
+
+        string defaultName = $"Özel Oyun {_profiles.Count + 1}";
+        var dialog = new ProfileEditorDialog(
+            ProfileEditorMode.Create,
+            _profiles,
+            GetRunningProcessNamesForDialog(),
+            initialName: defaultName,
+            initialProcessName: "All")
+        {
+            Owner = this
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            var newProfile = GameProfileManager.CreateProfile(
+                dialog.ProfileName,
+                dialog.SelectedTemplate,
+                _engine.CurrentProfile,
+                dialog.TargetProcessName);
+
+            _profiles.Add(newProfile);
+            _profileStorage.SaveAsync(newProfile).GetAwaiter().GetResult();
+            RebuildProfilesComboAndSelect(_profiles.Count - 1, isManual: true);
+            Log.Info("PROFILE", $"[TRACE][PROFILE] Created profile '{newProfile.GameName}' (template={dialog.SelectedTemplate}, process='{newProfile.TargetProcessName}')");
+        }
+    }
+
+    private void OnRenameProfileClicked(object sender, RoutedEventArgs e)
+    {
+        var current = _engine.CurrentProfile;
+        if (current == null) return;
+
+        SyncProfileFromUi();
+
+        var dialog = new ProfileEditorDialog(
+            ProfileEditorMode.RenameOrBind,
+            _profiles,
+            GetRunningProcessNamesForDialog(),
+            initialName: current.GameName,
+            initialProcessName: current.TargetProcessName,
+            excludeProfileId: current.Id)
+        {
+            Owner = this
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            var validation = GameProfileManager.RenameProfile(current, dialog.ProfileName, _profiles);
+            if (!validation.IsValid)
+            {
+                MessageBox.Show(validation.ErrorMessage, "Geçersiz Profil Adı", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            current.TargetProcessName = dialog.TargetProcessName;
+            _profileStorage.SaveAsync(current).GetAwaiter().GetResult();
+
+            int idx = _profiles.IndexOf(current);
+            RebuildProfilesComboAndSelect(idx, isManual: false);
+            SaveLastSelectedProfileName(current.GameName);
+            SaveAppSettingsAsync();
+            Log.Info("PROFILE", $"[TRACE][PROFILE] Renamed/rebound profile '{current.GameName}' (process='{current.TargetProcessName}')");
+        }
+    }
+
+    private void OnDuplicateProfileClicked(object sender, RoutedEventArgs e)
+    {
+        var current = _engine.CurrentProfile;
+        if (current == null) return;
+
+        SyncProfileFromUi();
+
+        string suggested = $"{current.GameName} (Kopya)";
+        int suffix = 2;
+        while (!GameProfileManager.ValidateProfileName(suggested, _profiles).IsValid)
+        {
+            suggested = $"{current.GameName} (Kopya {suffix++})";
+        }
+
+        var dialog = new ProfileEditorDialog(
+            ProfileEditorMode.Duplicate,
+            _profiles,
+            GetRunningProcessNamesForDialog(),
+            initialName: suggested,
+            initialProcessName: "All")
+        {
+            Owner = this
+        };
+
+        if (dialog.ShowDialog() == true)
+        {
+            var duplicated = GameProfileManager.DuplicateProfile(current, dialog.ProfileName, _profiles);
+            duplicated.TargetProcessName = dialog.TargetProcessName;
+
+            _profiles.Add(duplicated);
+            _profileStorage.SaveAsync(duplicated).GetAwaiter().GetResult();
+            RebuildProfilesComboAndSelect(_profiles.Count - 1, isManual: true);
+            Log.Info("PROFILE", $"[TRACE][PROFILE] Duplicated profile '{current.GameName}' -> '{duplicated.GameName}' (process='{duplicated.TargetProcessName}')");
+        }
+    }
+
+    private void OnDeleteProfileClicked(object sender, RoutedEventArgs e)
+    {
+        var current = _engine.CurrentProfile;
+        if (current == null) return;
+
+        if (!GameProfileManager.CanDeleteProfile(_profiles))
+        {
+            MessageBox.Show("En az bir oyun profili bulunmalıdır. Son kalan profil silinemez.", "VelcoTranslate", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var confirm = MessageBox.Show(
+            $"'{current.GameName}' profilini kalıcı olarak silmek istediğinize emin misiniz?",
+            "Profili Sil",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirm != MessageBoxResult.Yes)
+            return;
+
+        int idx = _profiles.IndexOf(current);
+        _profileStorage.DeleteAsync(current.Id).GetAwaiter().GetResult();
+        _profiles.Remove(current);
+
+        int nextIdx = Math.Clamp(idx, 0, _profiles.Count - 1);
+        RebuildProfilesComboAndSelect(nextIdx, isManual: true);
+        Log.Info("PROFILE", $"[TRACE][PROFILE] Deleted profile '{current.GameName}' (id={current.Id})");
     }
 
     private void OnSaveProfileClicked(object sender, RoutedEventArgs e)
@@ -1865,9 +2180,10 @@ public partial class MainWindow : Window
 
         if (sfd.ShowDialog() == true)
         {
-            string json = JsonSerializer.Serialize(_engine.CurrentProfile, new JsonSerializerOptions { WriteIndented = true });
+            var sanitized = GameProfileManager.CreateSanitizedExportCopy(_engine.CurrentProfile);
+            string json = JsonSerializer.Serialize(sanitized, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(sfd.FileName, json);
-            MessageBox.Show("Profil başarıyla dışa aktarıldı!", "VelcoTranslate", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show("Profil (API anahtarları temizlenmiş olarak) başarıyla dışa aktarıldı!", "VelcoTranslate", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 
@@ -1883,13 +2199,15 @@ public partial class MainWindow : Window
             try
             {
                 string json = File.ReadAllText(ofd.FileName);
-                var profile = JsonSerializer.Deserialize<GameProfile>(json);
-                if (profile != null)
+                var rawProfile = JsonSerializer.Deserialize<GameProfile>(json);
+                if (rawProfile != null)
                 {
-                    _profiles.Add(profile);
-                    CmbProfiles.Items.Add(profile.GameName);
-                    CmbProfiles.SelectedIndex = _profiles.Count - 1;
-                    MessageBox.Show("Profil başarıyla içe aktarıldı!", "VelcoTranslate", MessageBoxButton.OK, MessageBoxImage.Information);
+                    var prepared = GameProfileManager.PrepareImportedProfile(rawProfile, _profiles);
+                    _profiles.Add(prepared);
+                    _profileStorage.SaveAsync(prepared).GetAwaiter().GetResult();
+                    RebuildProfilesComboAndSelect(_profiles.Count - 1, isManual: true);
+                    Log.Info("PROFILE", $"[TRACE][PROFILE] Imported profile '{prepared.GameName}' (id={prepared.Id}, process='{prepared.TargetProcessName}')");
+                    MessageBox.Show($"'{prepared.GameName}' profili başarıyla içe aktarıldı ve diske kaydedildi!", "VelcoTranslate", MessageBoxButton.OK, MessageBoxImage.Information);
                 }
             }
             catch (Exception ex)
@@ -2207,6 +2525,7 @@ public partial class MainWindow : Window
     {
         _previewTimer.Stop();
         _hotkeyPollTimer.Stop();
+        _autoSwitchTimer.Stop();
         _hotkeyService?.Dispose();
         _hotkeyService = null;
 

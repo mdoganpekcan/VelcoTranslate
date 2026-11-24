@@ -418,12 +418,31 @@
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <ComboBox x:Name="CmbProfiles" SelectionChanged="OnProfileChanged"/>
-                                    <Button Grid.Column="1" Content="+ Yeni" Margin="8,0,0,0" Padding="12,6" Background="#1C2738" Foreground="#FFFFFF" BorderThickness="0" Click="OnNewProfileClicked"/>
-                                    <Button Grid.Column="2" Content="💾 Kaydet" Margin="8,0,0,0" Padding="12,6" Background="#00B0FF" Foreground="#FFFFFF" BorderThickness="0" Click="OnSaveProfileClicked"/>
-                                    <Button Grid.Column="3" Content="📤 Dışa Aktar" Margin="8,0,0,0" Padding="12,6" Background="#1C2738" Foreground="#FFFFFF" BorderThickness="0" Click="OnExportProfileClicked"/>
-                                    <Button Grid.Column="4" Content="📥 İçe Aktar" Margin="8,0,0,0" Padding="12,6" Background="#1C2738" Foreground="#FFFFFF" BorderThickness="0" Click="OnImportProfileClicked"/>
+                                    <Button Grid.Column="1" Content="+ Yeni" Margin="8,0,0,0" Padding="10,6" Background="#1C2738" Foreground="#00E5FF" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" ToolTip="Yeni oyun profili oluştur" Click="OnNewProfileClicked"/>
+                                    <Button Grid.Column="2" x:Name="BtnRenameProfile" Content="✏️" Margin="6,0,0,0" Padding="9,6" Background="#1C2738" Foreground="#ECEFF4" BorderThickness="0" Cursor="Hand" ToolTip="Profili yeniden adlandır veya .exe süreci bağla" Click="OnRenameProfileClicked"/>
+                                    <Button Grid.Column="3" x:Name="BtnDuplicateProfile" Content="📋" Margin="6,0,0,0" Padding="9,6" Background="#1C2738" Foreground="#ECEFF4" BorderThickness="0" Cursor="Hand" ToolTip="Aktif profili kopyala" Click="OnDuplicateProfileClicked"/>
+                                    <Button Grid.Column="4" x:Name="BtnDeleteProfile" Content="🗑️" Margin="6,0,0,0" Padding="9,6" Background="#2B1820" Foreground="#FF5252" BorderThickness="0" Cursor="Hand" ToolTip="Aktif profili sil" Click="OnDeleteProfileClicked"/>
+                                    <Button Grid.Column="5" Content="💾 Kaydet" Margin="8,0,0,0" Padding="10,6" Background="#00B0FF" Foreground="#FFFFFF" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" Click="OnSaveProfileClicked"/>
+                                    <Button Grid.Column="6" Content="📤 Dışa Aktar" Margin="6,0,0,0" Padding="10,6" Background="#1C2738" Foreground="#FFFFFF" BorderThickness="0" Cursor="Hand" Click="OnExportProfileClicked"/>
+                                    <Button Grid.Column="7" Content="📥 İçe Aktar" Margin="6,0,0,0" Padding="10,6" Background="#1C2738" Foreground="#FFFFFF" BorderThickness="0" Cursor="Hand" Click="OnImportProfileClicked"/>
+                                </Grid>
+                                <Grid Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Border Background="#0A0F18" BorderBrush="#1C2738" BorderThickness="1" CornerRadius="4" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center">
+                                        <TextBlock x:Name="TxtBoundProcessBadge" Text="Bağlı Süreç: Yok (Genel)" FontSize="11" Foreground="#8F9BB3"/>
+                                    </Border>
+                                    <CheckBox Grid.Column="1" x:Name="ChkAutoSwitchProfile"
+                                              Content="Oyun odaklanınca profili otomatik seç"
+                                              Foreground="#CBD5E1" FontSize="11.5" IsChecked="True" VerticalAlignment="Center"
+                                              Checked="OnAutoSwitchProfileChanged" Unchecked="OnAutoSwitchProfileChanged"/>
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -818,12 +837,12 @@
                                 <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
                                     <TextBlock Text="👁️ Bağlamsal Vision AI (Görselden Doğrudan Çeviri)" FontSize="14" FontWeight="Bold" Foreground="#00E5FF"/>
                                     <Border Background="#1E293B" CornerRadius="4" Padding="6,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                                        <TextBlock x:Name="TxtVisionQuotaBadge" Text="Kota: 0/50" FontSize="11" Foreground="#A0AEC0"/>
+                                        <TextBlock x:Name="TxtVisionQuotaBadge" Text="Kota: 0/500" FontSize="11" Foreground="#A0AEC0"/>
                                     </Border>
                                 </StackPanel>
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="140"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="Vision AI Modu" FontSize="11" Foreground="#8F9BB3" VerticalAlignment="Center"/>
@@ -831,6 +850,19 @@
                                         <ComboBoxItem Content="Kapalı (Yalnızca Yerel OCR)" Tag="Off"/>
                                         <ComboBoxItem Content="Akıllı Hibrit (Önerilen — OCR Yetersizse Vision)" Tag="SmartHybrid"/>
                                         <ComboBoxItem Content="Zorunlu Retro Vision (Doğrudan Gemini Vision)" Tag="ForceRetroVision"/>
+                                    </ComboBox>
+                                </Grid>
+                                <Grid Margin="0,0,0,8">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="140"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="Günlük Vision Kotası" FontSize="11" Foreground="#8F9BB3" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="CmbVisionDailyLimit" Grid.Column="1" Margin="12,0,0,0" SelectedIndex="1" SelectionChanged="OnVisionDailyLimitChanged">
+                                        <ComboBoxItem Content="250 istek / gün" Tag="250"/>
+                                        <ComboBoxItem Content="500 istek / gün (Önerilen)" Tag="500"/>
+                                        <ComboBoxItem Content="1000 istek / gün" Tag="1000"/>
+                                        <ComboBoxItem Content="Sınırsız (∞)" Tag="0"/>
                                     </ComboBox>
                                 </Grid>
                                 <TextBlock Text="Kapalı: Yalnızca yerel OCR kullanılır. Akıllı Hibrit: Önce yerel OCR çalışır; yalnızca metin boş veya bozuk okunursa durağan kare Gemini Vision'a gönderilir. Zorunlu Retro Vision: Yerel OCR atlanır; durağan kareler kota korumalı olarak doğrudan Vision AI ile çevrilir." FontSize="11" Foreground="#8F9BB3" TextWrapping="Wrap"/>
