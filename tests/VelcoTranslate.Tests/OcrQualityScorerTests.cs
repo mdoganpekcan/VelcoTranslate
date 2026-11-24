@@ -56,4 +56,12 @@ public class OcrQualityScorerTests
         Assert.True(OcrQualityScorer.IsGibberish("fac:illtv MISSION OBüECTIVE Fac:illty'"));
         Assert.True(OcrQualityScorer.IsGibberish("MISSION OBüECTIVE Faclllty'Nala"));
     }
+
+    [Fact]
+    public void IsGibberish_ShortCorruptedAllCapsMissionObjective_ReturnsTrue()
+    {
+        Assert.True(OcrQualityScorer.IsGibberish("MISSION OBüECTIVE"));
+        Assert.False(OcrQualityScorer.IsGibberish("MISSION OBJECTIVE"));
+        Assert.False(OcrQualityScorer.IsGibberish("DON'T MOVE"));
+    }
 }

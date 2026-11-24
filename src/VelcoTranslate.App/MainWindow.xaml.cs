@@ -22,19 +22,13 @@ namespace VelcoTranslate.App;
 
 public partial class MainWindow : Window
 {
-    private const int HOTKEY_ID_F8 = 9001;
-    private const int HOTKEY_ID_F9 = 9002;
-    private const int HOTKEY_ID_F10 = 9003;
-
-    private const uint VK_F8 = 0x77;
-    private const uint VK_F9 = 0x78;
-    private const uint VK_F10 = 0x79;
-
     private readonly TranslationEngine _engine = new();
     private readonly ProfileStorageService _profileStorage = new();
     private readonly AppSettingsService _appSettingsService = new();
     private readonly ScreenCaptureService _previewCaptureService = new();
     private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
+    private readonly DispatcherTimer _hotkeyPollTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
+    private GlobalHotkeyService? _hotkeyService;
     private SubtitleOverlayWindow? _overlay;
     private HwndSource? _hwndSource;
     private readonly ObservableCollection<TranslationItemViewModel> _logItems = new();
@@ -450,9 +444,12 @@ public partial class MainWindow : Window
         _hwndSource = HwndSource.FromHwnd(hwnd);
         _hwndSource?.AddHook(HwndHook);
 
-        NativeMethods.RegisterHotKey(hwnd, HOTKEY_ID_F8, NativeMethods.MOD_NONE, VK_F8);
-        NativeMethods.RegisterHotKey(hwnd, HOTKEY_ID_F9, NativeMethods.MOD_NONE, VK_F9);
-        NativeMethods.RegisterHotKey(hwnd, HOTKEY_ID_F10, NativeMethods.MOD_NONE, VK_F10);
+        _hotkeyService = new GlobalHotkeyService();
+        _hotkeyService.HotkeyTriggered += OnGlobalHotkeyTriggered;
+        _hotkeyService.Start(hwnd);
+
+        _hotkeyPollTimer.Tick += (_, _) => _hotkeyService?.PollKeyStates();
+        _hotkeyPollTimer.Start();
 
         ScanPatches();
         UpdatePatchStats();
@@ -542,33 +539,50 @@ public partial class MainWindow : Window
 
     private nint HwndHook(nint hwnd, int msg, nint wParam, nint lParam, ref bool handled)
     {
-        if (msg == NativeMethods.WM_HOTKEY)
+        if (msg == NativeMethods.WM_HOTKEY && _hotkeyService != null)
         {
-            int id = wParam.ToInt32();
-            if (id == HOTKEY_ID_F8)
+            if (_hotkeyService.TryHandleWmHotkey(wParam.ToInt32()))
             {
-                Log.Info("UI", "F8 hotkey pressed — toggling engine");
-                SyncProfileFromUi();
-                _engine.Toggle();
-                handled = true;
-            }
-            else if (id == HOTKEY_ID_F9)
-            {
-                OnSelectRoiClicked(this, new RoutedEventArgs());
-                handled = true;
-            }
-            else if (id == HOTKEY_ID_F10)
-            {
-                if (_overlay != null)
-                {
-                    if (_overlay.IsVisible) _overlay.Hide();
-                    else _overlay.Show();
-                }
                 handled = true;
             }
         }
 
         return 0;
+    }
+
+    private void OnGlobalHotkeyTriggered(GlobalHotkeyAction action)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(() => ExecuteHotkeyAction(action));
+            return;
+        }
+
+        ExecuteHotkeyAction(action);
+    }
+
+    private void ExecuteHotkeyAction(GlobalHotkeyAction action)
+    {
+        switch (action)
+        {
+            case GlobalHotkeyAction.ToggleEngine:
+                Log.Info("UI", "F8 hotkey pressed — toggling engine");
+                SyncProfileFromUi();
+                _engine.Toggle();
+                break;
+
+            case GlobalHotkeyAction.SelectRoi:
+                OnSelectRoiClicked(this, new RoutedEventArgs());
+                break;
+
+            case GlobalHotkeyAction.ToggleOverlay:
+                if (_overlay != null)
+                {
+                    if (_overlay.IsVisible) _overlay.Hide();
+                    else _overlay.Show();
+                }
+                break;
+        }
     }
 
     private void OnToggleEngineClicked(object sender, RoutedEventArgs e)
@@ -2192,6 +2206,9 @@ public partial class MainWindow : Window
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
         _previewTimer.Stop();
+        _hotkeyPollTimer.Stop();
+        _hotkeyService?.Dispose();
+        _hotkeyService = null;
 
         // Son seçili profil ve ayarları diske kaydet
         SyncProfileFromUi();
@@ -2202,10 +2219,7 @@ public partial class MainWindow : Window
 
         SaveLastSelectedProfileName(_engine.CurrentProfile.GameName);
 
-        nint hwnd = new WindowInteropHelper(this).Handle;
-        NativeMethods.UnregisterHotKey(hwnd, HOTKEY_ID_F8);
-        NativeMethods.UnregisterHotKey(hwnd, HOTKEY_ID_F9);
-        NativeMethods.UnregisterHotKey(hwnd, HOTKEY_ID_F10);
+        _hwndSource?.RemoveHook(HwndHook);
 
         _engine.Dispose();
         _previewCaptureService.Dispose();

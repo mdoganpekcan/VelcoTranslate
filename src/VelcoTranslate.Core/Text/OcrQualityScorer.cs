@@ -414,7 +414,15 @@ public static class OcrQualityScorer
         }
 
         // Hard fail #3: Retro OCR corruption dominates the line (mid-word colons, corrupted ALL-CAPS, triple consonants, glued apostrophes).
-        if (corruptedTokenCount >= 2 && (double)corruptedTokenCount / validWordTokens >= 0.50)
+        // Short (1-2 word) texts: reject if any corrupted token exists (e.g. "MISSION OBüECTIVE").
+        if (validWordTokens >= 3)
+        {
+            if (corruptedTokenCount >= 2 && (double)corruptedTokenCount / validWordTokens >= 0.50)
+            {
+                return true;
+            }
+        }
+        else if (validWordTokens > 0 && corruptedTokenCount > 0)
         {
             return true;
         }
@@ -473,8 +481,9 @@ public static class OcrQualityScorer
 
     internal static bool HasGluedApostropheWord(string token)
     {
+        if (CommonEnglishWords.Contains(token)) return false;
         int idx = token.IndexOf('\'');
-        return idx >= 3 && idx + 1 < token.Length && char.IsUpper(token[idx + 1]);
+        return idx >= 3 && idx + 1 < token.Length && char.IsLower(token[idx - 1]) && char.IsUpper(token[idx + 1]);
     }
 
     private static bool IsVowel(char c) => c is
