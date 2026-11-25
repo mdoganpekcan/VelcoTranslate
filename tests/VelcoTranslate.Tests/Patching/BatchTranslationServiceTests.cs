@@ -304,6 +304,71 @@ public class BatchTranslationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task TranslateEntries_FallsBackToIndividualTranslation_WhenBatchRequestFailsWithNonRateLimitError()
+    {
+        var entries = new[]
+        {
+            new PatchEntry("k1", "Open Door", "sub.txt"),
+            new PatchEntry("k2", "Close Door", "sub.txt")
+        };
+
+        var provider = new FakeProvider
+        {
+            Handler = text =>
+            {
+                if (text.Contains("[0]", StringComparison.Ordinal))
+                {
+                    return TranslationResult.Failed(text, "FakeProvider", "HTTP 400 Payload too long");
+                }
+
+                string translated = text switch
+                {
+                    "Open Door" => "Kapiyi Ac",
+                    "Close Door" => "Kapiyi Kapat",
+                    _ => text
+                };
+                return new TranslationResult(text, translated, "FakeProvider", 1, false, true);
+            }
+        };
+
+        using var cache = new SqlitePatchCache(_dbPath);
+        var summary = await new BatchTranslationService((_, _) => Task.CompletedTask)
+            .TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(BatchSize: 2));
+
+        // 4 attempts for the failed batch (1 initial + 3 retries) + 2 individual fallback calls = 6
+        Assert.Equal(6, provider.CallCount);
+        Assert.Equal(0, summary.FallbackCount);
+        Assert.Equal(2, summary.NewlyTranslated);
+        Assert.Equal("Kapiyi Ac", summary.TranslationsByKey["k1"]);
+        Assert.Equal("Kapiyi Kapat", summary.TranslationsByKey["k2"]);
+    }
+
+    [Fact]
+    public async Task TranslateEntries_DoesNotFanOutIndividualCalls_WhenBatchHitsRateLimit()
+    {
+        var entries = new[]
+        {
+            new PatchEntry("k1", "Open Door", "sub.txt"),
+            new PatchEntry("k2", "Close Door", "sub.txt")
+        };
+
+        var provider = new FakeProvider
+        {
+            Handler = text => TranslationResult.Failed(text, "FakeProvider", "HTTP 429 Too Many Requests")
+        };
+
+        using var cache = new SqlitePatchCache(_dbPath);
+        var summary = await new BatchTranslationService((_, _) => Task.CompletedTask)
+            .TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(BatchSize: 2));
+
+        // Only 4 batch attempts (1 initial + 3 retries); must NOT fan out to per-item calls on 429
+        Assert.Equal(4, provider.CallCount);
+        Assert.Equal(2, summary.FallbackCount);
+        Assert.Equal("Open Door", summary.TranslationsByKey["k1"]);
+        Assert.Equal("Close Door", summary.TranslationsByKey["k2"]);
+    }
+
+    [Fact]
     public async Task TranslateEntries_ReportsProgressPhases()
     {
         var entries = new[] { new PatchEntry("k1", "Start", "ui.txt") };

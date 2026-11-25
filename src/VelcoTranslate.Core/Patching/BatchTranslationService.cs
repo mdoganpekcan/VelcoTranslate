@@ -278,12 +278,24 @@ public sealed partial class BatchTranslationService
             return results;
         }
 
-        if (!batchResult.IsSuccess)
+        if (!batchResult.IsSuccess && IsRateLimitOrQuotaError(batchResult.ErrorMessage))
         {
             return results;
         }
 
-        // Provider response missed or corrupted indexed markers; fall back to per-item translation.
+        // Fall back to per-item translation when indexed markers are missing/corrupted
+        // or when a batch request fails for non-rate-limit reasons (e.g. payload too large / HTTP 400).
+        return await TranslateIndividuallyAsync(batch, provider, options, ct).ConfigureAwait(false);
+    }
+
+    private async Task<string?[]> TranslateIndividuallyAsync(
+        IReadOnlyList<PreparedItem> batch,
+        ITranslationProvider provider,
+        PatchOptions options,
+        CancellationToken ct)
+    {
+        var results = new string?[batch.Count];
+
         for (int i = 0; i < batch.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -297,6 +309,20 @@ public sealed partial class BatchTranslationService
         }
 
         return results;
+    }
+
+    private static bool IsRateLimitOrQuotaError(string? errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(errorMessage))
+        {
+            return false;
+        }
+
+        return errorMessage.Contains("429", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("rate limit", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("rate-limit", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("too many requests", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("quota", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<TranslationResult> TranslateWithRetryAsync(
