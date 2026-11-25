@@ -12,6 +12,7 @@ namespace VelcoTranslate.App.Views;
 public partial class PatcherView : UserControl
 {
     private const int MaxLogLength = 60_000;
+    private static readonly SolidColorBrush SelectedPathBrush = CreateFrozenBrush("#ECEFF4");
 
     private readonly GamePatchOrchestrator _orchestrator = new();
     private TranslationManager? _translationManager;
@@ -23,6 +24,7 @@ public partial class PatcherView : UserControl
     private bool _isBusy;
     private bool _isAnalyzing;
     private int _analysisVersion;
+    private int _activePatchRunId;
 
     public event Action? SwitchToLiveOverlayRequested;
 
@@ -75,40 +77,47 @@ public partial class PatcherView : UserControl
             return;
         }
 
-        if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
-            e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } droppedPaths)
+        try
         {
-            return;
-        }
-
-        string firstPath = droppedPaths[0];
-        if (Directory.Exists(firstPath))
-        {
-            _manualRelativeFiles.Clear();
-            UpdateManualFilesUi();
-            await AnalyzeSelectedDirectoryAsync(firstPath);
-            return;
-        }
-
-        if (File.Exists(firstPath))
-        {
-            string? parentDir = Path.GetDirectoryName(firstPath);
-            if (string.IsNullOrWhiteSpace(parentDir) || !Directory.Exists(parentDir))
+            if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
+                e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } droppedPaths)
             {
                 return;
             }
 
-            string targetDirectory = string.IsNullOrWhiteSpace(_selectedGameDirectory) || !Directory.Exists(_selectedGameDirectory)
-                ? parentDir
-                : _selectedGameDirectory;
-
-            if (!IsPathInsideDirectory(targetDirectory, firstPath))
+            string firstPath = droppedPaths[0];
+            if (Directory.Exists(firstPath))
             {
-                targetDirectory = parentDir;
+                _manualRelativeFiles.Clear();
+                UpdateManualFilesUi();
+                await AnalyzeSelectedDirectoryAsync(firstPath);
+                return;
             }
 
-            SetManualFilesForDirectory(targetDirectory, droppedPaths.Where(File.Exists));
-            await AnalyzeSelectedDirectoryAsync(targetDirectory);
+            if (File.Exists(firstPath))
+            {
+                string? parentDir = Path.GetDirectoryName(firstPath);
+                if (string.IsNullOrWhiteSpace(parentDir) || !Directory.Exists(parentDir))
+                {
+                    return;
+                }
+
+                string targetDirectory = string.IsNullOrWhiteSpace(_selectedGameDirectory) || !Directory.Exists(_selectedGameDirectory)
+                    ? parentDir
+                    : _selectedGameDirectory;
+
+                if (!IsPathInsideDirectory(targetDirectory, firstPath))
+                {
+                    targetDirectory = parentDir;
+                }
+
+                SetManualFilesForDirectory(targetDirectory, droppedPaths.Where(File.Exists));
+                await AnalyzeSelectedDirectoryAsync(targetDirectory);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"❌ Sürükle-bırak işlenirken hata oluştu: {ex.Message}");
         }
     }
 
@@ -119,21 +128,28 @@ public partial class PatcherView : UserControl
             return;
         }
 
-        var dialog = new OpenFolderDialog
+        try
         {
-            Title = "Oyun Klasörünü Seçin"
-        };
+            var dialog = new OpenFolderDialog
+            {
+                Title = "Oyun Klasörünü Seçin"
+            };
 
-        if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
-        {
-            dialog.InitialDirectory = _selectedGameDirectory;
+            if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            {
+                dialog.InitialDirectory = _selectedGameDirectory;
+            }
+
+            if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+            {
+                _manualRelativeFiles.Clear();
+                UpdateManualFilesUi();
+                await AnalyzeSelectedDirectoryAsync(dialog.FolderName);
+            }
         }
-
-        if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+        catch (Exception ex)
         {
-            _manualRelativeFiles.Clear();
-            UpdateManualFilesUi();
-            await AnalyzeSelectedDirectoryAsync(dialog.FolderName);
+            AppendLog($"❌ Klasör seçilirken hata oluştu: {ex.Message}");
         }
     }
 
@@ -144,51 +160,58 @@ public partial class PatcherView : UserControl
             return;
         }
 
-        var dialog = new OpenFileDialog
+        try
         {
-            Title = "Çevrilecek Dil Dosyalarını Seçin",
-            Multiselect = true,
-            Filter = "Desteklenen Dil Dosyaları (*.json;*.txt;*.csv;*.po;*.xml;*.fbz)|*.json;*.txt;*.csv;*.po;*.xml;*.fbz|Tüm Dosyalar (*.*)|*.*"
-        };
+            var dialog = new OpenFileDialog
+            {
+                Title = "Çevrilecek Dil Dosyalarını Seçin",
+                Multiselect = true,
+                Filter = "Desteklenen Dil Dosyaları (*.json;*.txt;*.csv;*.po;*.xml;*.fbz)|*.json;*.txt;*.csv;*.po;*.xml;*.fbz|Tüm Dosyalar (*.*)|*.*"
+            };
 
-        if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
-        {
-            dialog.InitialDirectory = _selectedGameDirectory;
+            if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            {
+                dialog.InitialDirectory = _selectedGameDirectory;
+            }
+
+            if (dialog.ShowDialog() != true || dialog.FileNames.Length == 0)
+            {
+                return;
+            }
+
+            string? firstParentDir = Path.GetDirectoryName(dialog.FileNames[0]);
+            if (string.IsNullOrWhiteSpace(firstParentDir))
+            {
+                return;
+            }
+
+            string targetDirectory = !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory)
+                ? _selectedGameDirectory
+                : firstParentDir;
+
+            // If none of the picked files live inside the currently selected game folder, switch to the picked file's folder.
+            bool anyInsideCurrent = dialog.FileNames.Any(f => IsPathInsideDirectory(targetDirectory, f));
+            if (!anyInsideCurrent)
+            {
+                targetDirectory = firstParentDir;
+            }
+
+            bool directoryChanged = !string.Equals(_selectedGameDirectory, targetDirectory, StringComparison.OrdinalIgnoreCase);
+            SetManualFilesForDirectory(targetDirectory, dialog.FileNames);
+
+            if (directoryChanged || _lastAnalysis is null)
+            {
+                await AnalyzeSelectedDirectoryAsync(targetDirectory);
+            }
+            else
+            {
+                ApplyAnalysisToUi(_lastAnalysis);
+                UpdateActionButtonsState();
+            }
         }
-
-        if (dialog.ShowDialog() != true || dialog.FileNames.Length == 0)
+        catch (Exception ex)
         {
-            return;
-        }
-
-        string? firstParentDir = Path.GetDirectoryName(dialog.FileNames[0]);
-        if (string.IsNullOrWhiteSpace(firstParentDir))
-        {
-            return;
-        }
-
-        string targetDirectory = !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory)
-            ? _selectedGameDirectory
-            : firstParentDir;
-
-        // If none of the picked files live inside the currently selected game folder, switch to the picked file's folder.
-        bool anyInsideCurrent = dialog.FileNames.Any(f => IsPathInsideDirectory(targetDirectory, f));
-        if (!anyInsideCurrent)
-        {
-            targetDirectory = firstParentDir;
-        }
-
-        bool directoryChanged = !string.Equals(_selectedGameDirectory, targetDirectory, StringComparison.OrdinalIgnoreCase);
-        SetManualFilesForDirectory(targetDirectory, dialog.FileNames);
-
-        if (directoryChanged || _lastAnalysis is null)
-        {
-            await AnalyzeSelectedDirectoryAsync(targetDirectory);
-        }
-        else
-        {
-            ApplyAnalysisToUi(_lastAnalysis);
-            UpdateActionButtonsState();
+            AppendLog($"❌ Manuel dosya seçilirken hata oluştu: {ex.Message}");
         }
     }
 
@@ -248,13 +271,14 @@ public partial class PatcherView : UserControl
 
         _isBusy = true;
         _patchCts = new CancellationTokenSource();
+        int runId = ++_activePatchRunId;
         ResetProgressUi("Başlatılıyor...");
         UpdateActionButtonsState();
 
         AppendLog($"🚀 Yama başlatıldı: {_selectedGameDirectory}");
         AppendLog($"🌐 Sağlayıcı: {provider.Name} | Türkçe Düzeltme: {(options.ApplyTurkishPostEdit ? "Açık" : "Kapalı")} | Eski Font: {(options.ApplyAsciiFallback ? "Açık" : "Kapalı")}");
 
-        var progress = new Progress<PatchProgress>(OnPatchProgressReported);
+        var progress = new Progress<PatchProgress>(p => OnPatchProgressReported(runId, p));
 
         try
         {
@@ -267,6 +291,9 @@ public partial class PatcherView : UserControl
                 customCacheDbPath: null,
                 progress: progress,
                 ct: _patchCts.Token);
+
+            // Invalidate runId so late queued Dispatcher progress callbacks cannot overwrite final UI state.
+            _activePatchRunId++;
 
             int totalHandled = Math.Max(
                 result.InjectedCount,
@@ -297,11 +324,13 @@ public partial class PatcherView : UserControl
         }
         catch (OperationCanceledException)
         {
+            _activePatchRunId++;
             TxtProgressPhase.Text = "İptal Edildi";
             AppendLog("⏹ İşlem kullanıcı tarafından iptal edildi. Oyun dosyaları değiştirilmedi.");
         }
         catch (Exception ex)
         {
+            _activePatchRunId++;
             TxtProgressPhase.Text = "Hata";
             AppendLog($"❌ Beklenmeyen hata: {ex.Message}");
         }
@@ -397,7 +426,7 @@ public partial class PatcherView : UserControl
         }
     }
 
-    private void OnUnloaded(object sender, RoutedEventArgs e)
+    public void CancelActivePatch()
     {
         CancellationTokenSource? cts = _patchCts;
         if (cts is not null)
@@ -417,10 +446,11 @@ public partial class PatcherView : UserControl
     {
         int version = ++_analysisVersion;
         _selectedGameDirectory = directory;
+        _lastAnalysis = null;
         _isAnalyzing = true;
 
         TxtGameDirectory.Text = directory;
-        TxtGameDirectory.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#ECEFF4"));
+        TxtGameDirectory.Foreground = SelectedPathBrush;
         DetectionInfoPanel.Visibility = Visibility.Visible;
         AntiCheatAlertPanel.Visibility = Visibility.Collapsed;
         BackupStatusBadge.Visibility = Visibility.Collapsed;
@@ -566,8 +596,13 @@ public partial class PatcherView : UserControl
         }
     }
 
-    private void OnPatchProgressReported(PatchProgress progress)
+    private void OnPatchProgressReported(int runId, PatchProgress progress)
     {
+        if (runId != _activePatchRunId)
+        {
+            return;
+        }
+
         TxtProgressPhase.Text = LocalizePhase(progress.CurrentPhase);
 
         if (progress.Total > 0)
@@ -577,11 +612,15 @@ public partial class PatcherView : UserControl
             TxtProgressPercent.Text = $"%{percent:F0}";
         }
 
-        int newlyTranslated = Math.Max(0, progress.Completed - progress.CachedHits - progress.FallbackCount);
         TxtStatTotal.Text = progress.Total.ToString("N0");
         TxtStatCached.Text = progress.CachedHits.ToString("N0");
-        TxtStatTranslated.Text = newlyTranslated.ToString("N0");
         TxtStatFallback.Text = progress.FallbackCount.ToString("N0");
+
+        if (progress.CurrentPhase is "Cache" or "Translating" or "Completed")
+        {
+            int newlyTranslated = Math.Max(0, progress.Completed - progress.CachedHits - progress.FallbackCount);
+            TxtStatTranslated.Text = newlyTranslated.ToString("N0");
+        }
 
         if (!string.IsNullOrWhiteSpace(progress.LogMessage))
         {
@@ -638,7 +677,9 @@ public partial class PatcherView : UserControl
     private static string LocalizePhase(string phase) => phase switch
     {
         "Extracting" => "Metinler çıkarılıyor...",
+        "Cache" => "Önbellek kontrol ediliyor...",
         "Translating" => "Metinler çevriliyor...",
+        "Completed" => "Çeviri tamamlandı",
         "Backup" => "Orijinal dosyalar yedekleniyor...",
         "Injecting" => "Çeviriler oyuna uygulanıyor...",
         "Done" => "Tamamlandı",
@@ -647,9 +688,21 @@ public partial class PatcherView : UserControl
 
     private static bool IsPathInsideDirectory(string baseDirectory, string candidatePath)
     {
-        string normalizedBase = Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory))
-            + Path.DirectorySeparatorChar;
+        string normalizedBase = Path.GetFullPath(baseDirectory);
+        if (!normalizedBase.EndsWith(Path.DirectorySeparatorChar) &&
+            !normalizedBase.EndsWith(Path.AltDirectorySeparatorChar))
+        {
+            normalizedBase += Path.DirectorySeparatorChar;
+        }
+
         string normalizedCandidate = Path.GetFullPath(candidatePath);
         return normalizedCandidate.StartsWith(normalizedBase, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static SolidColorBrush CreateFrozenBrush(string hexColor)
+    {
+        var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hexColor));
+        brush.Freeze();
+        return brush;
     }
 }

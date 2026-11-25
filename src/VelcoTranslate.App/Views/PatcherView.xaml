@@ -4,7 +4,6 @@
              AllowDrop="True"
              DragOver="OnDragOver"
              Drop="OnDrop"
-             Unloaded="OnUnloaded"
              Background="Transparent"
              Foreground="#ECEFF4">
     <UserControl.Resources>

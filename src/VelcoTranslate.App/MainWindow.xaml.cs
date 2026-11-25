@@ -2603,6 +2603,7 @@ public partial class MainWindow : Window
 
     private void OnWindowClosing(object? sender, System.ComponentModel.CancelEventArgs e)
     {
+        PatcherViewControl.CancelActivePatch();
         _previewTimer.Stop();
         _hotkeyPollTimer.Stop();
         _autoSwitchTimer.Stop();
