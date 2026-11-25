@@ -462,4 +462,58 @@ public class GenericTextHandlerTests : IDisposable
         Assert.Single(explicitEntries);
         Assert.Equal("Assembly-CSharp.dll", explicitEntries[0].SourceText);
     }
+
+    [Fact]
+    public void XmlHandler_ExtractsAndInjectsMixedContentRichText()
+    {
+        string path = Path.Combine(_tempDir, "mixed.xml");
+        File.WriteAllText(path, "<strings><p>Hello <b>Marine</b>, welcome!</p></strings>\n");
+
+        var handler = new GenericTextHandler();
+        var entries = handler.Extract(_tempDir, new[] { "mixed.xml" });
+        Assert.Equal(3, entries.Count);
+        Assert.Contains(entries, e => e.SourceText == "Hello");
+        Assert.Contains(entries, e => e.SourceText == "Marine");
+        Assert.Contains(entries, e => e.SourceText == ", welcome!");
+
+        var map = entries.ToDictionary(
+            e => e.Key,
+            e => e.SourceText switch
+            {
+                "Hello" => "Merhaba",
+                "Marine" => "Asker",
+                ", welcome!" => ", hoş geldin!",
+                _ => e.SourceText
+            });
+
+        int updated = handler.Inject(_tempDir, map, new[] { "mixed.xml" });
+        Assert.Equal(3, updated);
+
+        string result = File.ReadAllText(path);
+        Assert.Contains("<p>Merhaba <b>Asker</b>, hoş geldin!</p>", result);
+    }
+
+    [Fact]
+    public void TxtHandler_ProtectsHtmlAttributesAndBracesInRichTextBlocks()
+    {
+        string path = Path.Combine(_tempDir, "rich.txt");
+        File.WriteAllText(
+            path,
+            "entry_01\n{\n<img src=\"logo.tga\" width=\"125\">\n<b>Title</b>\n}\n");
+
+        var handler = new GenericTextHandler();
+        var entries = handler.Extract(_tempDir, new[] { "rich.txt" });
+
+        Assert.Single(entries);
+        Assert.Equal("Title", entries[0].SourceText);
+
+        int updated = handler.Inject(
+            _tempDir,
+            new Dictionary<string, string> { [entries[0].Key] = "Başlık" },
+            new[] { "rich.txt" });
+
+        Assert.Equal(1, updated);
+        string result = File.ReadAllText(path);
+        Assert.Equal("entry_01\n{\n<img src=\"logo.tga\" width=\"125\">\n<b>Başlık</b>\n}\n", result);
+    }
 }
