@@ -276,7 +276,51 @@ public partial class MainWindow : Window
                 _engine.TranslationManager.DeepLProvider.ApiKey = _appSettings.DeepLApiKey;
             }
         }
+        SyncOpenAiProvider(_engine.CurrentProfile);
+        SyncGlossaryFromProfile(_engine.CurrentProfile);
         UpdateProfileManagementUi();
+    }
+
+    private void SyncOpenAiProvider(GameProfile profile)
+    {
+        string baseUrl = !string.IsNullOrWhiteSpace(_appSettings?.OpenAiBaseUrl)
+            ? _appSettings.OpenAiBaseUrl
+            : profile.OpenAiBaseUrl;
+        string model = !string.IsNullOrWhiteSpace(_appSettings?.OpenAiModel)
+            ? _appSettings.OpenAiModel
+            : profile.OpenAiModel;
+        string apiKey = !string.IsNullOrWhiteSpace(_appSettings?.OpenAiApiKey)
+            ? _appSettings.OpenAiApiKey
+            : profile.OpenAiApiKey;
+
+        if (!string.IsNullOrWhiteSpace(baseUrl))
+        {
+            _engine.TranslationManager.OpenAiProvider.BaseUrl = baseUrl;
+        }
+
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            _engine.TranslationManager.OpenAiProvider.Model = model;
+        }
+
+        if (!string.IsNullOrWhiteSpace(apiKey))
+        {
+            _engine.TranslationManager.OpenAiProvider.ApiKey = apiKey;
+        }
+    }
+
+    private void SyncGlossaryFromProfile(GameProfile profile)
+    {
+        _engine.TranslationManager.Glossary.Clear();
+        if (profile.GlossaryTerms is null)
+        {
+            return;
+        }
+
+        foreach (var kvp in profile.GlossaryTerms)
+        {
+            _engine.TranslationManager.Glossary.AddOrUpdateTerm(kvp.Key, kvp.Value);
+        }
     }
 
     private string? LoadLastSelectedProfileName()
@@ -1860,8 +1904,10 @@ public partial class MainWindow : Window
                 _engine.TranslationManager.DeepLProvider.ApiKey = activeDeepLKey;
             }
 
-            TxtOpenAiUrl.Text = !string.IsNullOrWhiteSpace(p.OpenAiBaseUrl) ? p.OpenAiBaseUrl : (_appSettings?.OpenAiBaseUrl ?? string.Empty);
-            TxtOpenAiModel.Text = !string.IsNullOrWhiteSpace(p.OpenAiModel) ? p.OpenAiModel : (_appSettings?.OpenAiModel ?? string.Empty);
+            TxtOpenAiUrl.Text = !string.IsNullOrWhiteSpace(_appSettings?.OpenAiBaseUrl) ? _appSettings.OpenAiBaseUrl : p.OpenAiBaseUrl;
+            TxtOpenAiModel.Text = !string.IsNullOrWhiteSpace(_appSettings?.OpenAiModel) ? _appSettings.OpenAiModel : p.OpenAiModel;
+            SyncOpenAiProvider(p);
+            SyncGlossaryFromProfile(p);
 
             if (p.PreferredProvider.Contains("Local") || p.PreferredProvider.Contains("Yerel"))
             {

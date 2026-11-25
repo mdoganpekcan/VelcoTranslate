@@ -22,7 +22,7 @@ public class BatchTranslationServiceTests : IDisposable
 
     private sealed class FakeProvider : ITranslationProvider
     {
-        public string Name => "FakeProvider";
+        public string Name { get; set; } = "FakeProvider";
         public int CallCount { get; private set; }
         public List<string> ReceivedInputs { get; } = new();
 
@@ -304,13 +304,14 @@ public class BatchTranslationServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task TranslateEntries_FallsBackToIndividualTranslation_WhenBatchRequestFailsWithNonRateLimitError()
+    public async Task TranslateEntries_FallsBackToIndividualTranslationImmediately_WhenBatchRequestFailsWithPayloadError()
     {
         var entries = new[]
         {
             new PatchEntry("k1", "Open Door", "sub.txt"),
             new PatchEntry("k2", "Close Door", "sub.txt")
         };
+        var recordedDelays = new List<TimeSpan>();
 
         var provider = new FakeProvider
         {
@@ -332,15 +333,119 @@ public class BatchTranslationServiceTests : IDisposable
         };
 
         using var cache = new SqlitePatchCache(_dbPath);
-        var summary = await new BatchTranslationService((_, _) => Task.CompletedTask)
+        var summary = await new BatchTranslationService((delay, _) =>
+            {
+                recordedDelays.Add(delay);
+                return Task.CompletedTask;
+            })
             .TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(BatchSize: 2));
 
-        // 4 attempts for the failed batch (1 initial + 3 retries) + 2 individual fallback calls = 6
-        Assert.Equal(6, provider.CallCount);
+        // 1 batch attempt (0 retry sleeps on HTTP 400) + 2 individual fallback calls = 3
+        Assert.Equal(3, provider.CallCount);
+        Assert.Empty(recordedDelays);
+        Assert.Null(summary.FatalError);
         Assert.Equal(0, summary.FallbackCount);
         Assert.Equal(2, summary.NewlyTranslated);
         Assert.Equal("Kapiyi Ac", summary.TranslationsByKey["k1"]);
         Assert.Equal("Kapiyi Kapat", summary.TranslationsByKey["k2"]);
+    }
+
+    [Theory]
+    [InlineData("Gemini API anahtarı eksik.")]
+    [InlineData("HTTP 401 Unauthorized")]
+    public async Task TranslateEntries_FailsFastWithZeroRetries_OnFatalAuthOrConfigError(string fatalMessage)
+    {
+        var entries = new[]
+        {
+            new PatchEntry("k1", "Line 1", "sub.txt"),
+            new PatchEntry("k2", "Line 2", "sub.txt"),
+            new PatchEntry("k3", "Line 3", "sub.txt"),
+            new PatchEntry("k4", "Line 4", "sub.txt")
+        };
+        var recordedDelays = new List<TimeSpan>();
+
+        var provider = new FakeProvider
+        {
+            Handler = text => TranslationResult.Failed(text, "FakeProvider", fatalMessage)
+        };
+
+        using var cache = new SqlitePatchCache(_dbPath);
+        var summary = await new BatchTranslationService((delay, _) =>
+            {
+                recordedDelays.Add(delay);
+                return Task.CompletedTask;
+            })
+            .TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(BatchSize: 2));
+
+        // Must stop on the very first batch attempt with 0 retries, 0 per-item fallback, and 0 remaining batches.
+        Assert.Equal(1, provider.CallCount);
+        Assert.Empty(recordedDelays);
+        Assert.Equal(fatalMessage, summary.FatalError);
+        Assert.Equal(0, summary.NewlyTranslated);
+        Assert.Equal(4, summary.FallbackCount);
+    }
+
+    [Fact]
+    public async Task TranslateEntries_DoesNotSleepOnDeterministicDictionaryMiss()
+    {
+        var entries = new[]
+        {
+            new PatchEntry("k1", "Quest Complete", "ui.txt"),
+            new PatchEntry("k2", "Unknown Exotic Line", "ui.txt")
+        };
+        var recordedDelays = new List<TimeSpan>();
+
+        var provider = new FakeProvider
+        {
+            Name = "Yerel Çevrimdışı Sözlük (0.1 ms Offline)",
+            Handler = text => text == "Quest Complete"
+                ? new TranslationResult(text, "Görev Tamamlandı", "Yerel Çevrimdışı Sözlük (0.1 ms Offline)", 1, false, true)
+                : TranslationResult.Failed(text, "Yerel Çevrimdışı Sözlük (0.1 ms Offline)", "Sözlükte bulunamadı")
+        };
+
+        using var cache = new SqlitePatchCache(_dbPath);
+        var summary = await new BatchTranslationService((delay, _) =>
+            {
+                recordedDelays.Add(delay);
+                return Task.CompletedTask;
+            })
+            .TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(ApplyTurkishPostEdit: false, BatchSize: 2));
+
+        Assert.Equal(2, provider.CallCount);
+        Assert.Empty(recordedDelays);
+        Assert.Null(summary.FatalError);
+        Assert.Equal(1, summary.NewlyTranslated);
+        Assert.Equal(1, summary.FallbackCount);
+        Assert.Equal("Görev Tamamlandı", summary.TranslationsByKey["k1"]);
+        Assert.Equal("Unknown Exotic Line", summary.TranslationsByKey["k2"]);
+    }
+
+    [Fact]
+    public async Task TranslateEntries_CapsBatchCharacterBudgetTo800ForGetProviders()
+    {
+        string lineA = "A:" + new string('a', 450);
+        string lineB = "B:" + new string('b', 450);
+
+        var entries = new[]
+        {
+            new PatchEntry("k1", lineA, "lore.txt"),
+            new PatchEntry("k2", lineB, "lore.txt")
+        };
+
+        var provider = new FakeProvider
+        {
+            Name = "Google Translate Web (Ücretsiz)",
+            Handler = text => new TranslationResult(text, text, "Google Translate Web (Ücretsiz)", 1, false, true)
+        };
+
+        using var cache = new SqlitePatchCache(_dbPath);
+        var summary = await new BatchTranslationService((_, _) => Task.CompletedTask)
+            .TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(ApplyTurkishPostEdit: false, BatchSize: 10));
+
+        // 450 + 450 > 800, so Google Web must split into 2 separate requests.
+        Assert.Equal(2, provider.CallCount);
+        Assert.All(provider.ReceivedInputs, input => Assert.True(input.Length <= 800));
+        Assert.Equal(2, summary.NewlyTranslated);
     }
 
     [Fact]

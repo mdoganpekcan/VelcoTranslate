@@ -29,4 +29,5 @@ public sealed record BatchTranslationSummary(
     int TotalEntries,
     int CachedHits,
     int NewlyTranslated,
-    int FallbackCount);
+    int FallbackCount,
+    string? FatalError = null);

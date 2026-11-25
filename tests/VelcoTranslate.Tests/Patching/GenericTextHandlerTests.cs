@@ -321,4 +321,71 @@ public class GenericTextHandlerTests : IDisposable
         Assert.Equal("en.json", detection.TargetFiles[0]);
         Assert.Equal(1, detection.EstimatedEntries);
     }
+
+    [Fact]
+    public void EncodingHelper_TransliteratesNonLatin1TurkishCharsWithoutQuestionMarks()
+    {
+        string path = Path.Combine(_tempDir, "latin1.txt");
+        // Seed with a Latin-1 byte sequence (0xE9 = 'é') that is invalid UTF-8 so Latin-1 is detected.
+        byte[] latin1Original = Encoding.Latin1.GetBytes("title=Caf\u00E9 Menu\n");
+        File.WriteAllBytes(path, latin1Original);
+
+        var handler = new GenericTextHandler();
+        var entries = handler.Extract(_tempDir, new[] { "latin1.txt" });
+        Assert.Single(entries);
+
+        var translations = new Dictionary<string, string>
+        {
+            [entries[0].Key] = "Çağrı Işık Şehir Özür İğne ĞŞ"
+        };
+
+        int updated = handler.Inject(_tempDir, translations, new[] { "latin1.txt" });
+        Assert.Equal(1, updated);
+
+        byte[] writtenBytes = File.ReadAllBytes(path);
+        string decoded = Encoding.Latin1.GetString(writtenBytes);
+        Assert.DoesNotContain('?', decoded);
+        Assert.Contains("title=Çagri Isik Sehir Özür Igne GS", decoded);
+    }
+
+    [Fact]
+    public void GenericTextHandler_SkipsDuplicateKeyJsonInDirectoryScan()
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "valid.json"), """{"play":"Play"}""");
+        File.WriteAllText(Path.Combine(_tempDir, "dup.json"), """{"play":"Play","play":"Play Again"}""");
+
+        var handler = new GenericTextHandler();
+        var detection = handler.Detect(_tempDir);
+
+        Assert.True(detection.IsDetected);
+        Assert.Single(detection.TargetFiles);
+        Assert.Equal("valid.json", detection.TargetFiles[0]);
+
+        var entries = handler.Extract(_tempDir);
+        Assert.Single(entries);
+        Assert.Equal("valid.json", entries[0].RelativeFilePath);
+
+        Assert.Throws<InvalidDataException>(() => handler.Extract(_tempDir, new[] { "dup.json" }));
+    }
+
+    [Fact]
+    public void GenericTextHandler_SkipsNonLocalizationTextFilesAndNumericOnlyLines()
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "README.txt"), "Welcome to the game readme\n");
+        File.WriteAllText(Path.Combine(_tempDir, "steam_appid.txt"), "123456\n");
+        File.WriteAllText(Path.Combine(_tempDir, "license.txt"), "MIT License\n");
+        File.WriteAllText(Path.Combine(_tempDir, "dialogue.txt"), "12345\nversion=42\ngreeting=Hello Hero\n");
+
+        var handler = new GenericTextHandler();
+        var detection = handler.Detect(_tempDir);
+
+        Assert.True(detection.IsDetected);
+        Assert.Single(detection.TargetFiles);
+        Assert.Equal("dialogue.txt", detection.TargetFiles[0]);
+        Assert.Equal(1, detection.EstimatedEntries);
+
+        var entries = handler.Extract(_tempDir);
+        Assert.Single(entries);
+        Assert.Equal("Hello Hero", entries[0].SourceText);
+    }
 }

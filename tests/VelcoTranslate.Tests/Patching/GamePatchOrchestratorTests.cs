@@ -233,4 +233,71 @@ public class GamePatchOrchestratorTests : IDisposable
         using var reader = new StreamReader(entry!.Open(), Encoding.UTF8);
         return reader.ReadToEnd();
     }
+
+    private sealed class AlwaysFailingProvider(string errorMessage) : ITranslationProvider
+    {
+        public string Name => "AlwaysFail";
+        public int CallCount { get; private set; }
+
+        public Task<TranslationResult> TranslateAsync(string text, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
+        {
+            CallCount++;
+            return Task.FromResult(TranslationResult.Failed(text, Name, errorMessage));
+        }
+    }
+
+    [Fact]
+    public async Task ApplyPatchAsync_ReturnsFailureWithNoBackupsAndUntouchedFile_WhenZeroStringsTranslated()
+    {
+        string jsonFile = Path.Combine(_tempDir, "en.json");
+        const string originalContent = """{"play":"Play","quit":"Quit"}""";
+        File.WriteAllText(jsonFile, originalContent);
+
+        var provider = new AlwaysFailingProvider("HTTP 401 Unauthorized - API key missing");
+        var orch = new GamePatchOrchestrator();
+        var result = await orch.ApplyPatchAsync(
+            _tempDir,
+            provider,
+            new PatchOptions(ApplyTurkishPostEdit: false),
+            manualFiles: new[] { "en.json" },
+            customCacheDbPath: _cacheDb);
+
+        Assert.False(result.Success);
+        Assert.False(result.BlockedByAntiCheat);
+        Assert.Equal(0, result.TranslatedCount);
+        Assert.Equal(0, result.CachedCount);
+        Assert.Equal(0, result.InjectedCount);
+        Assert.Equal(1, provider.CallCount);
+        Assert.Contains("401", result.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.False(File.Exists(jsonFile + BackupManager.BackupExtension));
+        Assert.False(File.Exists(Path.Combine(_tempDir, BackupManager.ManifestFileName)));
+        Assert.Equal(originalContent, File.ReadAllText(jsonFile));
+    }
+
+    [Fact]
+    public async Task ApplyPatchAsync_ReturnsFailureWithNoBackups_WhenAllEntriesMissDeterministically()
+    {
+        string jsonFile = Path.Combine(_tempDir, "en.json");
+        const string originalContent = """{"play":"Unmatched Phrase"}""";
+        File.WriteAllText(jsonFile, originalContent);
+
+        var provider = new AlwaysFailingProvider("Sözlükte bulunamadı");
+        var orch = new GamePatchOrchestrator();
+        var result = await orch.ApplyPatchAsync(
+            _tempDir,
+            provider,
+            new PatchOptions(ApplyTurkishPostEdit: false),
+            manualFiles: new[] { "en.json" },
+            customCacheDbPath: _cacheDb);
+
+        Assert.False(result.Success);
+        Assert.False(result.BlockedByAntiCheat);
+        Assert.Equal(0, result.TranslatedCount);
+        Assert.Equal(0, result.CachedCount);
+        Assert.Equal(0, result.InjectedCount);
+        Assert.Equal(1, result.FallbackCount);
+        Assert.False(File.Exists(jsonFile + BackupManager.BackupExtension));
+        Assert.False(File.Exists(Path.Combine(_tempDir, BackupManager.ManifestFileName)));
+        Assert.Equal(originalContent, File.ReadAllText(jsonFile));
+    }
 }

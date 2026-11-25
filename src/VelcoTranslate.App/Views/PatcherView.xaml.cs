@@ -426,6 +426,35 @@ public partial class PatcherView : UserControl
         }
     }
 
+    private void OnClearCacheClicked(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || string.IsNullOrWhiteSpace(_selectedGameDirectory))
+        {
+            return;
+        }
+
+        try
+        {
+            string dbPath = SqlitePatchCache.GetDefaultDatabasePath(_selectedGameDirectory);
+            DeleteFileIfExists(dbPath);
+            DeleteFileIfExists(dbPath + "-wal");
+            DeleteFileIfExists(dbPath + "-shm");
+            AppendLog("🧹 Bu oyun için yama önbelleği temizlendi.");
+        }
+        catch (Exception ex)
+        {
+            AppendLog($"❌ Önbellek temizlenirken hata oluştu: {ex.Message}");
+        }
+    }
+
+    private static void DeleteFileIfExists(string path)
+    {
+        if (File.Exists(path))
+        {
+            File.Delete(path);
+        }
+    }
+
     public void CancelActivePatch()
     {
         CancellationTokenSource? cts = _patchCts;
@@ -656,6 +685,7 @@ public partial class PatcherView : UserControl
         BtnApplyPatch.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && !blockedByAntiCheat && hasTargets;
         BtnCancelPatch.IsEnabled = _isBusy && _patchCts is not null;
         BtnRestoreBackup.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && hasActiveBackup;
+        BtnClearCache.IsEnabled = !_isBusy && hasDirectory;
     }
 
     private void AppendLog(string message)

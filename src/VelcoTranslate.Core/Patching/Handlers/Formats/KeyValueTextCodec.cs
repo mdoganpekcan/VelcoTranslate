@@ -1,3 +1,4 @@
+using System.Globalization;
 using VelcoTranslate.Core.Patching.Models;
 
 namespace VelcoTranslate.Core.Patching.Handlers.Formats;
@@ -18,7 +19,7 @@ internal static class KeyValueTextCodec
 
             int eqIndex = line.IndexOf('=');
             string value = eqIndex > 0 ? line[(eqIndex + 1)..] : line;
-            if (string.IsNullOrWhiteSpace(value))
+            if (string.IsNullOrWhiteSpace(value) || IsNumericOnly(value))
             {
                 continue;
             }
@@ -71,5 +72,12 @@ internal static class KeyValueTextCodec
 
         string trimmed = line.TrimStart();
         return trimmed.StartsWith('#') || trimmed.StartsWith(';');
+    }
+
+    private static bool IsNumericOnly(string value)
+    {
+        ReadOnlySpan<char> trimmed = value.AsSpan().Trim();
+        return trimmed.Length > 0 &&
+               decimal.TryParse(trimmed, NumberStyles.Number, CultureInfo.InvariantCulture, out _);
     }
 }

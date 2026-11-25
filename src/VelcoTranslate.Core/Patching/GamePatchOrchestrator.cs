@@ -135,6 +135,30 @@ public sealed class GamePatchOrchestrator
                     .ConfigureAwait(false);
             }
 
+            if (!string.IsNullOrWhiteSpace(summary.FatalError))
+            {
+                return new PatchRunResult(
+                    Success: false,
+                    Message: summary.FatalError,
+                    TranslatedCount: summary.NewlyTranslated,
+                    CachedCount: summary.CachedHits,
+                    FallbackCount: summary.FallbackCount,
+                    InjectedCount: 0,
+                    BlockedByAntiCheat: false);
+            }
+
+            if (summary.NewlyTranslated == 0 && summary.CachedHits == 0)
+            {
+                return new PatchRunResult(
+                    Success: false,
+                    Message: "No strings could be translated. Original game files were left untouched.",
+                    TranslatedCount: 0,
+                    CachedCount: 0,
+                    FallbackCount: summary.FallbackCount,
+                    InjectedCount: 0,
+                    BlockedByAntiCheat: false);
+            }
+
             // 5. Back up target files right before injection.
             ct.ThrowIfCancellationRequested();
             List<string> targetFiles = entries

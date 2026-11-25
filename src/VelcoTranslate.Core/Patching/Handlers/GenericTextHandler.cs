@@ -16,6 +16,19 @@ public sealed class GenericTextHandler : IGamePatchHandler
         ".xml"
     };
 
+    private static readonly HashSet<string> SkippedFileNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "readme.txt",
+        "license.txt",
+        "licence.txt",
+        "changelog.txt",
+        "changes.txt",
+        "credits.txt",
+        "steam_appid.txt",
+        "eula.txt",
+        "thirdpartynotices.txt"
+    };
+
     public string EngineName => "Generic Text";
 
     public int Priority => 10;
@@ -171,7 +184,8 @@ public sealed class GenericTextHandler : IGamePatchHandler
         {
             string fileName = Path.GetFileName(fullPath);
             if (fileName.Equals(BackupManager.ManifestFileName, StringComparison.OrdinalIgnoreCase) ||
-                fileName.EndsWith(BackupManager.BackupExtension, StringComparison.OrdinalIgnoreCase))
+                fileName.EndsWith(BackupManager.BackupExtension, StringComparison.OrdinalIgnoreCase) ||
+                SkippedFileNames.Contains(fileName))
             {
                 continue;
             }
@@ -255,7 +269,7 @@ public sealed class GenericTextHandler : IGamePatchHandler
     }
 
     private static bool IsParseException(Exception ex) =>
-        ex is JsonException or XmlException or FormatException or InvalidDataException;
+        ex is JsonException or XmlException or FormatException or InvalidDataException or ArgumentException;
 
     private static bool IsParseOrIoException(Exception ex) =>
         IsParseException(ex) || ex is IOException or UnauthorizedAccessException;

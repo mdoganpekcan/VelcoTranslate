@@ -11,7 +11,18 @@ namespace VelcoTranslate.Core.Patching;
 public sealed partial class BatchTranslationService
 {
     private const int MaxBatchCharacters = 3500;
+    private const int MaxGetProviderBatchCharacters = 800;
     private static readonly int[] RetryDelaysMs = [500, 1500, 3500];
+
+    private enum FailureKind
+    {
+        None,
+        Fatal,
+        DeterministicMiss,
+        NonBatchablePayload,
+        Transient,
+        NonTransient
+    }
 
     private readonly PlaceholderTokenizer _tokenizer = new();
     private readonly Func<TimeSpan, CancellationToken, Task> _delayAsync;
@@ -45,6 +56,9 @@ public sealed partial class BatchTranslationService
         ArgumentNullException.ThrowIfNull(options);
 
         int batchSize = Math.Max(1, options.BatchSize);
+        int maxBatchChars = IsGetBasedProvider(provider)
+            ? MaxGetProviderBatchCharacters
+            : MaxBatchCharacters;
 
         var seenSources = new HashSet<string>(StringComparer.Ordinal);
         var uniqueSources = new List<string>();
@@ -101,6 +115,7 @@ public sealed partial class BatchTranslationService
 
         PreparedItem? pendingItem = null;
         int nextIndex = 0;
+        string? fatalError = null;
 
         while (pendingItem is not null || nextIndex < uncachedSources.Count)
         {
@@ -130,8 +145,8 @@ public sealed partial class BatchTranslationService
                 int prefixLength = batch.Count.ToString(CultureInfo.InvariantCulture).Length + 3;
                 int lineChars = (batch.Count > 0 ? 1 : 0) + prefixLength + item.ProtectedText.Length;
 
-                // Always allow at least 1 item per batch even if that single item exceeds MaxBatchCharacters.
-                if (batch.Count > 0 && batchChars + lineChars > MaxBatchCharacters)
+                // Always allow at least 1 item per batch even if that single item exceeds maxBatchChars.
+                if (batch.Count > 0 && batchChars + lineChars > maxBatchChars)
                 {
                     pendingItem = item;
                     break;
@@ -141,7 +156,7 @@ public sealed partial class BatchTranslationService
                 batchChars += lineChars;
             }
 
-            string?[] rawTranslations = await TranslateBatchAsync(batch, provider, options, ct).ConfigureAwait(false);
+            (string?[] rawTranslations, string? batchFatalError) = await TranslateBatchAsync(batch, provider, options, ct).ConfigureAwait(false);
             var cacheBatch = new List<(string SourceText, string TranslatedText)>(batch.Count);
 
             for (int i = 0; i < batch.Count; i++)
@@ -193,6 +208,29 @@ public sealed partial class BatchTranslationService
                 cache.SetBatch(cacheBatch, options.TargetLanguage, provider.Name);
             }
 
+            if (!string.IsNullOrWhiteSpace(batchFatalError))
+            {
+                fatalError = batchFatalError;
+
+                if (pendingItem is not null)
+                {
+                    translatedBySource[pendingItem.SourceText] = pendingItem.SourceText;
+                    fallbackSources.Add(pendingItem.SourceText);
+                    fallbackCount++;
+                    pendingItem = null;
+                }
+
+                while (nextIndex < uncachedSources.Count)
+                {
+                    string remaining = uncachedSources[nextIndex++];
+                    translatedBySource[remaining] = remaining;
+                    fallbackSources.Add(remaining);
+                    fallbackCount++;
+                }
+
+                break;
+            }
+
             completedUnique += batch.Count;
             progress?.Report(new PatchProgress(
                 completedUnique,
@@ -219,19 +257,20 @@ public sealed partial class BatchTranslationService
         }
 
         progress?.Report(new PatchProgress(
-            totalUnique,
+            fatalError is null ? totalUnique : completedUnique,
             totalUnique,
             cachedHits,
             fallbackCount,
-            "Completed",
-            $"Completed {totalUnique} unique strings ({cachedHits} cached, {newlyTranslated} translated, {fallbackCount} fallback)."));
+            fatalError is null ? "Completed" : "Error",
+            fatalError ?? $"Completed {totalUnique} unique strings ({cachedHits} cached, {newlyTranslated} translated, {fallbackCount} fallback)."));
 
         return new BatchTranslationSummary(
             translationsByKey,
             entries.Count,
             cachedHits,
             newlyTranslated,
-            fallbackCount);
+            fallbackCount,
+            fatalError);
     }
 
     private PreparedItem PrepareItem(string source, GameGlossary? glossary)
@@ -245,7 +284,7 @@ public sealed partial class BatchTranslationService
         return new PreparedItem(source, masked, protectedText, glossaryReplacements);
     }
 
-    private async Task<string?[]> TranslateBatchAsync(
+    private async Task<(string?[] Results, string? FatalError)> TranslateBatchAsync(
         IReadOnlyList<PreparedItem> batch,
         ITranslationProvider provider,
         PatchOptions options,
@@ -255,18 +294,29 @@ public sealed partial class BatchTranslationService
 
         if (batch.Count == 1)
         {
-            var singleResult = await TranslateWithRetryAsync(provider, batch[0].ProtectedText, options, ct)
+            (TranslationResult singleResult, FailureKind singleFailure) = await TranslateWithRetryAsync(provider, batch[0].ProtectedText, options, ct)
                 .ConfigureAwait(false);
             if (singleResult.IsSuccess)
             {
                 results[0] = singleResult.TranslatedText;
+                return (results, null);
             }
 
-            return results;
+            if (singleFailure == FailureKind.Fatal)
+            {
+                return (results, singleResult.ErrorMessage ?? "Provider authentication or configuration error.");
+            }
+
+            return (results, null);
+        }
+
+        if (IsLocalDictionaryProvider(provider))
+        {
+            return await TranslateIndividuallyAsync(batch, provider, options, ct).ConfigureAwait(false);
         }
 
         string payload = BuildBatchPayload(batch);
-        var batchResult = await TranslateWithRetryAsync(provider, payload, options, ct).ConfigureAwait(false);
+        (TranslationResult batchResult, FailureKind batchFailure) = await TranslateWithRetryAsync(provider, payload, options, ct).ConfigureAwait(false);
 
         if (batchResult.IsSuccess && TryParseBatchResponse(batchResult.TranslatedText, batch.Count, out var parsed))
         {
@@ -275,20 +325,25 @@ public sealed partial class BatchTranslationService
                 results[i] = parsed[i];
             }
 
-            return results;
+            return (results, null);
+        }
+
+        if (!batchResult.IsSuccess && batchFailure == FailureKind.Fatal)
+        {
+            return (results, batchResult.ErrorMessage ?? "Provider authentication or configuration error.");
         }
 
         if (!batchResult.IsSuccess && IsRateLimitOrQuotaError(batchResult.ErrorMessage))
         {
-            return results;
+            return (results, null);
         }
 
         // Fall back to per-item translation when indexed markers are missing/corrupted
-        // or when a batch request fails for non-rate-limit reasons (e.g. payload too large / HTTP 400).
+        // or when a batch request fails for non-rate-limit, non-fatal reasons (e.g. payload too large / HTTP 400).
         return await TranslateIndividuallyAsync(batch, provider, options, ct).ConfigureAwait(false);
     }
 
-    private async Task<string?[]> TranslateIndividuallyAsync(
+    private async Task<(string?[] Results, string? FatalError)> TranslateIndividuallyAsync(
         IReadOnlyList<PreparedItem> batch,
         ITranslationProvider provider,
         PatchOptions options,
@@ -300,15 +355,118 @@ public sealed partial class BatchTranslationService
         {
             ct.ThrowIfCancellationRequested();
 
-            var itemResult = await TranslateWithRetryAsync(provider, batch[i].ProtectedText, options, ct)
+            (TranslationResult itemResult, FailureKind itemFailure) = await TranslateWithRetryAsync(provider, batch[i].ProtectedText, options, ct)
                 .ConfigureAwait(false);
             if (itemResult.IsSuccess)
             {
                 results[i] = itemResult.TranslatedText;
             }
+            else if (itemFailure == FailureKind.Fatal)
+            {
+                return (results, itemResult.ErrorMessage ?? "Provider authentication or configuration error.");
+            }
         }
 
-        return results;
+        return (results, null);
+    }
+
+    private static bool IsGetBasedProvider(ITranslationProvider provider) =>
+        provider.Name.Contains("Google", StringComparison.OrdinalIgnoreCase)
+        || provider.Name.Contains("MyMemory", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsLocalDictionaryProvider(ITranslationProvider provider) =>
+        provider.Name.Contains("Sözlük", StringComparison.OrdinalIgnoreCase);
+
+    private static FailureKind ClassifyFailure(ITranslationProvider provider, string? errorMessage, Exception? exception)
+    {
+        if (IsFatalConfigOrAuthError(errorMessage))
+        {
+            return FailureKind.Fatal;
+        }
+
+        if (IsDeterministicItemMiss(provider, errorMessage))
+        {
+            return FailureKind.DeterministicMiss;
+        }
+
+        if (IsNonBatchablePayloadError(errorMessage))
+        {
+            return FailureKind.NonBatchablePayload;
+        }
+
+        if (IsTransientError(errorMessage, exception))
+        {
+            return FailureKind.Transient;
+        }
+
+        return FailureKind.NonTransient;
+    }
+
+    private static bool IsFatalConfigOrAuthError(string? errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(errorMessage))
+        {
+            return false;
+        }
+
+        return errorMessage.Contains("API anahtarı", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("api key", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("401", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("403", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("unauthorized", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("forbidden", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsDeterministicItemMiss(ITranslationProvider provider, string? errorMessage)
+    {
+        if (IsLocalDictionaryProvider(provider))
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(errorMessage))
+        {
+            return false;
+        }
+
+        return errorMessage.Contains("sözlükte bulunamadı", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("not found", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsNonBatchablePayloadError(string? errorMessage)
+    {
+        if (string.IsNullOrWhiteSpace(errorMessage))
+        {
+            return false;
+        }
+
+        return errorMessage.Contains("400", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("413", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("414", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("too long", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("payload", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsTransientError(string? errorMessage, Exception? exception)
+    {
+        if (exception is HttpRequestException or TaskCanceledException)
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(errorMessage))
+        {
+            return false;
+        }
+
+        return IsRateLimitOrQuotaError(errorMessage)
+            || errorMessage.Contains("502", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("503", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("504", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("timeout", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("timed out", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("temporarily", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("unavailable", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsRateLimitOrQuotaError(string? errorMessage)
@@ -325,13 +483,14 @@ public sealed partial class BatchTranslationService
             || errorMessage.Contains("quota", StringComparison.OrdinalIgnoreCase);
     }
 
-    private async Task<TranslationResult> TranslateWithRetryAsync(
+    private async Task<(TranslationResult Result, FailureKind FailureKind)> TranslateWithRetryAsync(
         ITranslationProvider provider,
         string text,
         PatchOptions options,
         CancellationToken ct)
     {
         TranslationResult lastResult = TranslationResult.Failed(text, provider.Name, "Translation failed.");
+        FailureKind lastFailureKind = FailureKind.NonTransient;
 
         for (int attempt = 0; attempt <= RetryDelaysMs.Length; attempt++)
         {
@@ -343,10 +502,15 @@ public sealed partial class BatchTranslationService
                     .ConfigureAwait(false);
                 if (result.IsSuccess)
                 {
-                    return result;
+                    return (result, FailureKind.None);
                 }
 
                 lastResult = result;
+                lastFailureKind = ClassifyFailure(provider, result.ErrorMessage, null);
+                if (lastFailureKind != FailureKind.Transient)
+                {
+                    return (lastResult, lastFailureKind);
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -355,6 +519,11 @@ public sealed partial class BatchTranslationService
             catch (Exception ex)
             {
                 lastResult = TranslationResult.Failed(text, provider.Name, ex.Message);
+                lastFailureKind = ClassifyFailure(provider, ex.Message, ex);
+                if (lastFailureKind != FailureKind.Transient)
+                {
+                    return (lastResult, lastFailureKind);
+                }
             }
 
             if (attempt < RetryDelaysMs.Length)
@@ -363,7 +532,7 @@ public sealed partial class BatchTranslationService
             }
         }
 
-        return lastResult;
+        return (lastResult, lastFailureKind);
     }
 
     private static string BuildBatchPayload(IReadOnlyList<PreparedItem> batch)

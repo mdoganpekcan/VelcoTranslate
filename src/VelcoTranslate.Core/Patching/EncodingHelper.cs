@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 
 namespace VelcoTranslate.Core.Patching;
@@ -6,6 +7,8 @@ public sealed record DetectedFileText(string Content, Encoding Encoding, string 
 
 public static class EncodingHelper
 {
+    private static readonly SearchValues<char> NonLatin1TurkishChars =
+        SearchValues.Create("ğĞıİşŞ");
     public static DetectedFileText ReadWithEncoding(string filePath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
@@ -59,8 +62,9 @@ public static class EncodingHelper
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(encoding);
 
+        string safeContent = PrepareContentForEncoding(content, encoding);
         byte[] preamble = encoding.GetPreamble();
-        byte[] body = encoding.GetBytes(content);
+        byte[] body = encoding.GetBytes(safeContent);
 
         if (preamble.Length == 0)
         {
@@ -71,5 +75,40 @@ public static class EncodingHelper
         Buffer.BlockCopy(preamble, 0, combined, 0, preamble.Length);
         Buffer.BlockCopy(body, 0, combined, preamble.Length, body.Length);
         return combined;
+    }
+
+    private static string PrepareContentForEncoding(string content, Encoding encoding)
+    {
+        if (!encoding.IsSingleByte || encoding.CodePage == 1254 || encoding.CodePage == 28599)
+        {
+            return content;
+        }
+
+        if (encoding.CodePage == 20127)
+        {
+            return TurkishAsciiFallback.Apply(content);
+        }
+
+        if (content.Length == 0 || content.AsSpan().IndexOfAny(NonLatin1TurkishChars) < 0)
+        {
+            return content;
+        }
+
+        return string.Create(content.Length, content, static (destination, source) =>
+        {
+            for (int i = 0; i < source.Length; i++)
+            {
+                destination[i] = source[i] switch
+                {
+                    'ğ' => 'g',
+                    'Ğ' => 'G',
+                    'ı' => 'i',
+                    'İ' => 'I',
+                    'ş' => 's',
+                    'Ş' => 'S',
+                    var c => c
+                };
+            }
+        });
     }
 }
