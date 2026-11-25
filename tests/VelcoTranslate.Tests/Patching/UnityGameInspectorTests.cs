@@ -42,7 +42,9 @@ public class UnityGameInspectorTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_tempDir, "Game_Data", "il2cpp_data"));
         File.WriteAllBytes(Path.Combine(_tempDir, "GameAssembly.dll"), CreateMinimalPeHeader(0x014C));
         Directory.CreateDirectory(Path.Combine(_tempDir, "BepInEx", "core"));
-        Directory.CreateDirectory(Path.Combine(_tempDir, "BepInEx", "plugins", "XUnity.AutoTranslator"));
+        string xUnityDir = Path.Combine(_tempDir, "BepInEx", "plugins", "XUnity.AutoTranslator");
+        Directory.CreateDirectory(xUnityDir);
+        File.WriteAllBytes(Path.Combine(xUnityDir, "XUnity.Common.dll"), new byte[] { 1, 2, 3 });
         File.WriteAllText(Path.Combine(_tempDir, "winhttp.dll"), "stub");
 
         var info = new UnityGameInspector().Inspect(_tempDir);
@@ -53,6 +55,22 @@ public class UnityGameInspectorTests : IDisposable
         Assert.True(info.IsBepInExInstalled);
         Assert.True(info.IsXUnityInstalled);
         Assert.False(info.HasVelcoInstallManifest);
+    }
+
+    [Fact]
+    public void Inspect_ReturnsFalseForIsXUnityInstalled_WhenXUnityDirectoryIsEmpty()
+    {
+        Directory.CreateDirectory(Path.Combine(_tempDir, "Game_Data", "Managed"));
+        File.WriteAllBytes(Path.Combine(_tempDir, "UnityPlayer.dll"), CreateMinimalPeHeader(0x8664));
+        Directory.CreateDirectory(Path.Combine(_tempDir, "BepInEx", "core"));
+        Directory.CreateDirectory(Path.Combine(_tempDir, "BepInEx", "plugins", "XUnity.AutoTranslator"));
+        File.WriteAllText(Path.Combine(_tempDir, "winhttp.dll"), "stub");
+
+        var info = new UnityGameInspector().Inspect(_tempDir);
+
+        Assert.True(info.IsUnityGame);
+        Assert.True(info.IsBepInExInstalled);
+        Assert.False(info.IsXUnityInstalled);
     }
 
     [Fact]

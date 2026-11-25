@@ -62,7 +62,7 @@ public sealed class UnityGameInspector
 
         string pluginsDir = Path.Combine(fullGameDir, "BepInEx", "plugins");
         bool isXUnityInstalled =
-            Directory.Exists(Path.Combine(pluginsDir, "XUnity.AutoTranslator")) ||
+            HasXUnityDirectoryContents(Path.Combine(pluginsDir, "XUnity.AutoTranslator")) ||
             HasXUnityPluginCoreDll(pluginsDir);
 
         bool hasVelcoInstallManifest = File.Exists(Path.Combine(fullGameDir, InstallManifestFileName));
@@ -186,6 +186,24 @@ public sealed class UnityGameInspector
         }
 
         return UnityArchitecture.X64;
+    }
+
+    private static bool HasXUnityDirectoryContents(string xUnityDir)
+    {
+        if (!Directory.Exists(xUnityDir))
+        {
+            return false;
+        }
+
+        try
+        {
+            return Directory.EnumerateFiles(xUnityDir, "*.dll", SearchOption.TopDirectoryOnly).Any() ||
+                   Directory.EnumerateDirectories(xUnityDir, "*", SearchOption.TopDirectoryOnly).Any();
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static bool HasXUnityPluginCoreDll(string pluginsDir)
