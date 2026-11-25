@@ -690,6 +690,7 @@ public partial class PatcherView : UserControl
 
     private void AppendLog(string message)
     {
+        VelcoTranslate.Core.Diagnostics.Log.Info("PATCHER_UI", message);
         string line = $"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}";
         if (TxtLiveLog.Text.Length + line.Length > MaxLogLength)
         {

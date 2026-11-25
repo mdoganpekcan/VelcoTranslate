@@ -1,3 +1,4 @@
+using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Patching.Handlers;
 using VelcoTranslate.Core.Patching.Models;
 using VelcoTranslate.Core.Text;
@@ -40,6 +41,9 @@ public sealed class GamePatchOrchestrator
         AntiCheatScanResult antiCheat = _antiCheatScanner.Scan(gameDirectory);
         (_, GameDetectionResult detection) = DetectBestHandler(gameDirectory);
         bool hasActiveBackup = _backupManager.HasActiveBackup(gameDirectory);
+
+        string sampleFiles = string.Join(", ", detection.TargetFiles.Take(20));
+        Log.Info("PATCHER", $"[TRACE][PATCHER] AnalyzeGame dir='{gameDirectory}' antiCheat={antiCheat.IsDetected}({antiCheat.MatchedSignature}) detected={detection.IsDetected} engine='{detection.EngineName}' entries={detection.EstimatedEntries} filesCount={detection.TargetFiles.Count} hasBackup={hasActiveBackup} files=[{sampleFiles}]");
 
         return new GameAnalysisResult(antiCheat, detection, hasActiveBackup);
     }
@@ -109,6 +113,13 @@ public sealed class GamePatchOrchestrator
 
             IReadOnlyList<string>? explicitFiles = hasManualFiles ? manualFiles : null;
             IReadOnlyList<PatchEntry> entries = handler.Extract(gameDirectory, explicitFiles);
+            Log.Info("PATCHER", $"[TRACE][PATCHER] ApplyPatch handler='{handler.EngineName}' provider='{provider.Name}' manualFiles={explicitFiles?.Count ?? 0} extractedEntries={entries.Count}");
+            foreach (var sample in entries.Take(5))
+            {
+                string preview = sample.SourceText.Length > 60 ? sample.SourceText[..60] + "..." : sample.SourceText;
+                Log.Info("PATCHER", $"[TRACE][PATCHER] SampleEntry file='{sample.RelativeFilePath}' key='{sample.Key}' text='{preview.Replace("\r", "\\r").Replace("\n", "\\n")}'");
+            }
+
             if (entries.Count == 0)
             {
                 return new PatchRunResult(
@@ -169,6 +180,7 @@ public sealed class GamePatchOrchestrator
 
             if (targetFiles.Count > 0)
             {
+                Log.Info("PATCHER", $"[TRACE][PATCHER] BackingUp count={targetFiles.Count} files=[{string.Join(", ", targetFiles.Take(20))}]");
                 progress?.Report(new PatchProgress(
                     summary.TotalEntries,
                     summary.TotalEntries,

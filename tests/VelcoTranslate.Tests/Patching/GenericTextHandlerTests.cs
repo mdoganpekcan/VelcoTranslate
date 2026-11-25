@@ -388,4 +388,21 @@ public class GenericTextHandlerTests : IDisposable
         Assert.Single(entries);
         Assert.Equal("Hello Hero", entries[0].SourceText);
     }
+
+    [Fact]
+    public void GenericTextHandler_SkipsConfigAndProfileDirectoriesDuringAutoScan()
+    {
+        Directory.CreateDirectory(Path.Combine(_tempDir, "Config"));
+        Directory.CreateDirectory(Path.Combine(_tempDir, "Profiles", "Default", "Config"));
+        File.WriteAllText(Path.Combine(_tempDir, "Config", "options.txt"), "screen_width = 1920\nfullscreen = true\n");
+        File.WriteAllText(Path.Combine(_tempDir, "Config", "keybinds.txt"), "move_up = w\n");
+        File.WriteAllText(Path.Combine(_tempDir, "Profiles", "Default", "Config", "keybinds.txt"), "move_up = w\n");
+        File.WriteAllText(Path.Combine(_tempDir, "ReadMe_patch102.txt"), "Patch notes\n");
+
+        var handler = new GenericTextHandler();
+        var detection = handler.Detect(_tempDir);
+
+        Assert.False(detection.IsDetected);
+        Assert.Empty(detection.TargetFiles);
+    }
 }

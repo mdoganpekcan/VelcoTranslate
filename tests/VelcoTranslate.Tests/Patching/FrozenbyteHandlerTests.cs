@@ -327,4 +327,42 @@ public class FrozenbyteHandlerTests : IDisposable
         byte[] expectedLatin1 = Encoding.Latin1.GetBytes("msg_01 = \"R\u00E9sum\u00E9\"\n");
         Assert.Equal(expectedLatin1, ms.ToArray());
     }
+
+    [Fact]
+    public void DetectAndExtract_SupportsPluralLocalesPath_AndSkipsMetadataAndBraceBlocks()
+    {
+        string fbzPath = Path.Combine(_tempDir, "Data1.fbz");
+        using (var zip = ZipFile.Open(fbzPath, ZipArchiveMode.Create))
+        {
+            var cinematic = zip.CreateEntry("Data/Locales/en/cinematic_m1.txt");
+            using (var sw = new StreamWriter(cinematic.Open(), Encoding.UTF8))
+            {
+                sw.WriteLine("cinematic_screen_intro_textarea_0_text_amount = 28");
+                sw.WriteLine("cinematic_screen_intro_textarea_0_text_0_insert_time = 4000");
+                sw.WriteLine("cinematic_screen_intro_textarea_0_text_0 = Celebrating mankind's achievement.");
+            }
+
+            var logs = zip.CreateEntry("Data/Locales/en/logs.txt");
+            using (var sw = new StreamWriter(logs.Open(), Encoding.UTF8))
+            {
+                sw.WriteLine("log_entry_desc_mission01log1 = Facilities Inspected");
+                sw.WriteLine("log_entry_type_mission01log1 = 0");
+                sw.WriteLine("log_entry_style_mission01log1 = terminal");
+                sw.WriteLine("log_entry_text_mission01log1");
+                sw.WriteLine("{");
+                sw.WriteLine("<img src=\"Data/GUI/logo.tga\" width=\"125\" height=\"125\">");
+                sw.WriteLine("}");
+            }
+        }
+
+        var handler = new FrozenbyteHandler();
+        var detect = handler.Detect(_tempDir);
+        Assert.True(detect.IsDetected);
+        Assert.Equal(2, detect.EstimatedEntries);
+
+        var entries = handler.Extract(_tempDir);
+        Assert.Equal(2, entries.Count);
+        Assert.Contains(entries, e => e.SourceText == "Celebrating mankind's achievement.");
+        Assert.Contains(entries, e => e.SourceText == "Facilities Inspected");
+    }
 }

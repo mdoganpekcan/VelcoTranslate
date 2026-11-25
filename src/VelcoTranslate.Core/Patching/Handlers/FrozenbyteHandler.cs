@@ -1,12 +1,18 @@
+using System.Globalization;
 using System.IO.Compression;
 using System.Text;
+using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Patching.Models;
 
 namespace VelcoTranslate.Core.Patching.Handlers;
 
 public sealed class FrozenbyteHandler : IGamePatchHandler
 {
-    private const string LocalePathPrefix = "data/locale/en/";
+    private static readonly string[] LocalePathPrefixes =
+    {
+        "data/locales/en/",
+        "data/locale/en/"
+    };
 
     public string EngineName => "Frozenbyte (Shadowgrounds)";
 
@@ -41,13 +47,14 @@ public sealed class FrozenbyteHandler : IGamePatchHandler
 
                 if (extracted.Count > 0)
                 {
+                    Log.Info("PATCHER", $"[FROZENBYTE] Detected target='{target.RelativePath}' isArchive={target.IsArchive} entries={extracted.Count}");
                     validFiles.Add(target.RelativePath);
                     estimatedEntries += extracted.Count;
                 }
             }
             catch (Exception ex) when (IsArchiveOrIoException(ex))
             {
-                // Skip invalid archives or unreadable files during detection.
+                Log.Warn("PATCHER", $"[TRACE][FROZENBYTE] Target='{target.RelativePath}' skipped due to {ex.GetType().Name}: {ex.Message}");
             }
         }
 
@@ -200,9 +207,14 @@ public sealed class FrozenbyteHandler : IGamePatchHandler
             result.Add(new TargetFile(relPath, fullPath, IsArchive: true));
         }
 
-        string looseLocaleDir = Path.Combine(fullGameDir, "data", "locale", "en");
-        if (Directory.Exists(looseLocaleDir))
+        foreach (string subDir in new[] { Path.Combine("data", "locales", "en"), Path.Combine("data", "locale", "en") })
         {
+            string looseLocaleDir = Path.Combine(fullGameDir, subDir);
+            if (!Directory.Exists(looseLocaleDir))
+            {
+                continue;
+            }
+
             foreach (string fullPath in Directory.EnumerateFiles(looseLocaleDir, "*.txt", SearchOption.AllDirectories))
             {
                 if (IsIgnoredFileName(Path.GetFileName(fullPath)))
@@ -358,9 +370,28 @@ public sealed class FrozenbyteHandler : IGamePatchHandler
     private static void ExtractLines(string content, string keyPrefix, string relativeFilePath, List<PatchEntry> entries)
     {
         string[] lines = PatchFileSystem.SplitLines(content);
+        int braceDepth = 0;
 
         for (int i = 0; i < lines.Length; i++)
         {
+            string trimmed = lines[i].Trim();
+            if (trimmed == "{")
+            {
+                braceDepth++;
+                continue;
+            }
+
+            if (trimmed == "}")
+            {
+                if (braceDepth > 0) braceDepth--;
+                continue;
+            }
+
+            if (braceDepth > 0)
+            {
+                continue;
+            }
+
             if (!TryParseLocaleLine(lines[i], out ParsedLocaleLine parsed))
             {
                 continue;
@@ -377,9 +408,28 @@ public sealed class FrozenbyteHandler : IGamePatchHandler
     {
         string[] lines = PatchFileSystem.SplitLines(detected.Content);
         int updated = 0;
+        int braceDepth = 0;
 
         for (int i = 0; i < lines.Length; i++)
         {
+            string trimmed = lines[i].Trim();
+            if (trimmed == "{")
+            {
+                braceDepth++;
+                continue;
+            }
+
+            if (trimmed == "}")
+            {
+                if (braceDepth > 0) braceDepth--;
+                continue;
+            }
+
+            if (braceDepth > 0)
+            {
+                continue;
+            }
+
             if (!TryParseLocaleLine(lines[i], out ParsedLocaleLine parsed))
             {
                 continue;
@@ -415,13 +465,21 @@ public sealed class FrozenbyteHandler : IGamePatchHandler
         }
 
         string trimmedStart = line.TrimStart();
-        if (trimmedStart.StartsWith("//", StringComparison.Ordinal) || trimmedStart.StartsWith('#'))
+        if (trimmedStart.StartsWith("//", StringComparison.Ordinal) ||
+            trimmedStart.StartsWith('#') ||
+            trimmedStart.StartsWith('<'))
         {
             return false;
         }
 
         int eqIndex = line.IndexOf('=');
-        if (eqIndex <= 0 || line.AsSpan(0, eqIndex).IsWhiteSpace())
+        if (eqIndex <= 0)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> keySpan = line.AsSpan(0, eqIndex).Trim();
+        if (!IsValidLocaleKey(keySpan) || IsNonTranslatableMetadataKey(keySpan))
         {
             return false;
         }
@@ -450,7 +508,7 @@ public sealed class FrozenbyteHandler : IGamePatchHandler
 
             string rawValue = valueRegion[1..closeQuoteIndex];
             string unescaped = UnescapeQuotedValue(rawValue);
-            if (string.IsNullOrWhiteSpace(unescaped))
+            if (string.IsNullOrWhiteSpace(unescaped) || IsNumericOnly(unescaped))
             {
                 return false;
             }
@@ -462,7 +520,7 @@ public sealed class FrozenbyteHandler : IGamePatchHandler
 
         int trimmedLen = valueRegion.TrimEnd().Length;
         string unquoted = valueRegion[..trimmedLen];
-        if (string.IsNullOrWhiteSpace(unquoted))
+        if (string.IsNullOrWhiteSpace(unquoted) || IsNumericOnly(unquoted))
         {
             return false;
         }
@@ -471,6 +529,40 @@ public sealed class FrozenbyteHandler : IGamePatchHandler
         parsed = new ParsedLocaleLine(prefix, unquoted, unquotedSuffix, IsQuoted: false);
         return true;
     }
+
+    private static bool IsValidLocaleKey(ReadOnlySpan<char> key)
+    {
+        if (key.IsEmpty)
+        {
+            return false;
+        }
+
+        foreach (char c in key)
+        {
+            if (!(char.IsAsciiLetterOrDigit(c) || c == '_' || c == '-' || c == '.'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool IsNonTranslatableMetadataKey(ReadOnlySpan<char> key)
+    {
+        return key.EndsWith("_amount", StringComparison.OrdinalIgnoreCase) ||
+               key.EndsWith("_time", StringComparison.OrdinalIgnoreCase) ||
+               key.EndsWith("_insert_time", StringComparison.OrdinalIgnoreCase) ||
+               key.EndsWith("_delay", StringComparison.OrdinalIgnoreCase) ||
+               key.EndsWith("_duration", StringComparison.OrdinalIgnoreCase) ||
+               key.Contains("_style_", StringComparison.OrdinalIgnoreCase) ||
+               key.EndsWith("_style", StringComparison.OrdinalIgnoreCase) ||
+               key.Contains("_type_", StringComparison.OrdinalIgnoreCase) ||
+               key.EndsWith("_type", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsNumericOnly(string value) =>
+        decimal.TryParse(value.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out _);
 
     private static int FindClosingQuote(string valueRegion)
     {
@@ -561,9 +653,23 @@ public sealed class FrozenbyteHandler : IGamePatchHandler
             .Replace("\r", "\\n", StringComparison.Ordinal)
             .Replace("\n", "\\n", StringComparison.Ordinal);
 
-    private static bool IsLocaleEntryPath(string normalizedPath) =>
-        normalizedPath.StartsWith(LocalePathPrefix, StringComparison.OrdinalIgnoreCase) &&
-        normalizedPath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
+    private static bool IsLocaleEntryPath(string normalizedPath)
+    {
+        if (!normalizedPath.EndsWith(".txt", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        foreach (string prefix in LocalePathPrefixes)
+        {
+            if (normalizedPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     private static bool IsIgnoredFileName(string fileName) =>
         fileName.Equals(BackupManager.ManifestFileName, StringComparison.OrdinalIgnoreCase) ||

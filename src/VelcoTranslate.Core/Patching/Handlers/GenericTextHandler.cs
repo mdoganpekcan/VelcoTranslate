@@ -16,17 +16,45 @@ public sealed class GenericTextHandler : IGamePatchHandler
         ".xml"
     };
 
+    private static readonly HashSet<string> SkippedDirectories = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".git",
+        "config",
+        "profiles",
+        "saves",
+        "logs",
+        "cache",
+        "binaries",
+        "mods",
+        "version"
+    };
+
+    private static readonly string[] SkippedFileNameSubstrings =
+    {
+        "readme",
+        "license",
+        "licence",
+        "changelog",
+        "credits",
+        "keybind",
+        "defaultbind",
+        "options",
+        "settings",
+        "config",
+        "steam_appid",
+        "current_profile",
+        "eula",
+        "thirdpartynotices"
+    };
+
     private static readonly HashSet<string> SkippedFileNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "readme.txt",
-        "license.txt",
-        "licence.txt",
-        "changelog.txt",
         "changes.txt",
-        "credits.txt",
-        "steam_appid.txt",
-        "eula.txt",
-        "thirdpartynotices.txt"
+        "launcher.txt",
+        "main.txt",
+        "steam.txt",
+        "steam_en.txt",
+        "version_branch.txt"
     };
 
     public string EngineName => "Generic Text";
@@ -185,13 +213,13 @@ public sealed class GenericTextHandler : IGamePatchHandler
             string fileName = Path.GetFileName(fullPath);
             if (fileName.Equals(BackupManager.ManifestFileName, StringComparison.OrdinalIgnoreCase) ||
                 fileName.EndsWith(BackupManager.BackupExtension, StringComparison.OrdinalIgnoreCase) ||
-                SkippedFileNames.Contains(fileName))
+                IsSkippedAutoScanFileName(fileName))
             {
                 continue;
             }
 
             string relPath = PatchFileSystem.NormalizeRelativePath(Path.GetRelativePath(fullGameDir, fullPath));
-            if (relPath.StartsWith(".git/", StringComparison.OrdinalIgnoreCase))
+            if (IsInSkippedDirectory(relPath))
             {
                 continue;
             }
@@ -266,6 +294,44 @@ public sealed class GenericTextHandler : IGamePatchHandler
         }
 
         return updated;
+    }
+
+    private static bool IsSkippedAutoScanFileName(string fileName)
+    {
+        if (SkippedFileNames.Contains(fileName))
+        {
+            return true;
+        }
+
+        foreach (string token in SkippedFileNameSubstrings)
+        {
+            if (fileName.Contains(token, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsInSkippedDirectory(string normalizedRelPath)
+    {
+        int slash = normalizedRelPath.LastIndexOf('/');
+        if (slash <= 0)
+        {
+            return false;
+        }
+
+        string dirPart = normalizedRelPath[..slash];
+        foreach (string segment in dirPart.Split('/'))
+        {
+            if (SkippedDirectories.Contains(segment))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool IsParseException(Exception ex) =>

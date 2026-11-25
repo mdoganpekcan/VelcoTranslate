@@ -318,6 +318,16 @@ public sealed partial class BatchTranslationService
         string payload = BuildBatchPayload(batch);
         (TranslationResult batchResult, FailureKind batchFailure) = await TranslateWithRetryAsync(provider, payload, options, ct).ConfigureAwait(false);
 
+        if (!batchResult.IsSuccess)
+        {
+            VelcoTranslate.Core.Diagnostics.Log.Warn("PATCHER", $"[TRACE][BATCH] Batch failed provider='{provider.Name}' count={batch.Count} chars={payload.Length} kind={batchFailure} err='{batchResult.ErrorMessage}'");
+        }
+        else if (!TryParseBatchResponse(batchResult.TranslatedText, batch.Count, out var parsedCheck))
+        {
+            string preview = batchResult.TranslatedText.Length > 140 ? batchResult.TranslatedText[..140] + "..." : batchResult.TranslatedText;
+            VelcoTranslate.Core.Diagnostics.Log.Warn("PATCHER", $"[TRACE][BATCH] Batch parse mismatch provider='{provider.Name}' expected={batch.Count} raw='{preview.Replace("\r", "\\r").Replace("\n", "\\n")}'");
+        }
+
         if (batchResult.IsSuccess && TryParseBatchResponse(batchResult.TranslatedText, batch.Count, out var parsed))
         {
             for (int i = 0; i < batch.Count; i++)
