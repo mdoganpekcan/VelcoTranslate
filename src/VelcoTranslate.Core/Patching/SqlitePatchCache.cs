@@ -33,13 +33,21 @@ public sealed class SqlitePatchCache : IDisposable
         var connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = fullPath,
-            Mode = SqliteOpenMode.ReadWriteCreate
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Pooling = false
         }.ToString();
 
         _connection = new SqliteConnection(connectionString);
-        _connection.Open();
-
-        InitializeSchema();
+        try
+        {
+            _connection.Open();
+            InitializeSchema();
+        }
+        catch
+        {
+            _connection.Dispose();
+            throw;
+        }
     }
 
     public static string GetDefaultDatabasePath(string gameDirectory)

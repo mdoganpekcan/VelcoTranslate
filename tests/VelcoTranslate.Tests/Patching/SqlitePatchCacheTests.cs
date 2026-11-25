@@ -1,4 +1,5 @@
 using System.IO;
+using Microsoft.Data.Sqlite;
 using VelcoTranslate.Core.Patching;
 
 namespace VelcoTranslate.Tests.Patching;
@@ -15,7 +16,6 @@ public class SqlitePatchCacheTests : IDisposable
 
     public void Dispose()
     {
-        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         DeleteIfExists(_dbPath);
         DeleteIfExists(_dbPath + "-wal");
         DeleteIfExists(_dbPath + "-shm");
@@ -146,5 +146,58 @@ public class SqlitePatchCacheTests : IDisposable
         Assert.Equal(16, fileName.Length);
         Assert.Equal(".db", Path.GetExtension(path1));
         Assert.Matches("^[0-9a-f]{16}$", fileName);
+    }
+
+    [Fact]
+    public void Constructor_EnablesWalJournalMode()
+    {
+        using (var cache = new SqlitePatchCache(_dbPath))
+        {
+            cache.Set("Ping", "Pong", "tr", "Gemini");
+        }
+
+        var connStr = new SqliteConnectionStringBuilder
+        {
+            DataSource = _dbPath,
+            Mode = SqliteOpenMode.ReadOnly,
+            Pooling = false
+        }.ToString();
+
+        using var conn = new SqliteConnection(connStr);
+        conn.Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "PRAGMA journal_mode;";
+        var mode = cmd.ExecuteScalar() as string;
+
+        Assert.Equal("wal", mode, ignoreCase: true);
+    }
+
+    [Fact]
+    public void SetBatch_WhenItemFailsMidBatch_RollsBackEntireTransaction()
+    {
+        using var cache = new SqlitePatchCache(_dbPath);
+
+        Assert.Throws<ArgumentNullException>(() =>
+            cache.SetBatch(new (string, string)[]
+            {
+                ("First", "Birinci"),
+                (null!, "İkinci")
+            }, "tr", "Gemini"));
+
+        Assert.Equal(0, cache.GetCachedCount("tr"));
+        Assert.False(cache.TryGet("First", "tr", out _));
+    }
+
+    [Fact]
+    public void Dispose_IsIdempotent_AndSubsequentCallsThrowObjectDisposedException()
+    {
+        var cache = new SqlitePatchCache(_dbPath);
+        cache.Dispose();
+        cache.Dispose(); // Calling Dispose twice must be safe
+
+        Assert.Throws<ObjectDisposedException>(() => cache.TryGet("Hello", "tr", out _));
+        Assert.Throws<ObjectDisposedException>(() => cache.Set("Hello", "Merhaba", "tr", "Gemini"));
+        Assert.Throws<ObjectDisposedException>(() => cache.SetBatch(new[] { ("Hello", "Merhaba") }, "tr", "Gemini"));
+        Assert.Throws<ObjectDisposedException>(() => cache.GetCachedCount("tr"));
     }
 }
