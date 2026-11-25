@@ -195,7 +195,7 @@ public class UnityModPackageDownloaderTests : IDisposable
 
         var handler = new FakeHttpMessageHandler(req =>
         {
-            Assert.Equal("https://api.github.com/repos/BepInEx/BepInEx/releases?per_page=20", req.RequestUri?.AbsoluteUri);
+            Assert.Equal("https://api.github.com/repos/BepInEx/BepInEx/releases?per_page=50", req.RequestUri?.AbsoluteUri);
             return JsonResponse(json);
         });
 
@@ -396,6 +396,24 @@ public class UnityModPackageDownloaderTests : IDisposable
         using var httpClient = new HttpClient(handler);
         var downloader = new UnityModPackageDownloader(httpClient, _tempDir);
         var pkg = new ResolvedModPackage("BepInEx", "v1.0", "https://example.test/file.zip", badFileName);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => downloader.EnsureDownloadedAsync(pkg));
+        Assert.Equal(0, handler.RequestCount);
+    }
+
+    [Theory]
+    [InlineData("http://example.test/file.zip")]
+    [InlineData("ftp://example.test/file.zip")]
+    [InlineData("file:///C:/evil.zip")]
+    [InlineData("not-a-valid-url")]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task EnsureDownloadedAsync_RejectsNonHttpsDownloadUrl(string badUrl)
+    {
+        var handler = new FakeHttpMessageHandler(_ => throw new InvalidOperationException("Should not issue HTTP request"));
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _tempDir);
+        var pkg = new ResolvedModPackage("BepInEx", "v1.0", badUrl, "file.zip");
 
         await Assert.ThrowsAsync<ArgumentException>(() => downloader.EnsureDownloadedAsync(pkg));
         Assert.Equal(0, handler.RequestCount);

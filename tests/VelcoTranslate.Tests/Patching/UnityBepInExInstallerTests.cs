@@ -691,4 +691,167 @@ public sealed class UnityBepInExInstallerTests : IDisposable
         Assert.False(File.Exists(insideFile));
         Assert.False(File.Exists(manifestPath));
     }
+
+    [Fact]
+    public async Task InstallAsync_RollsBackArchive1Files_WhenMidInstallFails()
+    {
+        SetupMonoX64UnityGame(_gameDir);
+        string[] filesBefore = Directory.GetFiles(_gameDir, "*", SearchOption.AllDirectories);
+
+        // Archive 1 extracts valid BepInEx files plus a regular file at BepInEx/plugins/conflict.
+        // Archive 2 passes pre-validation, then fails with IOException when creating directory BepInEx/plugins/conflict.
+        byte[] bepInExZip = CreateZipBytes(
+            ("winhttp.dll", "winhttp-stub"),
+            ("BepInEx/core/BepInEx.dll", "bepinex-core"),
+            ("BepInEx/plugins/conflict", "file-blocking-directory"));
+        byte[] xUnityZip = CreateZipBytes(
+            ("BepInEx/plugins/conflict/XUnity.AutoTranslator.Plugin.Core.dll", "xunity-core"));
+
+        var handler = CreateStandardHandler(bepInExZip, xUnityZip);
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _cacheDir);
+        var installer = new UnityBepInExInstaller(downloader);
+
+        UnityInstallResult result = await installer.InstallAsync(_gameDir);
+
+        Assert.False(result.Success);
+        Assert.False(result.BlockedByAntiCheat);
+        Assert.Equal(0, result.ExtractedFileCount);
+
+        // Archive 1 files must be rolled back and empty BepInEx directories pruned.
+        Assert.False(File.Exists(Path.Combine(_gameDir, "winhttp.dll")));
+        Assert.False(File.Exists(Path.Combine(_gameDir, "BepInEx", "core", "BepInEx.dll")));
+        Assert.False(File.Exists(Path.Combine(_gameDir, "BepInEx", "plugins", "conflict")));
+        Assert.False(Directory.Exists(Path.Combine(_gameDir, "BepInEx")));
+        Assert.False(File.Exists(Path.Combine(_gameDir, UnityGameInspector.InstallManifestFileName)));
+
+        string[] filesAfter = Directory.GetFiles(_gameDir, "*", SearchOption.AllDirectories);
+        Assert.Equal(filesBefore.OrderBy(static x => x), filesAfter.OrderBy(static x => x));
+    }
+
+    [Fact]
+    public async Task InstallAsync_IL2CPP_X64_ExtractsBepInEx6AndXUnityIL2CPP_AndUninstallsCleanly()
+    {
+        Directory.CreateDirectory(Path.Combine(_gameDir, "Game_Data", "il2cpp_data"));
+        File.WriteAllBytes(Path.Combine(_gameDir, "GameAssembly.dll"), CreateMinimalPeHeader(0x8664));
+        File.WriteAllBytes(Path.Combine(_gameDir, "UnityPlayer.dll"), CreateMinimalPeHeader(0x8664));
+
+        const string bepInExReleasesUrl = "https://api.github.com/repos/BepInEx/BepInEx/releases?per_page=50";
+        const string bepInEx6DownloadUrl = "https://example.test/downloads/BepInEx-Unity.IL2CPP-win-x64-6.0.0-pre.2.zip";
+        const string xUnityIl2CppDownloadUrl = "https://example.test/downloads/XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.3.1.zip";
+
+        const string bepInExReleasesJson = """
+        [
+          {
+            "tag_name": "v6.0.0-pre.2",
+            "draft": false,
+            "prerelease": true,
+            "assets": [
+              {
+                "name": "BepInEx-Unity.IL2CPP-win-x64-6.0.0-pre.2.zip",
+                "browser_download_url": "https://example.test/downloads/BepInEx-Unity.IL2CPP-win-x64-6.0.0-pre.2.zip"
+              }
+            ]
+          }
+        ]
+        """;
+
+        const string xUnityIl2CppLatestJson = """
+        {
+          "tag_name": "v5.6.3.1",
+          "assets": [
+            {
+              "name": "XUnity.AutoTranslator-BepInEx-5.6.3.1.zip",
+              "browser_download_url": "https://example.test/downloads/XUnity.AutoTranslator-BepInEx-5.6.3.1.zip"
+            },
+            {
+              "name": "XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.3.1.zip",
+              "browser_download_url": "https://example.test/downloads/XUnity.AutoTranslator-BepInEx-IL2CPP-5.6.3.1.zip"
+            }
+          ]
+        }
+        """;
+
+        byte[] bepInEx6Zip = CreateZipBytes(
+            ("winhttp.dll", "bepinex6-winhttp"),
+            ("doorstop_config.ini", "[General]\nenabled=true"),
+            ("BepInEx/core/BepInEx.Unity.IL2CPP.dll", "bepinex6-il2cpp-core"));
+        byte[] xUnityIl2CppZip = CreateZipBytes(
+            ("BepInEx/plugins/XUnity.AutoTranslator/XUnity.AutoTranslator.Plugin.Core.dll", "xunity-il2cpp-core"));
+
+        var handler = new FakeHttpMessageHandler(req =>
+        {
+            string url = req.RequestUri?.AbsoluteUri ?? string.Empty;
+            return url switch
+            {
+                bepInExReleasesUrl => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(bepInExReleasesJson, Encoding.UTF8, "application/json")
+                },
+                XUnityLatestUrl => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(xUnityIl2CppLatestJson, Encoding.UTF8, "application/json")
+                },
+                bepInEx6DownloadUrl => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(bepInEx6Zip)
+                },
+                xUnityIl2CppDownloadUrl => new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(xUnityIl2CppZip)
+                },
+                _ => new HttpResponseMessage(HttpStatusCode.NotFound)
+            };
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _cacheDir);
+        var installer = new UnityBepInExInstaller(downloader);
+
+        UnityInstallResult installResult = await installer.InstallAsync(_gameDir, targetLang: "tr", sourceLang: "en");
+
+        Assert.True(installResult.Success, installResult.Message);
+        Assert.False(installResult.BlockedByAntiCheat);
+        Assert.Equal(4, installResult.ExtractedFileCount);
+
+        // Verify BepInEx 6 IL2CPP & XUnity IL2CPP files
+        Assert.True(File.Exists(Path.Combine(_gameDir, "winhttp.dll")));
+        Assert.True(File.Exists(Path.Combine(_gameDir, "doorstop_config.ini")));
+        Assert.True(File.Exists(Path.Combine(_gameDir, "BepInEx", "core", "BepInEx.Unity.IL2CPP.dll")));
+        Assert.True(File.Exists(Path.Combine(_gameDir, "BepInEx", "plugins", "XUnity.AutoTranslator", "XUnity.AutoTranslator.Plugin.Core.dll")));
+
+        // Verify Turkish AutoTranslatorConfig.ini
+        string iniPath = Path.Combine(_gameDir, "BepInEx", "config", "AutoTranslatorConfig.ini");
+        Assert.True(File.Exists(iniPath));
+        string iniContent = File.ReadAllText(iniPath, Encoding.UTF8);
+        Assert.Contains("Language=tr", iniContent, StringComparison.Ordinal);
+        Assert.Contains("FromLanguage=en", iniContent, StringComparison.Ordinal);
+        Assert.Contains("Endpoint=GoogleTranslateV2", iniContent, StringComparison.Ordinal);
+        Assert.Contains("EnableTextMeshPro=True", iniContent, StringComparison.Ordinal);
+
+        // Verify manifest records IL2CPP + X64 + versions
+        string manifestPath = Path.Combine(_gameDir, UnityGameInspector.InstallManifestFileName);
+        Assert.True(File.Exists(manifestPath));
+        UnityInstallManifest? manifest = JsonSerializer.Deserialize<UnityInstallManifest>(File.ReadAllText(manifestPath, Encoding.UTF8));
+        Assert.NotNull(manifest);
+        Assert.Equal("Il2Cpp", manifest.Backend);
+        Assert.Equal("X64", manifest.Architecture);
+        Assert.Equal("v6.0.0-pre.2", manifest.BepInExVersion);
+        Assert.Equal("v5.6.3.1", manifest.XUnityVersion);
+        Assert.Equal(6, manifest.InstalledFiles.Count);
+
+        // Clean uninstall
+        UnityUninstallResult uninstallResult = installer.Uninstall(_gameDir);
+        Assert.True(uninstallResult.Success, uninstallResult.Message);
+        Assert.Equal(6, uninstallResult.RemovedFileCount);
+        Assert.False(File.Exists(Path.Combine(_gameDir, "winhttp.dll")));
+        Assert.False(File.Exists(Path.Combine(_gameDir, "doorstop_config.ini")));
+        Assert.False(Directory.Exists(Path.Combine(_gameDir, "BepInEx")));
+        Assert.False(File.Exists(manifestPath));
+
+        // Original IL2CPP game files remain intact
+        Assert.True(File.Exists(Path.Combine(_gameDir, "GameAssembly.dll")));
+        Assert.True(File.Exists(Path.Combine(_gameDir, "UnityPlayer.dll")));
+        Assert.True(Directory.Exists(Path.Combine(_gameDir, "Game_Data", "il2cpp_data")));
+    }
 }

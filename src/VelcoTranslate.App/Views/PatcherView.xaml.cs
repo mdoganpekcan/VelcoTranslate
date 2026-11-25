@@ -253,7 +253,9 @@ public partial class PatcherView : UserControl
             return;
         }
 
-        if (_lastAnalysis?.UnityInfo?.IsUnityGame != true)
+        if (_lastAnalysis?.UnityInfo is not { IsUnityGame: true } unityInfo ||
+            unityInfo.Backend == UnityScriptingBackend.Unknown ||
+            unityInfo.Architecture == UnityArchitecture.Unknown)
         {
             return;
         }
@@ -262,12 +264,18 @@ public partial class PatcherView : UserControl
         _isBusy = true;
         _patchCts = new CancellationTokenSource();
         CancellationToken ct = _patchCts.Token;
+        bool installFinished = false;
         UpdateActionButtonsState();
         TxtProgressPhase.Text = "BepInEx + XUnity kuruluyor...";
         AppendLog($"⚙️ Unity BepInEx + XUnity.AutoTranslator kurulumu başlatıldı: {gameDir}");
 
         var progress = new Progress<string>(message =>
         {
+            if (installFinished || ct.IsCancellationRequested || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            {
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(message))
             {
                 AppendLog($"⚙️ {message}");
@@ -279,6 +287,8 @@ public partial class PatcherView : UserControl
             UnityInstallResult result = await Task.Run(
                 () => _unityInstaller.InstallAsync(gameDir, targetLang: "tr", sourceLang: "en", status: progress, ct: ct),
                 ct);
+
+            installFinished = true;
 
             if (result.BlockedByAntiCheat)
             {
@@ -298,16 +308,20 @@ public partial class PatcherView : UserControl
         }
         catch (OperationCanceledException)
         {
+            installFinished = true;
             TxtProgressPhase.Text = "İptal Edildi";
             AppendLog("⏹ BepInEx + XUnity kurulumu iptal edildi. Değişiklikler geri alındı.");
         }
         catch (Exception ex)
         {
+            installFinished = true;
             TxtProgressPhase.Text = "Kurulum Hatası";
             AppendLog($"❌ BepInEx + XUnity kurulumu sırasında beklenmeyen hata: {ex.Message}");
         }
         finally
         {
+            installFinished = true;
+
             CancellationTokenSource? cts = _patchCts;
             _patchCts = null;
             cts?.Dispose();
@@ -315,7 +329,8 @@ public partial class PatcherView : UserControl
             _isBusy = false;
             UpdateActionButtonsState();
 
-            if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished &&
+                !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
             {
                 await AnalyzeSelectedDirectoryAsync(_selectedGameDirectory, logSummary: false);
             }
@@ -375,7 +390,8 @@ public partial class PatcherView : UserControl
             _isBusy = false;
             UpdateActionButtonsState();
 
-            if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished &&
+                !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
             {
                 await AnalyzeSelectedDirectoryAsync(_selectedGameDirectory, logSummary: false);
             }
@@ -487,7 +503,8 @@ public partial class PatcherView : UserControl
             _isBusy = false;
             UpdateActionButtonsState();
 
-            if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished &&
+                !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
             {
                 await AnalyzeSelectedDirectoryAsync(_selectedGameDirectory, logSummary: false);
             }
@@ -563,7 +580,8 @@ public partial class PatcherView : UserControl
             _isBusy = false;
             UpdateActionButtonsState();
 
-            if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished &&
+                !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
             {
                 await AnalyzeSelectedDirectoryAsync(_selectedGameDirectory, logSummary: false);
             }
@@ -657,6 +675,10 @@ public partial class PatcherView : UserControl
                 {
                     AppendLog($"🔎 Motor algılandı: {analysis.Detection.EngineName} (~{analysis.Detection.EstimatedEntries:N0} satır, {analysis.Detection.TargetFiles.Count} dosya).");
                 }
+                else if (analysis.UnityInfo?.IsUnityGame == true)
+                {
+                    AppendLog("🎮 Unity oyunu algılandı. Otomatik çeviri için yukarıdaki 'BepInEx + XUnity Kur (Türkçe)' butonunu kullanabilirsiniz.");
+                }
                 else
                 {
                     AppendLog("ℹ️ Desteklenen oyun dosyası otomatik bulunamadı. 'Manuel Dosya Seç' ile dosya gösterebilirsiniz.");
@@ -729,10 +751,6 @@ public partial class PatcherView : UserControl
             TxtDetectionDetails.Text = analysis.Detection.Summary.StartsWith("Unity", StringComparison.Ordinal)
                 ? analysis.Detection.Summary
                 : "Bu klasörde bilinen oyun motoru dil paketi bulunamadı. '📄 Manuel Dosya Seç' düğmesiyle .json, .txt, .csv, .po veya .xml dosyalarını manuel olarak seçebilirsiniz.";
-            if (!string.IsNullOrWhiteSpace(analysis.Detection.Summary))
-            {
-                AppendLog($"ℹ️ {analysis.Detection.Summary}");
-            }
         }
     }
 
@@ -892,6 +910,9 @@ public partial class PatcherView : UserControl
         bool hasTargets = _lastAnalysis?.Detection.IsDetected == true || _manualRelativeFiles.Count > 0;
         bool hasActiveBackup = _lastAnalysis?.HasActiveBackup == true;
         bool isUnityAllowed = _lastAnalysis?.UnityInfo?.IsUnityGame == true && !blockedByAntiCheat;
+        bool isUnityInstallSupported = isUnityAllowed
+            && _lastAnalysis?.UnityInfo?.Backend != UnityScriptingBackend.Unknown
+            && _lastAnalysis?.UnityInfo?.Architecture != UnityArchitecture.Unknown;
         bool hasUnityManifest = _lastAnalysis?.UnityInfo?.HasVelcoInstallManifest == true;
 
         BtnSelectFolder.IsEnabled = !_isBusy;
@@ -905,7 +926,7 @@ public partial class PatcherView : UserControl
         BtnCancelPatch.IsEnabled = _isBusy && _patchCts is not null;
         BtnRestoreBackup.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && hasActiveBackup;
         BtnClearCache.IsEnabled = !_isBusy && hasDirectory;
-        BtnInstallUnityMod.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && isUnityAllowed;
+        BtnInstallUnityMod.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && isUnityInstallSupported;
         BtnUninstallUnityMod.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && isUnityAllowed && hasUnityManifest;
     }
 

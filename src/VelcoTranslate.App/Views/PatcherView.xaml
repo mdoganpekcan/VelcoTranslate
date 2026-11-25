@@ -247,13 +247,14 @@
                                        Foreground="#ECEFF4"
                                        TextWrapping="Wrap"
                                        Margin="0,4,0,10"/>
-                            <StackPanel Orientation="Horizontal">
+                            <WrapPanel Orientation="Horizontal">
                                 <Button x:Name="BtnInstallUnityMod"
                                         Content="⚙️ BepInEx + XUnity Kur (Türkçe)"
                                         Style="{StaticResource PatcherButtonStyle}"
                                         Background="#00E5FF"
                                         Foreground="#0B0E14"
                                         FontWeight="Bold"
+                                        Margin="0,0,10,4"
                                         IsEnabled="False"
                                         ToolTip="Bu Unity oyunu için BepInEx ve XUnity.AutoTranslator eklentisini indirip Türkçe olarak otomatik kurar"
                                         Click="OnInstallUnityModClicked"/>
@@ -262,11 +263,11 @@
                                         Style="{StaticResource PatcherButtonStyle}"
                                         Background="#1C2433"
                                         Foreground="#FF5252"
-                                        Margin="10,0,0,0"
+                                        Margin="0,0,0,4"
                                         IsEnabled="False"
                                         ToolTip="VelcoTranslate tarafından kurulan BepInEx ve XUnity.AutoTranslator dosyalarını kaldırır"
                                         Click="OnUninstallUnityModClicked"/>
-                            </StackPanel>
+                            </WrapPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>

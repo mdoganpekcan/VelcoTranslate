@@ -13,7 +13,7 @@ public sealed record ResolvedModPackage(
 public sealed class UnityModPackageDownloader
 {
     private const string BepInExLatestUrl = "https://api.github.com/repos/BepInEx/BepInEx/releases/latest";
-    private const string BepInExReleasesUrl = "https://api.github.com/repos/BepInEx/BepInEx/releases?per_page=20";
+    private const string BepInExReleasesUrl = "https://api.github.com/repos/BepInEx/BepInEx/releases?per_page=50";
     private const string XUnityLatestUrl = "https://api.github.com/repos/bbepis/XUnity.AutoTranslator/releases/latest";
 
     private const string UserAgentValue = "VelcoTranslate-Patcher";
@@ -130,8 +130,12 @@ public sealed class UnityModPackageDownloader
         ArgumentNullException.ThrowIfNull(package);
         ValidateFileName(package.FileName);
 
-        if (string.IsNullOrWhiteSpace(package.DownloadUrl))
-            throw new ArgumentException("Package download URL cannot be empty.", nameof(package));
+        if (string.IsNullOrWhiteSpace(package.DownloadUrl)
+            || !Uri.TryCreate(package.DownloadUrl, UriKind.Absolute, out Uri? downloadUri)
+            || !string.Equals(downloadUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new ArgumentException("Package download URL must be a valid HTTPS URL.", nameof(package));
+        }
 
         Directory.CreateDirectory(_cacheDirectory);
 
