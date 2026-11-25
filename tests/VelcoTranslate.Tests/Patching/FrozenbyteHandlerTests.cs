@@ -69,8 +69,10 @@ public class FrozenbyteHandlerTests : IDisposable
 
         var untouched = verifyZip.GetEntry("data/textures/logo.bin");
         Assert.NotNull(untouched);
+        Assert.Equal(untouched!.Length, untouched.CompressedLength);
         using var ms = new MemoryStream();
-        untouched!.Open().CopyTo(ms);
+        using var untouchedStream = untouched.Open();
+        untouchedStream.CopyTo(ms);
         Assert.Equal(new byte[] { 1, 2, 3, 4 }, ms.ToArray());
     }
 
@@ -198,5 +200,131 @@ public class FrozenbyteHandlerTests : IDisposable
 
         Assert.False(detect.IsDetected);
         Assert.Empty(detect.TargetFiles);
+    }
+
+    [Fact]
+    public void ExplicitFiles_ExtractsAndInjectsOnlySpecifiedArchive_AndRejectsTraversalOrCorruptArchive()
+    {
+        string fbz1 = Path.Combine(_tempDir, "Data1.fbz");
+        using (var zip = ZipFile.Open(fbz1, ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("data/locale/en/a.txt");
+            using var sw = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+            sw.WriteLine("k1 = \"One\"");
+        }
+
+        string fbz2 = Path.Combine(_tempDir, "Data2.fbz");
+        using (var zip = ZipFile.Open(fbz2, ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("data/locale/en/b.txt");
+            using var sw = new StreamWriter(entry.Open(), new UTF8Encoding(false));
+            sw.WriteLine("k2 = \"Two\"");
+        }
+
+        string corruptFbz = Path.Combine(_tempDir, "Corrupt.fbz");
+        File.WriteAllText(corruptFbz, "not a zip");
+
+        var handler = new FrozenbyteHandler();
+
+        var extracted = handler.Extract(_tempDir, new[] { "Data1.fbz" });
+        Assert.Single(extracted);
+        Assert.Equal("One", extracted[0].SourceText);
+        Assert.Equal("Data1.fbz", extracted[0].RelativeFilePath);
+
+        int injected = handler.Inject(
+            _tempDir,
+            new Dictionary<string, string> { [extracted[0].Key] = "Bir" },
+            new[] { "Data1.fbz" });
+        Assert.Equal(1, injected);
+
+        // Path traversal must be rejected
+        Assert.Throws<InvalidOperationException>(() => handler.Extract(_tempDir, new[] { "../outside.fbz" }));
+        Assert.Throws<InvalidOperationException>(() =>
+            handler.Inject(_tempDir, new Dictionary<string, string> { ["k"] = "v" }, new[] { "../outside.fbz" }));
+
+        // Explicitly requested corrupt .fbz must throw InvalidDataException
+        Assert.Throws<InvalidDataException>(() => handler.Extract(_tempDir, new[] { "Corrupt.fbz" }));
+        Assert.Throws<InvalidDataException>(() =>
+            handler.Inject(_tempDir, new Dictionary<string, string> { ["k"] = "v" }, new[] { "Corrupt.fbz" }));
+    }
+
+    [Fact]
+    public void Inject_EscapesActualNewlinesAndTrailingBackslashes()
+    {
+        string localeDir = Path.Combine(_tempDir, "data", "locale", "en");
+        Directory.CreateDirectory(localeDir);
+        string txtPath = Path.Combine(localeDir, "edge.txt");
+
+        string original =
+            "quoted_nl = \"Line A\"\n" +
+            "quoted_bs = \"Path\"\n" +
+            "unquoted_nl = Plain\n";
+        File.WriteAllText(txtPath, original, new UTF8Encoding(false));
+
+        var handler = new FrozenbyteHandler();
+        var entries = handler.Extract(_tempDir);
+        Assert.Equal(3, entries.Count);
+
+        var translations = new Dictionary<string, string>
+        {
+            [entries[0].Key] = "Satir 1\r\nSatir 2\nSatir 3",
+            [entries[1].Key] = "Klasor\\",
+            [entries[2].Key] = "Duz 1\nDuz 2"
+        };
+
+        int injected = handler.Inject(_tempDir, translations);
+        Assert.Equal(3, injected);
+
+        string updated = File.ReadAllText(txtPath, new UTF8Encoding(false));
+        Assert.Equal(
+            "quoted_nl = \"Satir 1\\nSatir 2\\nSatir 3\"\n" +
+            "quoted_bs = \"Klasor\\\\\"\n" +
+            "unquoted_nl = Duz 1\\nDuz 2\n",
+            updated);
+
+        // Round-trip extract confirms valid syntax and preserved values
+        var reExtracted = handler.Extract(_tempDir);
+        Assert.Equal(3, reExtracted.Count);
+        Assert.Equal("Satir 1\\nSatir 2\\nSatir 3", reExtracted[0].SourceText);
+        Assert.Equal("Klasor\\", reExtracted[1].SourceText);
+        Assert.Equal("Duz 1\\nDuz 2", reExtracted[2].SourceText);
+    }
+
+    [Fact]
+    public void ExtractAndInject_PreservesLatin1EncodingInsideFbzArchive()
+    {
+        string fbzPath = Path.Combine(_tempDir, "Latin1.fbz");
+        string sourceLine = "msg_01 = \"Caf\u00E9 ouvert\"\n";
+        byte[] latin1Bytes = Encoding.Latin1.GetBytes(sourceLine);
+
+        using (var zip = ZipFile.Open(fbzPath, ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("data/locale/en/subtitles.txt");
+            using var stream = entry.Open();
+            stream.Write(latin1Bytes, 0, latin1Bytes.Length);
+        }
+
+        var handler = new FrozenbyteHandler();
+        var entries = handler.Extract(_tempDir);
+        Assert.Single(entries);
+        Assert.Equal("Caf\u00E9 ouvert", entries[0].SourceText);
+
+        int injected = handler.Inject(_tempDir, new Dictionary<string, string>
+        {
+            [entries[0].Key] = "R\u00E9sum\u00E9"
+        });
+        Assert.Equal(1, injected);
+
+        using var verifyZip = ZipFile.OpenRead(fbzPath);
+        var updatedEntry = verifyZip.GetEntry("data/locale/en/subtitles.txt");
+        Assert.NotNull(updatedEntry);
+        using var ms = new MemoryStream();
+        using (var stream = updatedEntry!.Open())
+        {
+            stream.CopyTo(ms);
+        }
+
+        byte[] expectedLatin1 = Encoding.Latin1.GetBytes("msg_01 = \"R\u00E9sum\u00E9\"\n");
+        Assert.Equal(expectedLatin1, ms.ToArray());
     }
 }
