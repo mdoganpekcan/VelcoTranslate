@@ -1,9 +1,11 @@
+using System.Buffers.Binary;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
 using VelcoTranslate.Core.Models;
 using VelcoTranslate.Core.Patching;
 using VelcoTranslate.Core.Patching.Models;
+using VelcoTranslate.Core.Patching.Unity;
 using VelcoTranslate.Core.Translation;
 
 namespace VelcoTranslate.Tests.Patching;
@@ -299,5 +301,37 @@ public class GamePatchOrchestratorTests : IDisposable
         Assert.False(File.Exists(jsonFile + BackupManager.BackupExtension));
         Assert.False(File.Exists(Path.Combine(_tempDir, BackupManager.ManifestFileName)));
         Assert.Equal(originalContent, File.ReadAllText(jsonFile));
+    }
+
+    [Fact]
+    public void AnalyzeGame_PopulatesUnityInfo_ForSyntheticUnityMonoX64Folder()
+    {
+        Directory.CreateDirectory(Path.Combine(_tempDir, "TestGame_Data", "Managed"));
+        WriteMinimalPe(Path.Combine(_tempDir, "UnityPlayer.dll"), 0x8664);
+
+        var orch = new GamePatchOrchestrator();
+        GameAnalysisResult analysis = orch.AnalyzeGame(_tempDir);
+
+        Assert.NotNull(analysis.UnityInfo);
+        Assert.True(analysis.UnityInfo!.IsUnityGame);
+        Assert.Equal(UnityScriptingBackend.Mono, analysis.UnityInfo.Backend);
+        Assert.Equal(UnityArchitecture.X64, analysis.UnityInfo.Architecture);
+        Assert.False(analysis.UnityInfo.IsBepInExInstalled);
+        Assert.False(analysis.UnityInfo.IsXUnityInstalled);
+        Assert.False(analysis.UnityInfo.HasVelcoInstallManifest);
+    }
+
+    private static void WriteMinimalPe(string path, ushort machine)
+    {
+        byte[] bytes = new byte[0x80];
+        bytes[0] = (byte)'M';
+        bytes[1] = (byte)'Z';
+        BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(0x3C, 4), 0x40);
+        bytes[0x40] = (byte)'P';
+        bytes[0x41] = (byte)'E';
+        bytes[0x42] = 0;
+        bytes[0x43] = 0;
+        BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(0x44, 2), machine);
+        File.WriteAllBytes(path, bytes);
     }
 }

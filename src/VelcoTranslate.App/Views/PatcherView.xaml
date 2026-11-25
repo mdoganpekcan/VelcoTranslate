@@ -225,6 +225,50 @@
                                     Click="OnSwitchToLiveOverlayClicked"/>
                         </Grid>
                     </Border>
+
+                    <!-- Unity BepInEx + XUnity.AutoTranslator Panel -->
+                    <Border x:Name="UnityModPanel"
+                            Background="#141B26"
+                            BorderBrush="#2D3A4F"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="12,10"
+                            Margin="0,10,0,0"
+                            Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock x:Name="TxtUnityRuntimeBadge"
+                                       Text="🎮 Unity Oyunu"
+                                       FontSize="13"
+                                       FontWeight="Bold"
+                                       Foreground="#00E5FF"/>
+                            <TextBlock x:Name="TxtUnityModStatus"
+                                       Text="📦 BepInEx + XUnity Kurulu Değil"
+                                       FontSize="12"
+                                       Foreground="#ECEFF4"
+                                       TextWrapping="Wrap"
+                                       Margin="0,4,0,10"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="BtnInstallUnityMod"
+                                        Content="⚙️ BepInEx + XUnity Kur (Türkçe)"
+                                        Style="{StaticResource PatcherButtonStyle}"
+                                        Background="#00E5FF"
+                                        Foreground="#0B0E14"
+                                        FontWeight="Bold"
+                                        IsEnabled="False"
+                                        ToolTip="Bu Unity oyunu için BepInEx ve XUnity.AutoTranslator eklentisini indirip Türkçe olarak otomatik kurar"
+                                        Click="OnInstallUnityModClicked"/>
+                                <Button x:Name="BtnUninstallUnityMod"
+                                        Content="🗑️ BepInEx + XUnity Kaldır"
+                                        Style="{StaticResource PatcherButtonStyle}"
+                                        Background="#1C2433"
+                                        Foreground="#FF5252"
+                                        Margin="10,0,0,0"
+                                        IsEnabled="False"
+                                        ToolTip="VelcoTranslate tarafından kurulan BepInEx ve XUnity.AutoTranslator dosyalarını kaldırır"
+                                        Click="OnUninstallUnityModClicked"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </Border>
 

@@ -1,6 +1,7 @@
 ﻿using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Patching.Handlers;
 using VelcoTranslate.Core.Patching.Models;
+using VelcoTranslate.Core.Patching.Unity;
 using VelcoTranslate.Core.Text;
 using VelcoTranslate.Core.Translation;
 
@@ -9,7 +10,8 @@ namespace VelcoTranslate.Core.Patching;
 public sealed record GameAnalysisResult(
     AntiCheatScanResult AntiCheat,
     GameDetectionResult Detection,
-    bool HasActiveBackup);
+    bool HasActiveBackup,
+    UnityGameInfo? UnityInfo = null);
 
 public sealed record PatchRunResult(
     bool Success,
@@ -26,6 +28,7 @@ public sealed class GamePatchOrchestrator
     private readonly AntiCheatScanner _antiCheatScanner = new();
     private readonly BackupManager _backupManager = new();
     private readonly BatchTranslationService _batchTranslationService = new();
+    private readonly UnityGameInspector _unityInspector = new();
 
     public GamePatchOrchestrator(IEnumerable<IGamePatchHandler>? handlers = null)
     {
@@ -41,11 +44,12 @@ public sealed class GamePatchOrchestrator
         AntiCheatScanResult antiCheat = _antiCheatScanner.Scan(gameDirectory);
         (_, GameDetectionResult detection) = DetectBestHandler(gameDirectory);
         bool hasActiveBackup = _backupManager.HasActiveBackup(gameDirectory);
+        UnityGameInfo unityInfo = _unityInspector.Inspect(gameDirectory);
 
         string sampleFiles = string.Join(", ", detection.TargetFiles.Take(20));
-        Log.Info("PATCHER", $"[TRACE][PATCHER] AnalyzeGame dir='{gameDirectory}' antiCheat={antiCheat.IsDetected}({antiCheat.MatchedSignature}) detected={detection.IsDetected} engine='{detection.EngineName}' entries={detection.EstimatedEntries} filesCount={detection.TargetFiles.Count} hasBackup={hasActiveBackup} files=[{sampleFiles}]");
+        Log.Info("PATCHER", $"[TRACE][PATCHER] AnalyzeGame dir='{gameDirectory}' antiCheat={antiCheat.IsDetected}({antiCheat.MatchedSignature}) detected={detection.IsDetected} engine='{detection.EngineName}' entries={detection.EstimatedEntries} filesCount={detection.TargetFiles.Count} hasBackup={hasActiveBackup} unity={unityInfo.IsUnityGame}({unityInfo.Backend}/{unityInfo.Architecture}) files=[{sampleFiles}]");
 
-        return new GameAnalysisResult(antiCheat, detection, hasActiveBackup);
+        return new GameAnalysisResult(antiCheat, detection, hasActiveBackup, unityInfo);
     }
 
     public async Task<PatchRunResult> ApplyPatchAsync(
