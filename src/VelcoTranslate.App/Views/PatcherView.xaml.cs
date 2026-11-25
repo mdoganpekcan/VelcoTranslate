@@ -166,7 +166,7 @@ public partial class PatcherView : UserControl
             {
                 Title = "Çevrilecek Dil Dosyalarını Seçin",
                 Multiselect = true,
-                Filter = "Desteklenen Dil Dosyaları (*.json;*.txt;*.csv;*.po;*.xml;*.fbz;*.pak;*.locres)|*.json;*.txt;*.csv;*.po;*.xml;*.fbz;*.pak;*.locres|Tüm Dosyalar (*.*)|*.*"
+                Filter = "Desteklenen Dil Dosyaları (*.json;*.txt;*.csv;*.po;*.xml;*.fbz;*.pak;*.int;*.locres)|*.json;*.txt;*.csv;*.po;*.xml;*.fbz;*.pak;*.int;*.locres|Tüm Dosyalar (*.*)|*.*"
             };
 
             if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))

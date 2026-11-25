@@ -29,7 +29,7 @@ public sealed class GamePatchOrchestrator
 
     public GamePatchOrchestrator(IEnumerable<IGamePatchHandler>? handlers = null)
     {
-        IEnumerable<IGamePatchHandler> source = handlers ?? [new FrozenbyteHandler(), new CryEnginePakHandler(), new UnityAutoTranslatorHandler(), new UnrealLocresHandler(), new GenericTextHandler()];
+        IEnumerable<IGamePatchHandler> source = handlers ?? [new FrozenbyteHandler(), new CryEnginePakHandler(), new UnityAutoTranslatorHandler(), new UnrealEngine3IntHandler(), new UnrealLocresHandler(), new GenericTextHandler()];
         _handlers = source
             .Where(h => h is not null)
             .OrderByDescending(h => h.Priority)
@@ -240,6 +240,11 @@ public sealed class GamePatchOrchestrator
             if (Has(".pak"))
             {
                 return _handlers.OfType<CryEnginePakHandler>().FirstOrDefault() ?? _handlers.FirstOrDefault();
+            }
+
+            if (Has(".int"))
+            {
+                return _handlers.OfType<UnrealEngine3IntHandler>().FirstOrDefault() ?? _handlers.FirstOrDefault();
             }
 
             if (Has(".locres"))
