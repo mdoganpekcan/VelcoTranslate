@@ -21,15 +21,16 @@ public class SecurityAndBackupTests : IDisposable
     [Fact]
     public void AntiCheatScanner_DetectsKnownDllInSubdirectory()
     {
-        string sub = Path.Combine(_tempDir, "EasyAntiCheat");
+        string sub = Path.Combine(_tempDir, "bin");
         Directory.CreateDirectory(sub);
-        File.WriteAllText(Path.Combine(sub, "EasyAntiCheat_x64.dll"), "stub");
+        string dllPath = Path.Combine(sub, "EasyAntiCheat_x64.dll");
+        File.WriteAllText(dllPath, "stub");
 
         var result = new AntiCheatScanner().Scan(_tempDir);
 
         Assert.True(result.IsDetected);
-        Assert.NotNull(result.MatchedSignature);
-        Assert.NotNull(result.MatchedPath);
+        Assert.Equal("easyanticheat_x64.dll", result.MatchedSignature);
+        Assert.Equal(dllPath, result.MatchedPath);
     }
 
     [Fact]
@@ -38,6 +39,24 @@ public class SecurityAndBackupTests : IDisposable
         File.WriteAllText(Path.Combine(_tempDir, "Data1.fbz"), "zip");
         var result = new AntiCheatScanner().Scan(_tempDir);
         Assert.False(result.IsDetected);
+    }
+
+    [Fact]
+    public void AntiCheatScanner_IgnoresNonBinaryAssetContainingRicochet()
+    {
+        string audioDir = Path.Combine(_tempDir, "audio", "sfx");
+        Directory.CreateDirectory(audioDir);
+        File.WriteAllText(Path.Combine(audioDir, "bullet_ricochet.wav"), "riff");
+
+        var scanner = new AntiCheatScanner();
+        Assert.False(scanner.Scan(_tempDir).IsDetected);
+
+        string sysPath = Path.Combine(_tempDir, "ricochet_driver.sys");
+        File.WriteAllText(sysPath, "stub");
+        var detected = scanner.Scan(_tempDir);
+        Assert.True(detected.IsDetected);
+        Assert.Equal("ricochet", detected.MatchedSignature);
+        Assert.Equal(sysPath, detected.MatchedPath);
     }
 
     [Fact]
@@ -85,6 +104,100 @@ public class SecurityAndBackupTests : IDisposable
         Assert.Equal(1, restore.RestoredCount);
         Assert.Equal("ORIGINAL_CONTENT", File.ReadAllText(full));
         Assert.False(File.Exists(full + BackupManager.BackupExtension));
+        Assert.False(mgr.HasActiveBackup(_tempDir));
+    }
+
+    [Fact]
+    public void BackupManager_CanonicalizesAndDeduplicatesRelativePaths()
+    {
+        string full = Path.Combine(_tempDir, "data", "locale.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, "ORIG");
+
+        var mgr = new BackupManager();
+        var manifest = mgr.BackupFiles(_tempDir, new[] { "data\\locale.txt", "./data/locale.txt", "data/sub/../locale.txt" });
+
+        Assert.Single(manifest.Files);
+        Assert.Equal("data/locale.txt", manifest.Files[0].RelativePath);
+        Assert.Equal("data/locale.txt" + BackupManager.BackupExtension, manifest.Files[0].BackupRelativePath);
+    }
+
+    [Fact]
+    public void BackupManager_RejectsPathTraversal()
+    {
+        string outsideFile = Path.Combine(Path.GetDirectoryName(_tempDir)!, "outside_" + Guid.NewGuid().ToString("N") + ".txt");
+        File.WriteAllText(outsideFile, "secret");
+        try
+        {
+            var mgr = new BackupManager();
+            Assert.Throws<InvalidOperationException>(() =>
+                mgr.BackupFiles(_tempDir, new[] { Path.Combine("..", Path.GetFileName(outsideFile)) }));
+        }
+        finally
+        {
+            if (File.Exists(outsideFile)) File.Delete(outsideFile);
+        }
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("not-valid-json")]
+    public void BackupManager_HandlesCorruptedManifestInRestoreAndBackup(string badJson)
+    {
+        string rel = Path.Combine("data", "locale.txt");
+        string full = Path.Combine(_tempDir, rel);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        File.WriteAllText(full, "ORIG");
+
+        string manifestPath = Path.Combine(_tempDir, BackupManager.ManifestFileName);
+        File.WriteAllText(manifestPath, badJson);
+
+        var mgr = new BackupManager();
+
+        var restore = mgr.RestoreAll(_tempDir);
+        Assert.False(restore.Success);
+        Assert.Equal(0, restore.RestoredCount);
+        Assert.Contains("corrupted", restore.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+
+        Assert.Throws<InvalidDataException>(() => mgr.BackupFiles(_tempDir, new[] { rel }));
+    }
+
+    [Fact]
+    public void BackupManager_PartialRestoreRetrySucceedsAfterLockReleased()
+    {
+        string rel1 = Path.Combine("data", "a.txt");
+        string rel2 = Path.Combine("data", "b.txt");
+        string full1 = Path.Combine(_tempDir, rel1);
+        string full2 = Path.Combine(_tempDir, rel2);
+        Directory.CreateDirectory(Path.GetDirectoryName(full1)!);
+        File.WriteAllText(full1, "A_ORIG");
+        File.WriteAllText(full2, "B_ORIG");
+
+        var mgr = new BackupManager();
+        mgr.BackupFiles(_tempDir, new[] { rel1, rel2 });
+
+        File.WriteAllText(full1, "A_PATCHED");
+        File.WriteAllText(full2, "B_PATCHED");
+
+        // Hold an exclusive lock on file 2 to simulate partial restore failure
+        using (var lockStream = new FileStream(full2, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            var partial = mgr.RestoreAll(_tempDir);
+            Assert.False(partial.Success);
+            Assert.Equal(1, partial.RestoredCount);
+            Assert.True(mgr.HasActiveBackup(_tempDir));
+            Assert.True(File.Exists(full1 + BackupManager.BackupExtension));
+            Assert.True(File.Exists(full2 + BackupManager.BackupExtension));
+        }
+
+        // Retry after lock is released must succeed cleanly and remove all backups + manifest
+        var retry = mgr.RestoreAll(_tempDir);
+        Assert.True(retry.Success);
+        Assert.Equal(2, retry.RestoredCount);
+        Assert.Equal("A_ORIG", File.ReadAllText(full1));
+        Assert.Equal("B_ORIG", File.ReadAllText(full2));
+        Assert.False(File.Exists(full1 + BackupManager.BackupExtension));
+        Assert.False(File.Exists(full2 + BackupManager.BackupExtension));
         Assert.False(mgr.HasActiveBackup(_tempDir));
     }
 

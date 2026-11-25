@@ -23,6 +23,13 @@ public sealed class AntiCheatScanner
         "denuvo"
     ];
 
+    private static readonly HashSet<string> BinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe",
+        ".dll",
+        ".sys"
+    };
+
     public AntiCheatScanResult Scan(string gameDirectory, int maxDepth = 4)
     {
         if (string.IsNullOrWhiteSpace(gameDirectory) || !Directory.Exists(gameDirectory))
@@ -43,7 +50,7 @@ public sealed class AntiCheatScanner
                 foreach (string filePath in Directory.EnumerateFiles(currentDir))
                 {
                     string fileName = Path.GetFileName(filePath);
-                    string? matched = MatchSignature(fileName);
+                    string? matched = MatchSignature(fileName, isDirectory: false);
                     if (matched is not null)
                     {
                         return new AntiCheatScanResult(true, matched, filePath);
@@ -65,7 +72,7 @@ public sealed class AntiCheatScanner
                 foreach (string subDir in Directory.EnumerateDirectories(currentDir))
                 {
                     string dirName = Path.GetFileName(subDir);
-                    string? matched = MatchSignature(dirName);
+                    string? matched = MatchSignature(dirName, isDirectory: true);
                     if (matched is not null)
                     {
                         return new AntiCheatScanResult(true, matched, subDir);
@@ -83,7 +90,7 @@ public sealed class AntiCheatScanner
         return new AntiCheatScanResult(false, null, null);
     }
 
-    private static string? MatchSignature(string name)
+    private static string? MatchSignature(string name, bool isDirectory)
     {
         if (string.IsNullOrEmpty(name))
         {
@@ -96,6 +103,11 @@ public sealed class AntiCheatScanner
             {
                 return signature;
             }
+        }
+
+        if (!isDirectory && !BinaryExtensions.Contains(Path.GetExtension(name)))
+        {
+            return null;
         }
 
         foreach (string signature in KnownSignatures)

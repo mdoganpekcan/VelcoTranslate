@@ -37,14 +37,23 @@ public sealed class BackupManager
         string fullGameDir = Path.GetFullPath(gameDirectory);
         string manifestPath = GetManifestPath(fullGameDir);
 
-        PatchBackupManifest? existingManifest = TryReadManifest(manifestPath);
+        PatchBackupManifest? existingManifest = null;
+        if (File.Exists(manifestPath))
+        {
+            existingManifest = TryReadManifest(manifestPath);
+            if (existingManifest?.Files is null)
+            {
+                throw new InvalidDataException($"Existing backup manifest is corrupted or unreadable: {manifestPath}");
+            }
+        }
+
         DateTime createdUtc = existingManifest?.CreatedUtc ?? DateTime.UtcNow;
-        var entries = existingManifest?.Files is not null
+        var entries = existingManifest is not null
             ? new List<BackedUpFileEntry>(existingManifest.Files)
             : new List<BackedUpFileEntry>();
 
         var existingPaths = new HashSet<string>(
-            entries.Select(e => NormalizeRelativePath(e.RelativePath)),
+            entries.Select(e => CanonicalizeRelativePath(fullGameDir, e.RelativePath)),
             StringComparer.OrdinalIgnoreCase);
 
         foreach (string relativePath in relativeFilePaths)
@@ -60,19 +69,19 @@ public sealed class BackupManager
                 throw new FileNotFoundException($"File to back up was not found: {fullPath}", fullPath);
             }
 
+            string canonicalRelativePath = NormalizeRelativePath(Path.GetRelativePath(fullGameDir, fullPath));
             string backupFullPath = fullPath + BackupExtension;
-            string backupRelativePath = relativePath + BackupExtension;
+            string backupRelativePath = canonicalRelativePath + BackupExtension;
 
             if (!File.Exists(backupFullPath))
             {
                 File.Copy(fullPath, backupFullPath, overwrite: false);
             }
 
-            string normalized = NormalizeRelativePath(relativePath);
-            if (existingPaths.Add(normalized))
+            if (existingPaths.Add(canonicalRelativePath))
             {
                 string originalSha256 = ComputeSha256Hex(backupFullPath);
-                entries.Add(new BackedUpFileEntry(relativePath, backupRelativePath, originalSha256));
+                entries.Add(new BackedUpFileEntry(canonicalRelativePath, backupRelativePath, originalSha256));
             }
         }
 
@@ -97,14 +106,17 @@ public sealed class BackupManager
         }
 
         PatchBackupManifest? manifest = TryReadManifest(manifestPath);
-        if (manifest is null)
+        if (manifest?.Files is null)
         {
             return new RestoreResult(false, 0, "Backup manifest is corrupted or unreadable.");
         }
 
         int restoredCount = 0;
         var errors = new List<string>();
+        var backupsToDelete = new List<string>(manifest.Files.Count);
 
+        // Phase 1: Copy all backups back to original paths without deleting .velcobak files.
+        // If any file fails (e.g., locked), retrying RestoreAll remains completely idempotent.
         foreach (BackedUpFileEntry entry in manifest.Files)
         {
             try
@@ -124,12 +136,34 @@ public sealed class BackupManager
                     Directory.CreateDirectory(targetDir);
                 }
 
-                File.Move(backupFullPath, originalFullPath, overwrite: true);
+                File.Copy(backupFullPath, originalFullPath, overwrite: true);
+                backupsToDelete.Add(backupFullPath);
                 restoredCount++;
             }
             catch (Exception ex)
             {
                 errors.Add($"Failed to restore '{entry.RelativePath}': {ex.Message}");
+            }
+        }
+
+        if (errors.Count > 0)
+        {
+            return new RestoreResult(false, restoredCount, string.Join("; ", errors));
+        }
+
+        // Phase 2: All restores succeeded; remove .velcobak files and manifest.
+        foreach (string backupFullPath in backupsToDelete)
+        {
+            try
+            {
+                if (File.Exists(backupFullPath))
+                {
+                    File.Delete(backupFullPath);
+                }
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"Restored file but failed to delete backup '{backupFullPath}': {ex.Message}");
             }
         }
 
@@ -155,6 +189,12 @@ public sealed class BackupManager
 
     private static string NormalizeRelativePath(string relativePath) =>
         relativePath.Replace('\\', '/').TrimStart('/');
+
+    private static string CanonicalizeRelativePath(string fullGameDir, string relativePath)
+    {
+        string fullPath = ResolveSafePath(fullGameDir, relativePath);
+        return NormalizeRelativePath(Path.GetRelativePath(fullGameDir, fullPath));
+    }
 
     private static string ResolveSafePath(string fullGameDir, string relativePath)
     {
