@@ -1,3 +1,4 @@
+using System.IO;
 using VelcoTranslate.Core.Patching;
 
 namespace VelcoTranslate.Tests.Patching;
