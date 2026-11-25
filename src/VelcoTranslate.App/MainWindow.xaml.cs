@@ -63,6 +63,8 @@ public partial class MainWindow : Window
         Closing += OnWindowClosing;
 
         InitProfiles();
+        PatcherViewControl.Initialize(_engine.TranslationManager);
+        PatcherViewControl.SwitchToLiveOverlayRequested += () => MainTabControl.SelectedIndex = 0;
         RefreshGameWindows();
         WireEngineEvents();
     }

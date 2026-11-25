@@ -1,0 +1,655 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Microsoft.Win32;
+using VelcoTranslate.Core.Patching;
+using VelcoTranslate.Core.Patching.Models;
+using VelcoTranslate.Core.Translation;
+
+namespace VelcoTranslate.App.Views;
+
+public partial class PatcherView : UserControl
+{
+    private const int MaxLogLength = 60_000;
+
+    private readonly GamePatchOrchestrator _orchestrator = new();
+    private TranslationManager? _translationManager;
+
+    private string? _selectedGameDirectory;
+    private readonly List<string> _manualRelativeFiles = new();
+    private GameAnalysisResult? _lastAnalysis;
+    private CancellationTokenSource? _patchCts;
+    private bool _isBusy;
+    private bool _isAnalyzing;
+    private int _analysisVersion;
+
+    public event Action? SwitchToLiveOverlayRequested;
+
+    public PatcherView()
+    {
+        InitializeComponent();
+        UpdateActionButtonsState();
+    }
+
+    public void Initialize(TranslationManager translationManager)
+    {
+        ArgumentNullException.ThrowIfNull(translationManager);
+        _translationManager = translationManager;
+
+        CmbProvider.ItemsSource = _translationManager.AvailableProviders;
+        CmbProvider.SelectedItem = _translationManager.PrimaryProvider
+            ?? _translationManager.AvailableProviders.FirstOrDefault();
+
+        UpdateActionButtonsState();
+    }
+
+    private void OnDragOver(object sender, DragEventArgs e)
+    {
+        if (_isBusy)
+        {
+            e.Effects = DragDropEffects.None;
+            e.Handled = true;
+            return;
+        }
+
+        if (e.Data.GetDataPresent(DataFormats.FileDrop) &&
+            e.Data.GetData(DataFormats.FileDrop) is string[] { Length: > 0 } droppedPaths &&
+            (Directory.Exists(droppedPaths[0]) || File.Exists(droppedPaths[0])))
+        {
+            e.Effects = DragDropEffects.Copy;
+        }
+        else
+        {
+            e.Effects = DragDropEffects.None;
+        }
+
+        e.Handled = true;
+    }
+
+    private async void OnDrop(object sender, DragEventArgs e)
+    {
+        e.Handled = true;
+        if (_isBusy)
+        {
+            return;
+        }
+
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop) ||
+            e.Data.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } droppedPaths)
+        {
+            return;
+        }
+
+        string firstPath = droppedPaths[0];
+        if (Directory.Exists(firstPath))
+        {
+            _manualRelativeFiles.Clear();
+            UpdateManualFilesUi();
+            await AnalyzeSelectedDirectoryAsync(firstPath);
+            return;
+        }
+
+        if (File.Exists(firstPath))
+        {
+            string? parentDir = Path.GetDirectoryName(firstPath);
+            if (string.IsNullOrWhiteSpace(parentDir) || !Directory.Exists(parentDir))
+            {
+                return;
+            }
+
+            string targetDirectory = string.IsNullOrWhiteSpace(_selectedGameDirectory) || !Directory.Exists(_selectedGameDirectory)
+                ? parentDir
+                : _selectedGameDirectory;
+
+            if (!IsPathInsideDirectory(targetDirectory, firstPath))
+            {
+                targetDirectory = parentDir;
+            }
+
+            SetManualFilesForDirectory(targetDirectory, droppedPaths.Where(File.Exists));
+            await AnalyzeSelectedDirectoryAsync(targetDirectory);
+        }
+    }
+
+    private async void OnSelectFolderClicked(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        var dialog = new OpenFolderDialog
+        {
+            Title = "Oyun Klasörünü Seçin"
+        };
+
+        if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+        {
+            dialog.InitialDirectory = _selectedGameDirectory;
+        }
+
+        if (dialog.ShowDialog() == true && !string.IsNullOrWhiteSpace(dialog.FolderName))
+        {
+            _manualRelativeFiles.Clear();
+            UpdateManualFilesUi();
+            await AnalyzeSelectedDirectoryAsync(dialog.FolderName);
+        }
+    }
+
+    private async void OnSelectManualFilesClicked(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        var dialog = new OpenFileDialog
+        {
+            Title = "Çevrilecek Dil Dosyalarını Seçin",
+            Multiselect = true,
+            Filter = "Desteklenen Dil Dosyaları (*.json;*.txt;*.csv;*.po;*.xml;*.fbz)|*.json;*.txt;*.csv;*.po;*.xml;*.fbz|Tüm Dosyalar (*.*)|*.*"
+        };
+
+        if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+        {
+            dialog.InitialDirectory = _selectedGameDirectory;
+        }
+
+        if (dialog.ShowDialog() != true || dialog.FileNames.Length == 0)
+        {
+            return;
+        }
+
+        string? firstParentDir = Path.GetDirectoryName(dialog.FileNames[0]);
+        if (string.IsNullOrWhiteSpace(firstParentDir))
+        {
+            return;
+        }
+
+        string targetDirectory = !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory)
+            ? _selectedGameDirectory
+            : firstParentDir;
+
+        // If none of the picked files live inside the currently selected game folder, switch to the picked file's folder.
+        bool anyInsideCurrent = dialog.FileNames.Any(f => IsPathInsideDirectory(targetDirectory, f));
+        if (!anyInsideCurrent)
+        {
+            targetDirectory = firstParentDir;
+        }
+
+        bool directoryChanged = !string.Equals(_selectedGameDirectory, targetDirectory, StringComparison.OrdinalIgnoreCase);
+        SetManualFilesForDirectory(targetDirectory, dialog.FileNames);
+
+        if (directoryChanged || _lastAnalysis is null)
+        {
+            await AnalyzeSelectedDirectoryAsync(targetDirectory);
+        }
+        else
+        {
+            ApplyAnalysisToUi(_lastAnalysis);
+            UpdateActionButtonsState();
+        }
+    }
+
+    private void OnClearManualFilesClicked(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        _manualRelativeFiles.Clear();
+        UpdateManualFilesUi();
+
+        if (_lastAnalysis is not null)
+        {
+            ApplyAnalysisToUi(_lastAnalysis);
+        }
+
+        UpdateActionButtonsState();
+    }
+
+    private void OnSwitchToLiveOverlayClicked(object sender, RoutedEventArgs e)
+    {
+        SwitchToLiveOverlayRequested?.Invoke();
+    }
+
+    private async void OnApplyPatchClicked(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || _isAnalyzing || string.IsNullOrWhiteSpace(_selectedGameDirectory))
+        {
+            return;
+        }
+
+        if (_lastAnalysis?.AntiCheat.IsDetected == true)
+        {
+            AppendLog("🛡️ Anti-Cheat tespit edildiği için statik yama engellendi.");
+            return;
+        }
+
+        ITranslationProvider? provider = CmbProvider.SelectedItem as ITranslationProvider
+            ?? _translationManager?.PrimaryProvider;
+        if (provider is null)
+        {
+            AppendLog("❌ Çeviri sağlayıcısı seçilmedi. Lütfen bir sağlayıcı seçin.");
+            return;
+        }
+
+        var options = new PatchOptions(
+            SourceLanguage: "en",
+            TargetLanguage: "tr",
+            ApplyTurkishPostEdit: ChkTurkishPostEdit.IsChecked == true,
+            ApplyAsciiFallback: ChkAsciiFallback.IsChecked == true);
+
+        IReadOnlyList<string>? manualFilesSnapshot = _manualRelativeFiles.Count > 0
+            ? _manualRelativeFiles.ToArray()
+            : null;
+
+        _isBusy = true;
+        _patchCts = new CancellationTokenSource();
+        ResetProgressUi("Başlatılıyor...");
+        UpdateActionButtonsState();
+
+        AppendLog($"🚀 Yama başlatıldı: {_selectedGameDirectory}");
+        AppendLog($"🌐 Sağlayıcı: {provider.Name} | Türkçe Düzeltme: {(options.ApplyTurkishPostEdit ? "Açık" : "Kapalı")} | Eski Font: {(options.ApplyAsciiFallback ? "Açık" : "Kapalı")}");
+
+        var progress = new Progress<PatchProgress>(OnPatchProgressReported);
+
+        try
+        {
+            PatchRunResult result = await _orchestrator.ApplyPatchAsync(
+                _selectedGameDirectory,
+                provider,
+                options,
+                glossary: _translationManager?.Glossary,
+                manualFiles: manualFilesSnapshot,
+                customCacheDbPath: null,
+                progress: progress,
+                ct: _patchCts.Token);
+
+            int totalHandled = Math.Max(
+                result.InjectedCount,
+                result.TranslatedCount + result.CachedCount + result.FallbackCount);
+
+            TxtStatTotal.Text = totalHandled.ToString("N0");
+            TxtStatCached.Text = result.CachedCount.ToString("N0");
+            TxtStatTranslated.Text = result.TranslatedCount.ToString("N0");
+            TxtStatFallback.Text = result.FallbackCount.ToString("N0");
+
+            if (result.BlockedByAntiCheat)
+            {
+                TxtProgressPhase.Text = "Anti-Cheat Engeli";
+                AppendLog($"🛡️ {result.Message}");
+            }
+            else if (result.Success)
+            {
+                PrgPatch.Value = 100;
+                TxtProgressPercent.Text = "%100";
+                TxtProgressPhase.Text = "Tamamlandı";
+                AppendLog($"✅ Yama başarıyla uygulandı! {result.InjectedCount:N0} metin işlendi (Çevrilen: {result.TranslatedCount:N0}, Önbellek: {result.CachedCount:N0}, Korunan: {result.FallbackCount:N0}).");
+            }
+            else
+            {
+                TxtProgressPhase.Text = "Tamamlanamadı";
+                AppendLog($"❌ Yama uygulanamadı: {result.Message}");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            TxtProgressPhase.Text = "İptal Edildi";
+            AppendLog("⏹ İşlem kullanıcı tarafından iptal edildi. Oyun dosyaları değiştirilmedi.");
+        }
+        catch (Exception ex)
+        {
+            TxtProgressPhase.Text = "Hata";
+            AppendLog($"❌ Beklenmeyen hata: {ex.Message}");
+        }
+        finally
+        {
+            CancellationTokenSource? cts = _patchCts;
+            _patchCts = null;
+            cts?.Dispose();
+
+            _isBusy = false;
+            UpdateActionButtonsState();
+
+            if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            {
+                await AnalyzeSelectedDirectoryAsync(_selectedGameDirectory, logSummary: false);
+            }
+        }
+    }
+
+    private void OnCancelPatchClicked(object sender, RoutedEventArgs e)
+    {
+        CancellationTokenSource? cts = _patchCts;
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+            BtnCancelPatch.IsEnabled = false;
+            TxtProgressPhase.Text = "İptal ediliyor...";
+            AppendLog("⏹ İptal isteği gönderildi...");
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already completed and disposed.
+        }
+    }
+
+    private async void OnRestoreBackupClicked(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || _isAnalyzing || string.IsNullOrWhiteSpace(_selectedGameDirectory))
+        {
+            return;
+        }
+
+        MessageBoxResult confirm = MessageBox.Show(
+            "Yedeklenen orijinal oyun dosyaları geri yüklenecek ve uygulanan Türkçe yama kaldırılacak. Devam etmek istiyor musunuz?",
+            "Orijinale Dön / Yamayı Kaldır",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        string gameDir = _selectedGameDirectory;
+        _isBusy = true;
+        UpdateActionButtonsState();
+        TxtProgressPhase.Text = "Geri yükleniyor...";
+        AppendLog($"↩️ Orijinal dosyalar geri yükleniyor: {gameDir}");
+
+        try
+        {
+            RestoreResult result = await Task.Run(() => _orchestrator.RestoreGame(gameDir));
+            if (result.Success)
+            {
+                TxtProgressPhase.Text = "Geri Yükleme Tamamlandı";
+                AppendLog($"✅ Geri yükleme tamamlandı! {result.RestoredCount} dosya orijinal haline döndürüldü.");
+            }
+            else
+            {
+                TxtProgressPhase.Text = "Geri Yükleme Hatası";
+                AppendLog($"❌ Geri yükleme başarısız: {result.ErrorMessage ?? "Bilinmeyen hata."}");
+            }
+        }
+        catch (Exception ex)
+        {
+            TxtProgressPhase.Text = "Geri Yükleme Hatası";
+            AppendLog($"❌ Geri yükleme sırasında hata oluştu: {ex.Message}");
+        }
+        finally
+        {
+            _isBusy = false;
+            UpdateActionButtonsState();
+
+            if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            {
+                await AnalyzeSelectedDirectoryAsync(_selectedGameDirectory, logSummary: false);
+            }
+        }
+    }
+
+    private void OnUnloaded(object sender, RoutedEventArgs e)
+    {
+        CancellationTokenSource? cts = _patchCts;
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+                // Already disposed in finally block.
+            }
+        }
+    }
+
+    private async Task AnalyzeSelectedDirectoryAsync(string directory, bool logSummary = true)
+    {
+        int version = ++_analysisVersion;
+        _selectedGameDirectory = directory;
+        _isAnalyzing = true;
+
+        TxtGameDirectory.Text = directory;
+        TxtGameDirectory.Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#ECEFF4"));
+        DetectionInfoPanel.Visibility = Visibility.Visible;
+        AntiCheatAlertPanel.Visibility = Visibility.Collapsed;
+        BackupStatusBadge.Visibility = Visibility.Collapsed;
+        TxtDetectionStatus.Text = "🔍 Oyun klasörü analiz ediliyor...";
+        TxtDetectionDetails.Text = "Anti-Cheat taraması ve dil dosyası algılama çalışıyor, lütfen bekleyin.";
+        UpdateActionButtonsState();
+
+        try
+        {
+            GameAnalysisResult analysis = await Task.Run(() => _orchestrator.AnalyzeGame(directory));
+            if (version != _analysisVersion)
+            {
+                return;
+            }
+
+            _lastAnalysis = analysis;
+            ApplyAnalysisToUi(analysis);
+
+            if (logSummary)
+            {
+                if (analysis.AntiCheat.IsDetected)
+                {
+                    AppendLog($"🛡️ Anti-Cheat tespit edildi ({analysis.AntiCheat.MatchedSignature}). Statik yama devre dışı bırakıldı.");
+                }
+                else if (_manualRelativeFiles.Count > 0)
+                {
+                    AppendLog($"📄 Manuel dosya modu: {_manualRelativeFiles.Count} dosya seçildi.");
+                }
+                else if (analysis.Detection.IsDetected)
+                {
+                    AppendLog($"🔎 Motor algılandı: {analysis.Detection.EngineName} (~{analysis.Detection.EstimatedEntries:N0} satır, {analysis.Detection.TargetFiles.Count} dosya).");
+                }
+                else
+                {
+                    AppendLog("ℹ️ Desteklenen oyun dosyası otomatik bulunamadı. 'Manuel Dosya Seç' ile dosya gösterebilirsiniz.");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (version != _analysisVersion)
+            {
+                return;
+            }
+
+            _lastAnalysis = null;
+            TxtDetectionStatus.Text = "❌ Klasör analizi başarısız oldu.";
+            TxtDetectionDetails.Text = ex.Message;
+            AppendLog($"❌ Klasör analizi hatası: {ex.Message}");
+        }
+        finally
+        {
+            if (version == _analysisVersion)
+            {
+                _isAnalyzing = false;
+                UpdateActionButtonsState();
+            }
+        }
+    }
+
+    private void ApplyAnalysisToUi(GameAnalysisResult analysis)
+    {
+        BackupStatusBadge.Visibility = analysis.HasActiveBackup ? Visibility.Visible : Visibility.Collapsed;
+
+        if (analysis.AntiCheat.IsDetected)
+        {
+            DetectionInfoPanel.Visibility = Visibility.Collapsed;
+            AntiCheatAlertPanel.Visibility = Visibility.Visible;
+            string signature = string.IsNullOrWhiteSpace(analysis.AntiCheat.MatchedSignature)
+                ? "Bilinmeyen imza"
+                : analysis.AntiCheat.MatchedSignature;
+            TxtAntiCheatDetails.Text =
+                $"Tespit edilen koruma: {signature}. Hesap güvenliğiniz için statik dosya yaması devre dışı bırakıldı. Oyun dosyalarına dokunmadan çeviri yapmak için Canlı Altyazı Moduna geçebilirsiniz.";
+            return;
+        }
+
+        AntiCheatAlertPanel.Visibility = Visibility.Collapsed;
+        DetectionInfoPanel.Visibility = Visibility.Visible;
+
+        if (_manualRelativeFiles.Count > 0)
+        {
+            TxtDetectionStatus.Text = $"📄 Manuel Dosya Modu ({_manualRelativeFiles.Count} dosya seçili)";
+            TxtDetectionDetails.Text = analysis.Detection.IsDetected
+                ? $"Ayrıca otomatik algılanan motor: {analysis.Detection.EngineName}. Yama yalnızca seçtiğiniz manuel dosyalara uygulanacaktır."
+                : "Yama, seçtiğiniz dil dosyalarına doğrudan uygulanacaktır.";
+            return;
+        }
+
+        if (analysis.Detection.IsDetected)
+        {
+            TxtDetectionStatus.Text = $"✅ Algılanan Motor: {analysis.Detection.EngineName}";
+            TxtDetectionDetails.Text =
+                $"Tahmini satır sayısı: ~{analysis.Detection.EstimatedEntries:N0} | Hedef dosya: {analysis.Detection.TargetFiles.Count} | {analysis.Detection.Summary}";
+        }
+        else
+        {
+            TxtDetectionStatus.Text = "⚠️ Otomatik Desteklenen Dil Dosyası Bulunamadı";
+            TxtDetectionDetails.Text =
+                "Bu klasörde bilinen oyun motoru dil paketi bulunamadı. '📄 Manuel Dosya Seç' düğmesiyle .json, .txt, .csv, .po veya .xml dosyalarını manuel olarak seçebilirsiniz.";
+        }
+    }
+
+    private void SetManualFilesForDirectory(string baseDirectory, IEnumerable<string> filePaths)
+    {
+        _manualRelativeFiles.Clear();
+        int skippedCount = 0;
+
+        foreach (string file in filePaths)
+        {
+            if (IsPathInsideDirectory(baseDirectory, file))
+            {
+                string relativePath = Path.GetRelativePath(baseDirectory, file);
+                if (!_manualRelativeFiles.Contains(relativePath, StringComparer.OrdinalIgnoreCase))
+                {
+                    _manualRelativeFiles.Add(relativePath);
+                }
+            }
+            else
+            {
+                skippedCount++;
+            }
+        }
+
+        if (skippedCount > 0)
+        {
+            AppendLog($"⚠️ Seçilen oyun klasörü dışındaki {skippedCount} dosya güvenlik nedeniyle atlandı.");
+        }
+
+        UpdateManualFilesUi();
+    }
+
+    private void UpdateManualFilesUi()
+    {
+        if (_manualRelativeFiles.Count > 0)
+        {
+            ManualFilesBar.Visibility = Visibility.Visible;
+            TxtManualFilesSummary.Text = $"📄 {_manualRelativeFiles.Count} manuel dosya seçildi";
+        }
+        else
+        {
+            ManualFilesBar.Visibility = Visibility.Collapsed;
+            TxtManualFilesSummary.Text = string.Empty;
+        }
+    }
+
+    private void OnPatchProgressReported(PatchProgress progress)
+    {
+        TxtProgressPhase.Text = LocalizePhase(progress.CurrentPhase);
+
+        if (progress.Total > 0)
+        {
+            double percent = Math.Clamp((double)progress.Completed / progress.Total * 100.0, 0.0, 100.0);
+            PrgPatch.Value = percent;
+            TxtProgressPercent.Text = $"%{percent:F0}";
+        }
+
+        int newlyTranslated = Math.Max(0, progress.Completed - progress.CachedHits - progress.FallbackCount);
+        TxtStatTotal.Text = progress.Total.ToString("N0");
+        TxtStatCached.Text = progress.CachedHits.ToString("N0");
+        TxtStatTranslated.Text = newlyTranslated.ToString("N0");
+        TxtStatFallback.Text = progress.FallbackCount.ToString("N0");
+
+        if (!string.IsNullOrWhiteSpace(progress.LogMessage))
+        {
+            AppendLog(progress.LogMessage);
+        }
+    }
+
+    private void ResetProgressUi(string phaseText)
+    {
+        PrgPatch.Value = 0;
+        TxtProgressPercent.Text = "%0";
+        TxtProgressPhase.Text = phaseText;
+        TxtStatTotal.Text = "0";
+        TxtStatCached.Text = "0";
+        TxtStatTranslated.Text = "0";
+        TxtStatFallback.Text = "0";
+    }
+
+    private void UpdateActionButtonsState()
+    {
+        bool hasDirectory = !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory);
+        bool blockedByAntiCheat = _lastAnalysis?.AntiCheat.IsDetected == true;
+        bool hasTargets = _lastAnalysis?.Detection.IsDetected == true || _manualRelativeFiles.Count > 0;
+        bool hasActiveBackup = _lastAnalysis?.HasActiveBackup == true;
+
+        BtnSelectFolder.IsEnabled = !_isBusy;
+        BtnSelectManualFiles.IsEnabled = !_isBusy;
+        BtnClearManualFiles.IsEnabled = !_isBusy;
+        CmbProvider.IsEnabled = !_isBusy;
+        ChkTurkishPostEdit.IsEnabled = !_isBusy;
+        ChkAsciiFallback.IsEnabled = !_isBusy;
+
+        BtnApplyPatch.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && !blockedByAntiCheat && hasTargets;
+        BtnCancelPatch.IsEnabled = _isBusy && _patchCts is not null;
+        BtnRestoreBackup.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && hasActiveBackup;
+    }
+
+    private void AppendLog(string message)
+    {
+        string line = $"[{DateTime.Now:HH:mm:ss}] {message}{Environment.NewLine}";
+        if (TxtLiveLog.Text.Length + line.Length > MaxLogLength)
+        {
+            int cutIndex = TxtLiveLog.Text.Length / 2;
+            int newlineIndex = TxtLiveLog.Text.IndexOf('\n', cutIndex);
+            TxtLiveLog.Text = newlineIndex >= 0
+                ? TxtLiveLog.Text[(newlineIndex + 1)..]
+                : TxtLiveLog.Text[cutIndex..];
+        }
+
+        TxtLiveLog.AppendText(line);
+        TxtLiveLog.ScrollToEnd();
+    }
+
+    private static string LocalizePhase(string phase) => phase switch
+    {
+        "Extracting" => "Metinler çıkarılıyor...",
+        "Translating" => "Metinler çevriliyor...",
+        "Backup" => "Orijinal dosyalar yedekleniyor...",
+        "Injecting" => "Çeviriler oyuna uygulanıyor...",
+        "Done" => "Tamamlandı",
+        _ => string.IsNullOrWhiteSpace(phase) ? "İşleniyor..." : phase
+    };
+
+    private static bool IsPathInsideDirectory(string baseDirectory, string candidatePath)
+    {
+        string normalizedBase = Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory))
+            + Path.DirectorySeparatorChar;
+        string normalizedCandidate = Path.GetFullPath(candidatePath);
+        return normalizedCandidate.StartsWith(normalizedBase, StringComparison.OrdinalIgnoreCase);
+    }
+}
