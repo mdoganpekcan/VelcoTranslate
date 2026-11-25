@@ -250,22 +250,24 @@ public class GenericTextHandlerTests : IDisposable
     [Fact]
     public void GenericTextHandler_SkipsMalformedJsonInDirectoryScanAndWrapsExplicitErrors()
     {
-        File.WriteAllText(Path.Combine(_tempDir, "good.json"), """{"play":"Play"}""");
-        File.WriteAllText(Path.Combine(_tempDir, "broken.json"), """{ "play": """);
+        string locDir = Path.Combine(_tempDir, "Localization");
+        Directory.CreateDirectory(locDir);
+        File.WriteAllText(Path.Combine(locDir, "good.json"), """{"play":"Play"}""");
+        File.WriteAllText(Path.Combine(locDir, "broken.json"), """{ "play": """);
 
         var handler = new GenericTextHandler();
 
         var detection = handler.Detect(_tempDir);
         Assert.True(detection.IsDetected);
         Assert.Single(detection.TargetFiles);
-        Assert.Equal("good.json", detection.TargetFiles[0]);
+        Assert.Equal("Localization/good.json", detection.TargetFiles[0]);
         Assert.Equal(1, detection.EstimatedEntries);
 
         var entries = handler.Extract(_tempDir);
         Assert.Single(entries);
-        Assert.Equal("good.json", entries[0].RelativeFilePath);
+        Assert.Equal("Localization/good.json", entries[0].RelativeFilePath);
 
-        var ex = Assert.Throws<InvalidDataException>(() => handler.Extract(_tempDir, new[] { "broken.json" }));
+        var ex = Assert.Throws<InvalidDataException>(() => handler.Extract(_tempDir, new[] { "Localization/broken.json" }));
         Assert.Contains("broken.json", ex.Message);
     }
 
@@ -351,21 +353,23 @@ public class GenericTextHandlerTests : IDisposable
     [Fact]
     public void GenericTextHandler_SkipsDuplicateKeyJsonInDirectoryScan()
     {
-        File.WriteAllText(Path.Combine(_tempDir, "valid.json"), """{"play":"Play"}""");
-        File.WriteAllText(Path.Combine(_tempDir, "dup.json"), """{"play":"Play","play":"Play Again"}""");
+        string locDir = Path.Combine(_tempDir, "Localization");
+        Directory.CreateDirectory(locDir);
+        File.WriteAllText(Path.Combine(locDir, "valid.json"), """{"play":"Play"}""");
+        File.WriteAllText(Path.Combine(locDir, "dup.json"), """{"play":"Play","play":"Play Again"}""");
 
         var handler = new GenericTextHandler();
         var detection = handler.Detect(_tempDir);
 
         Assert.True(detection.IsDetected);
         Assert.Single(detection.TargetFiles);
-        Assert.Equal("valid.json", detection.TargetFiles[0]);
+        Assert.Equal("Localization/valid.json", detection.TargetFiles[0]);
 
         var entries = handler.Extract(_tempDir);
         Assert.Single(entries);
-        Assert.Equal("valid.json", entries[0].RelativeFilePath);
+        Assert.Equal("Localization/valid.json", entries[0].RelativeFilePath);
 
-        Assert.Throws<InvalidDataException>(() => handler.Extract(_tempDir, new[] { "dup.json" }));
+        Assert.Throws<InvalidDataException>(() => handler.Extract(_tempDir, new[] { "Localization/dup.json" }));
     }
 
     [Fact]
@@ -404,5 +408,58 @@ public class GenericTextHandlerTests : IDisposable
 
         Assert.False(detection.IsDetected);
         Assert.Empty(detection.TargetFiles);
+    }
+
+    [Fact]
+    public void GenericTextHandler_ExcludesUnityUnrealLegalAndWebView2Files_WhileDetectingLocalizationFiles()
+    {
+        // Unity runtime / addressables metadata (must NOT be auto-detected)
+        string unityDataDir = Path.Combine(_tempDir, "SonsOfTheForest_Data");
+        string aaDir = Path.Combine(unityDataDir, "StreamingAssets", "aa");
+        Directory.CreateDirectory(aaDir);
+        File.WriteAllText(Path.Combine(unityDataDir, "ScriptingAssemblies.json"), """{"names":["Assembly-CSharp.dll"]}""");
+        File.WriteAllText(Path.Combine(unityDataDir, "RuntimeInitializeOnLoads.json"), """{"root":[{"method":"Init"}]}""");
+        File.WriteAllText(Path.Combine(aaDir, "catalog.json"), """{"m_LocatorId":"AddressablesMainContentCatalog"}""");
+
+        // Unreal manifest & legal files (must NOT be auto-detected)
+        File.WriteAllText(Path.Combine(_tempDir, "Manifest_UFSFiles_Win64.txt"), "Game/Content/Paks/pakchunk0.pak\t2025-01-01\n");
+        string legalDir = Path.Combine(_tempDir, "Content", "Legal", "PrivacyPolicy");
+        Directory.CreateDirectory(legalDir);
+        File.WriteAllText(Path.Combine(legalDir, "PrivacyPolicy_en.txt"), "title=Privacy Policy\n");
+
+        // WebView2 runtime JSONs (must NOT be auto-detected even inside locales/ folder)
+        string webViewDir = Path.Combine(_tempDir, "Launcher", "service", "Microsoft_WebView2_FixedVersionRuntime", "locales");
+        Directory.CreateDirectory(webViewDir);
+        File.WriteAllText(Path.Combine(webViewDir, "en.json"), """{"browser":"Edge"}""");
+
+        // Saved / Plugins / Engine localization files (must NOT be auto-detected)
+        string savedDir = Path.Combine(_tempDir, "Saved", "Localization");
+        string pluginsDir = Path.Combine(_tempDir, "Plugins", "SomePlugin", "Localization");
+        string engineDir = Path.Combine(_tempDir, "Engine", "Content", "Localization");
+        Directory.CreateDirectory(savedDir);
+        Directory.CreateDirectory(pluginsDir);
+        Directory.CreateDirectory(engineDir);
+        File.WriteAllText(Path.Combine(savedDir, "en.json"), """{"k":"Saved"}""");
+        File.WriteAllText(Path.Combine(pluginsDir, "en.json"), """{"k":"Plugin"}""");
+        File.WriteAllText(Path.Combine(engineDir, "en.json"), """{"k":"Engine"}""");
+
+        // Genuine localization files (MUST be auto-detected)
+        string locDir = Path.Combine(_tempDir, "Localization");
+        Directory.CreateDirectory(locDir);
+        File.WriteAllText(Path.Combine(locDir, "en.json"), """{"play":"Play Game"}""");
+        File.WriteAllText(Path.Combine(_tempDir, "en.po"), "msgid \"Start\"\nmsgstr \"\"\n");
+
+        var handler = new GenericTextHandler();
+        var detection = handler.Detect(_tempDir);
+
+        Assert.True(detection.IsDetected);
+        Assert.Equal(2, detection.TargetFiles.Count);
+        Assert.Contains("Localization/en.json", detection.TargetFiles);
+        Assert.Contains("en.po", detection.TargetFiles);
+
+        // Explicit manual file selection must still work on any supported file inside the game directory.
+        var explicitEntries = handler.Extract(_tempDir, new[] { "SonsOfTheForest_Data/ScriptingAssemblies.json" });
+        Assert.Single(explicitEntries);
+        Assert.Equal("Assembly-CSharp.dll", explicitEntries[0].SourceText);
     }
 }

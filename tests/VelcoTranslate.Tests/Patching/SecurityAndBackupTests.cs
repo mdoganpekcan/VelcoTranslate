@@ -78,6 +78,53 @@ public class SecurityAndBackupTests : IDisposable
     }
 
     [Fact]
+    public void AntiCheatScanner_DetectsTencentAceInDeltaForceLayoutAndIgnoresNonBinaryAceAssets()
+    {
+        var scanner = new AntiCheatScanner();
+
+        // Non-binary assets containing ACE-related names must NOT false-positive.
+        string moviesDir = Path.Combine(_tempDir, "Game", "DeltaForce", "Content", "Movies", "Main");
+        Directory.CreateDirectory(moviesDir);
+        File.WriteAllText(Path.Combine(moviesDir, "ModeHall_AceHunter.bin"), "video");
+        File.WriteAllText(Path.Combine(moviesDir, "ACE-Base.dat"), "data");
+        Assert.False(scanner.Scan(_tempDir).IsDetected);
+
+        // Delta Force layout: Game/DeltaForce/Binaries/Win64/AntiCheatExpert (depth 5 directory)
+        string aceDir = Path.Combine(_tempDir, "Game", "DeltaForce", "Binaries", "Win64", "AntiCheatExpert");
+        Directory.CreateDirectory(aceDir);
+        File.WriteAllText(Path.Combine(aceDir, "ACE-BASE.sys"), "stub");
+        File.WriteAllText(Path.Combine(aceDir, "SGuardAgent64.dll"), "stub");
+
+        var detected = scanner.Scan(_tempDir);
+        Assert.True(detected.IsDetected);
+        Assert.Equal("anticheatexpert", detected.MatchedSignature);
+        Assert.Equal(aceDir, detected.MatchedPath);
+    }
+
+    [Theory]
+    [InlineData("ACE-BASE.sys", "ace-base")]
+    [InlineData("ACE-IDW64.dll", "ace-idw64.dll")]
+    [InlineData("ACE-Service64.exe", "ace-service64.exe")]
+    [InlineData("SGuard64.exe", "sguard64")]
+    [InlineData("SGuardSvc64.exe", "sguardsvc")]
+    [InlineData("SGuardAgent64.dll", "sguardagent")]
+    [InlineData("nProtect64.dll", "nprotect")]
+    [InlineData("wellbia_guard.sys", "wellbia")]
+    [InlineData("hyperion_ac.dll", "hyperion")]
+    public void AntiCheatScanner_DetectsTencentAceAndCommonAntiCheatBinaries(string fileName, string expectedSignature)
+    {
+        string binDir = Path.Combine(_tempDir, "Game", "Binaries");
+        Directory.CreateDirectory(binDir);
+        string filePath = Path.Combine(binDir, fileName);
+        File.WriteAllText(filePath, "stub");
+
+        var result = new AntiCheatScanner().Scan(_tempDir);
+        Assert.True(result.IsDetected);
+        Assert.Equal(expectedSignature, result.MatchedSignature);
+        Assert.Equal(filePath, result.MatchedPath);
+    }
+
+    [Fact]
     public void BackupManager_CreatesBackupAndRestoresOriginalContent()
     {
         string rel = Path.Combine("data", "locale.txt");

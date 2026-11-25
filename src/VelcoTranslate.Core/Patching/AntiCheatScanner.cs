@@ -20,7 +20,28 @@ public sealed class AntiCheatScanner
         "xigncode",
         "punkbuster",
         "pbsvc.exe",
-        "denuvo"
+        "denuvo",
+        // Tencent ACE (Anti-Cheat Expert) — e.g. Delta Force
+        "anticheatexpert",
+        "ace-base",
+        "ace-core",
+        "ace-game",
+        "ace-idw64.dll",
+        "ace-service64.exe",
+        "ace-setup64.exe",
+        "ace_guard",
+        "sguard64",
+        "sguardsvc",
+        "sguardagent",
+        // Other common anti-cheat engines
+        "nprotect",
+        "wellbia",
+        "hyperion",
+        "fairfight",
+        "mhyprot",
+        "hoyokprotect",
+        "neacsafe",
+        "blackcipher"
     ];
 
     private static readonly HashSet<string> BinaryExtensions = new(StringComparer.OrdinalIgnoreCase)
@@ -30,7 +51,7 @@ public sealed class AntiCheatScanner
         ".sys"
     };
 
-    public AntiCheatScanResult Scan(string gameDirectory, int maxDepth = 4)
+    public AntiCheatScanResult Scan(string gameDirectory, int maxDepth = 5)
     {
         if (string.IsNullOrWhiteSpace(gameDirectory) || !Directory.Exists(gameDirectory))
         {

@@ -22,11 +22,24 @@ public sealed class GenericTextHandler : IGamePatchHandler
         "config",
         "profiles",
         "saves",
+        "saved",
         "logs",
         "cache",
         "binaries",
         "mods",
-        "version"
+        "version",
+        "legal",
+        "licenses",
+        "licences",
+        "plugins",
+        "engine",
+        "webview2"
+    };
+
+    private static readonly string[] SkippedDirectorySubstrings =
+    {
+        "webview2",
+        "crashreport"
     };
 
     private static readonly string[] SkippedFileNameSubstrings =
@@ -44,7 +57,11 @@ public sealed class GenericTextHandler : IGamePatchHandler
         "steam_appid",
         "current_profile",
         "eula",
-        "thirdpartynotices"
+        "thirdpartynotices",
+        "privacypolicy",
+        "privacy_policy",
+        "termsofservice",
+        "terms_of_service"
     };
 
     private static readonly HashSet<string> SkippedFileNames = new(StringComparer.OrdinalIgnoreCase)
@@ -54,8 +71,56 @@ public sealed class GenericTextHandler : IGamePatchHandler
         "main.txt",
         "steam.txt",
         "steam_en.txt",
-        "version_branch.txt"
+        "version_branch.txt",
+        "runtimeinitializeonloads.json",
+        "scriptingassemblies.json",
+        "catalog.json"
     };
+
+    private static readonly HashSet<string> LocalizationTokenIndicators = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "locale",
+        "locales",
+        "localization",
+        "localisation",
+        "lang",
+        "langs",
+        "language",
+        "languages",
+        "i18n",
+        "l10n",
+        "subtitle",
+        "subtitles",
+        "dialogue",
+        "dialogues",
+        "dialog",
+        "dialogs",
+        "strings",
+        "stringtable",
+        "text",
+        "texts"
+    };
+
+    private static readonly string[] LocalizationSubstringIndicators =
+    {
+        "localization",
+        "localisation",
+        "subtitle",
+        "dialogue",
+        "language",
+        "i18n",
+        "l10n"
+    };
+
+    private static readonly HashSet<string> LanguageFileStems = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "en", "en-us", "en_us", "en-gb", "en_gb", "english",
+        "tr", "tr-tr", "tr_tr", "turkish",
+        "fr", "de", "es", "it", "pt", "pt-br", "pt_br",
+        "ru", "ja", "ko", "zh", "zh-cn", "zh_cn", "zh-tw", "zh_tw", "pl"
+    };
+
+    private static readonly char[] TokenSeparators = { '/', '\\', '_', '-', '.', ' ' };
 
     public string EngineName => "Generic Text";
 
@@ -210,25 +275,26 @@ public sealed class GenericTextHandler : IGamePatchHandler
 
         foreach (string fullPath in Directory.EnumerateFiles(fullGameDir, "*.*", SearchOption.AllDirectories))
         {
+            string ext = Path.GetExtension(fullPath);
+            if (!SupportedExtensions.Contains(ext))
+            {
+                continue;
+            }
+
             string fileName = Path.GetFileName(fullPath);
             if (fileName.Equals(BackupManager.ManifestFileName, StringComparison.OrdinalIgnoreCase) ||
-                fileName.EndsWith(BackupManager.BackupExtension, StringComparison.OrdinalIgnoreCase) ||
-                IsSkippedAutoScanFileName(fileName))
+                fileName.EndsWith(BackupManager.BackupExtension, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
             string relPath = PatchFileSystem.NormalizeRelativePath(Path.GetRelativePath(fullGameDir, fullPath));
-            if (IsInSkippedDirectory(relPath))
+            if (IsExcludedAutoScanPath(relPath, fileName) || !IsLikelyLocalizationFile(relPath, fileName, ext))
             {
                 continue;
             }
 
-            string ext = Path.GetExtension(fullPath);
-            if (SupportedExtensions.Contains(ext))
-            {
-                result.Add((relPath, fullPath));
-            }
+            result.Add((relPath, fullPath));
         }
 
         result.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.RelativePath, b.RelativePath));
@@ -296,6 +362,66 @@ public sealed class GenericTextHandler : IGamePatchHandler
         return updated;
     }
 
+    private static bool IsExcludedAutoScanPath(string normalizedRelPath, string fileName)
+    {
+        if (IsSkippedAutoScanFileName(fileName) || IsInSkippedDirectory(normalizedRelPath))
+        {
+            return true;
+        }
+
+        // Exclude Unreal build manifests (e.g. Manifest_UFSFiles_Win64.txt, Manifest_NonUFSFiles_Win64.txt).
+        if (fileName.StartsWith("manifest_", StringComparison.OrdinalIgnoreCase) &&
+            fileName.EndsWith("_win64.txt", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        // Exclude Unity Addressables catalog paths (*_Data/StreamingAssets/aa/catalog.json).
+        if (normalizedRelPath.Contains("_data/streamingassets/aa/", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsLikelyLocalizationFile(string normalizedRelPath, string fileName, string ext)
+    {
+        if (ext.Equals(".po", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        string fileStem = Path.GetFileNameWithoutExtension(fileName);
+        if (LanguageFileStems.Contains(fileStem))
+        {
+            return true;
+        }
+
+        // Inspect directory segments and filename stem without extension.
+        string pathWithoutExt = normalizedRelPath.EndsWith(ext, StringComparison.OrdinalIgnoreCase)
+            ? normalizedRelPath[..^ext.Length]
+            : normalizedRelPath;
+
+        foreach (string token in pathWithoutExt.Split(TokenSeparators, StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (LocalizationTokenIndicators.Contains(token))
+            {
+                return true;
+            }
+
+            foreach (string substringIndicator in LocalizationSubstringIndicators)
+            {
+                if (token.Contains(substringIndicator, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private static bool IsSkippedAutoScanFileName(string fileName)
     {
         if (SkippedFileNames.Contains(fileName))
@@ -328,6 +454,14 @@ public sealed class GenericTextHandler : IGamePatchHandler
             if (SkippedDirectories.Contains(segment))
             {
                 return true;
+            }
+
+            foreach (string sub in SkippedDirectorySubstrings)
+            {
+                if (segment.Contains(sub, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
             }
         }
 
