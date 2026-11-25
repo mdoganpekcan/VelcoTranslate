@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text;
+using System.Xml;
 using VelcoTranslate.Core.Patching;
 using VelcoTranslate.Core.Patching.Handlers;
 
@@ -32,6 +33,36 @@ public class GenericTextHandlerTests : IDisposable
     }
 
     [Fact]
+    public void JsonHandler_DottedAndNestedKeysDoNotCollide()
+    {
+        string path = Path.Combine(_tempDir, "collision.json");
+        File.WriteAllText(path, """{"menu.play":"Flat Play","menu":{"play":"Nested Play"},"a/b~c":"Special"}""");
+
+        var handler = new GenericTextHandler();
+        var entries = handler.Extract(_tempDir, new[] { "collision.json" });
+
+        Assert.Equal(3, entries.Count);
+        Assert.Equal(3, entries.Select(e => e.Key).Distinct().Count());
+
+        var map = entries.ToDictionary(
+            e => e.Key,
+            e => e.SourceText switch
+            {
+                "Flat Play" => "Düz Oyna",
+                "Nested Play" => "İç Oyna",
+                _ => "Özel"
+            });
+
+        int updated = handler.Inject(_tempDir, map, new[] { "collision.json" });
+        Assert.Equal(3, updated);
+
+        string result = File.ReadAllText(path);
+        Assert.Contains("\"menu.play\": \"Düz Oyna\"", result);
+        Assert.Contains("\"play\": \"İç Oyna\"", result);
+        Assert.Contains("\"a/b~c\": \"Özel\"", result);
+    }
+
+    [Fact]
     public void PoHandler_ExtractsAndInjectsMsgStr()
     {
         string path = Path.Combine(_tempDir, "game.po");
@@ -43,6 +74,38 @@ public class GenericTextHandlerTests : IDisposable
 
         handler.Inject(_tempDir, new Dictionary<string, string> { [entries[0].Key] = "Yeni Oyun" }, new[] { "game.po" });
         Assert.Contains("msgstr \"Yeni Oyun\"", File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void PoHandler_MultilineMsgIdAndUntouchedEmptyHeader()
+    {
+        string path = Path.Combine(_tempDir, "multi.po");
+        string poContent =
+            "msgid \"\"\n" +
+            "msgstr \"\"\n" +
+            "\"Content-Type: text/plain; charset=UTF-8\\n\"\n" +
+            "\n" +
+            "msgid \"\"\n" +
+            "\"Hello \"\n" +
+            "\"World\"\n" +
+            "msgstr \"\"\n";
+        File.WriteAllText(path, poContent);
+
+        var handler = new GenericTextHandler();
+        var entries = handler.Extract(_tempDir, new[] { "multi.po" });
+
+        Assert.Single(entries);
+        Assert.Equal("Hello World", entries[0].SourceText);
+
+        int updated = handler.Inject(
+            _tempDir,
+            new Dictionary<string, string> { [entries[0].Key] = "Merhaba Dünya" },
+            new[] { "multi.po" });
+
+        Assert.Equal(1, updated);
+        string result = File.ReadAllText(path);
+        Assert.Contains("\"Content-Type: text/plain; charset=UTF-8\\n\"", result);
+        Assert.Contains("msgstr \"Merhaba Dünya\"", result);
     }
 
     [Fact]
@@ -63,6 +126,52 @@ public class GenericTextHandlerTests : IDisposable
         var decoded = EncodingHelper.DecodeBytes(raw);
         Assert.Equal("\r\n", decoded.NewLine);
         Assert.Contains("title=TR_Hello\r\n", decoded.Content);
+    }
+
+    [Fact]
+    public void EncodingHelper_PreservesUtf8BomAndUtf16BeBom()
+    {
+        var utf8Bom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+        byte[] utf8Bytes = utf8Bom.GetPreamble().Concat(utf8Bom.GetBytes("Hello\n")).ToArray();
+        var decodedUtf8 = EncodingHelper.DecodeBytes(utf8Bytes);
+        byte[] reencodedUtf8 = EncodingHelper.EncodeBytes(decodedUtf8.Content, decodedUtf8.Encoding);
+        Assert.Equal(0xEF, reencodedUtf8[0]);
+        Assert.Equal(0xBB, reencodedUtf8[1]);
+        Assert.Equal(0xBF, reencodedUtf8[2]);
+        Assert.Equal("\n", decodedUtf8.NewLine);
+
+        var utf16Be = new UnicodeEncoding(bigEndian: true, byteOrderMark: true);
+        byte[] utf16BeBytes = utf16Be.GetPreamble().Concat(utf16Be.GetBytes("Merhaba\r\n")).ToArray();
+        var decodedBe = EncodingHelper.DecodeBytes(utf16BeBytes);
+        byte[] reencodedBe = EncodingHelper.EncodeBytes(decodedBe.Content, decodedBe.Encoding);
+        Assert.Equal(0xFE, reencodedBe[0]);
+        Assert.Equal(0xFF, reencodedBe[1]);
+        Assert.Equal("\r\n", decodedBe.NewLine);
+        Assert.Equal("Merhaba\r\n", decodedBe.Content);
+    }
+
+    [Fact]
+    public void TxtHandler_PreservesHashAndSemicolonComments()
+    {
+        string path = Path.Combine(_tempDir, "notes.txt");
+        File.WriteAllText(path, "# Header comment\n; Another comment\ntitle=Play\n");
+
+        var handler = new GenericTextHandler();
+        var entries = handler.Extract(_tempDir, new[] { "notes.txt" });
+
+        Assert.Single(entries);
+        Assert.Equal("Play", entries[0].SourceText);
+
+        int updated = handler.Inject(
+            _tempDir,
+            new Dictionary<string, string> { [entries[0].Key] = "Oyna" },
+            new[] { "notes.txt" });
+
+        Assert.Equal(1, updated);
+        string result = File.ReadAllText(path);
+        Assert.Contains("# Header comment\n", result);
+        Assert.Contains("; Another comment\n", result);
+        Assert.Contains("title=Oyna\n", result);
     }
 
     [Fact]
@@ -108,6 +217,72 @@ public class GenericTextHandlerTests : IDisposable
         string result = File.ReadAllText(path);
         Assert.Contains("<item id=\"1\">Oyunu Başlat</item>", result);
         Assert.Contains("<item id=\"2\">Ayarlar</item>", result);
+    }
+
+    [Fact]
+    public void XmlHandler_PreservesCDataAndRejectsDtd()
+    {
+        string cdataPath = Path.Combine(_tempDir, "cdata.xml");
+        File.WriteAllText(cdataPath, "<strings><item><![CDATA[<b>Hello</b>]]></item></strings>\n");
+
+        var handler = new GenericTextHandler();
+        var entries = handler.Extract(_tempDir, new[] { "cdata.xml" });
+        Assert.Single(entries);
+        Assert.Equal("<b>Hello</b>", entries[0].SourceText);
+
+        int updated = handler.Inject(
+            _tempDir,
+            new Dictionary<string, string> { [entries[0].Key] = "<b>Merhaba</b>" },
+            new[] { "cdata.xml" });
+
+        Assert.Equal(1, updated);
+        string cdataResult = File.ReadAllText(cdataPath);
+        Assert.Contains("<![CDATA[<b>Merhaba</b>]]>", cdataResult);
+
+        string dtdPath = Path.Combine(_tempDir, "dtd.xml");
+        File.WriteAllText(dtdPath, "<!DOCTYPE foo [<!ENTITY xxe \"secret\">]><root><item>&xxe;</item></root>");
+
+        var ex = Assert.Throws<InvalidDataException>(() => handler.Extract(_tempDir, new[] { "dtd.xml" }));
+        Assert.Contains("dtd.xml", ex.Message);
+        Assert.IsType<XmlException>(ex.InnerException);
+    }
+
+    [Fact]
+    public void GenericTextHandler_SkipsMalformedJsonInDirectoryScanAndWrapsExplicitErrors()
+    {
+        File.WriteAllText(Path.Combine(_tempDir, "good.json"), """{"play":"Play"}""");
+        File.WriteAllText(Path.Combine(_tempDir, "broken.json"), """{ "play": """);
+
+        var handler = new GenericTextHandler();
+
+        var detection = handler.Detect(_tempDir);
+        Assert.True(detection.IsDetected);
+        Assert.Single(detection.TargetFiles);
+        Assert.Equal("good.json", detection.TargetFiles[0]);
+        Assert.Equal(1, detection.EstimatedEntries);
+
+        var entries = handler.Extract(_tempDir);
+        Assert.Single(entries);
+        Assert.Equal("good.json", entries[0].RelativeFilePath);
+
+        var ex = Assert.Throws<InvalidDataException>(() => handler.Extract(_tempDir, new[] { "broken.json" }));
+        Assert.Contains("broken.json", ex.Message);
+    }
+
+    [Fact]
+    public void GenericTextHandler_DeduplicatesExplicitFilesAndReturnsZeroWhenNoKeysMatch()
+    {
+        string path = Path.Combine(_tempDir, "en.json");
+        string original = """{"play":"Play"}""";
+        File.WriteAllText(path, original);
+
+        var handler = new GenericTextHandler();
+        var entries = handler.Extract(_tempDir, new[] { "en.json", "./en.json", ".\\en.json" });
+        Assert.Single(entries);
+
+        int updated = handler.Inject(_tempDir, new Dictionary<string, string> { ["nonexistent::key"] = "Nope" }, new[] { "en.json" });
+        Assert.Equal(0, updated);
+        Assert.Equal(original, File.ReadAllText(path));
     }
 
     [Fact]
