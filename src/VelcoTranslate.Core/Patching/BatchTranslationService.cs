@@ -10,6 +10,7 @@ namespace VelcoTranslate.Core.Patching;
 
 public sealed partial class BatchTranslationService
 {
+    private const int MaxBatchCharacters = 3500;
     private static readonly int[] RetryDelaysMs = [500, 1500, 3500];
 
     private readonly PlaceholderTokenizer _tokenizer = new();
@@ -98,27 +99,50 @@ public sealed partial class BatchTranslationService
             "Cache",
             $"Resolved {cachedHits}/{totalUnique} cached strings."));
 
-        for (int offset = 0; offset < uncachedSources.Count; offset += batchSize)
+        PreparedItem? pendingItem = null;
+        int nextIndex = 0;
+
+        while (pendingItem is not null || nextIndex < uncachedSources.Count)
         {
             ct.ThrowIfCancellationRequested();
 
-            int count = Math.Min(batchSize, uncachedSources.Count - offset);
-            var batch = new List<PreparedItem>(count);
+            var batch = new List<PreparedItem>(batchSize);
+            int batchChars = 0;
 
-            for (int i = 0; i < count; i++)
+            while (batch.Count < batchSize)
             {
-                string source = uncachedSources[offset + i];
-                var masked = _tokenizer.Mask(source);
-                List<string> glossaryReplacements = [];
-                string protectedText = glossary is not null
-                    ? glossary.ProtectTerms(masked.Text, out glossaryReplacements)
-                    : masked.Text;
+                PreparedItem item;
+                if (pendingItem is not null)
+                {
+                    item = pendingItem;
+                    pendingItem = null;
+                }
+                else if (nextIndex < uncachedSources.Count)
+                {
+                    item = PrepareItem(uncachedSources[nextIndex++], glossary);
+                }
+                else
+                {
+                    break;
+                }
 
-                batch.Add(new PreparedItem(source, masked, protectedText, glossaryReplacements));
+                // Exact formatted batch line length: optional '\n' + "[i] " + ProtectedText
+                int prefixLength = batch.Count.ToString(CultureInfo.InvariantCulture).Length + 3;
+                int lineChars = (batch.Count > 0 ? 1 : 0) + prefixLength + item.ProtectedText.Length;
+
+                // Always allow at least 1 item per batch even if that single item exceeds MaxBatchCharacters.
+                if (batch.Count > 0 && batchChars + lineChars > MaxBatchCharacters)
+                {
+                    pendingItem = item;
+                    break;
+                }
+
+                batch.Add(item);
+                batchChars += lineChars;
             }
 
             string?[] rawTranslations = await TranslateBatchAsync(batch, provider, options, ct).ConfigureAwait(false);
-            var cacheBatch = new List<(string SourceText, string TranslatedText)>(count);
+            var cacheBatch = new List<(string SourceText, string TranslatedText)>(batch.Count);
 
             for (int i = 0; i < batch.Count; i++)
             {
@@ -133,7 +157,12 @@ public sealed partial class BatchTranslationService
                     continue;
                 }
 
-                var unmasked = _tokenizer.Unmask(raw, item.Masked.Tokens);
+                // LIFO unwrap: restore glossary terms first (protected second), then unmask placeholders (masked first).
+                string glossaryRestored = glossary is not null
+                    ? glossary.RestoreTerms(raw, item.GlossaryReplacements)
+                    : raw;
+
+                var unmasked = _tokenizer.Unmask(glossaryRestored, item.Masked.Tokens);
                 if (!unmasked.IsValid)
                 {
                     translatedBySource[item.SourceText] = item.SourceText;
@@ -142,13 +171,9 @@ public sealed partial class BatchTranslationService
                     continue;
                 }
 
-                string restored = glossary is not null
-                    ? glossary.RestoreTerms(unmasked.Text, item.GlossaryReplacements)
-                    : unmasked.Text;
-
                 string processed = options.ApplyTurkishPostEdit
-                    ? TurkishPostEdit.Apply(item.SourceText, restored)
-                    : restored;
+                    ? TurkishPostEdit.Apply(item.SourceText, unmasked.Text)
+                    : unmasked.Text;
 
                 if (string.IsNullOrWhiteSpace(processed))
                 {
@@ -207,6 +232,17 @@ public sealed partial class BatchTranslationService
             cachedHits,
             newlyTranslated,
             fallbackCount);
+    }
+
+    private PreparedItem PrepareItem(string source, GameGlossary? glossary)
+    {
+        var masked = _tokenizer.Mask(source);
+        List<string> glossaryReplacements = [];
+        string protectedText = glossary is not null
+            ? glossary.ProtectTerms(masked.Text, out glossaryReplacements)
+            : masked.Text;
+
+        return new PreparedItem(source, masked, protectedText, glossaryReplacements);
     }
 
     private async Task<string?[]> TranslateBatchAsync(
