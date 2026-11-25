@@ -1,0 +1,262 @@
+using System.IO;
+using System.Net.Http;
+using VelcoTranslate.Core.Models;
+using VelcoTranslate.Core.Patching;
+using VelcoTranslate.Core.Patching.Models;
+using VelcoTranslate.Core.Text;
+using VelcoTranslate.Core.Translation;
+
+namespace VelcoTranslate.Tests.Patching;
+
+public class BatchTranslationServiceTests : IDisposable
+{
+    private readonly string _dbPath = Path.Combine(Path.GetTempPath(), $"vt_batch_{Guid.NewGuid():N}.db");
+
+    public void Dispose()
+    {
+        Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+        if (File.Exists(_dbPath)) File.Delete(_dbPath);
+    }
+
+    private sealed class FakeProvider : ITranslationProvider
+    {
+        public string Name => "FakeProvider";
+        public int CallCount { get; private set; }
+        public List<string> ReceivedInputs { get; } = new();
+
+        public Func<string, TranslationResult> Handler { get; set; } =
+            s => new TranslationResult(s, "TR:" + s, "FakeProvider", 1, false, true);
+
+        public Task<TranslationResult> TranslateAsync(string text, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            CallCount++;
+            ReceivedInputs.Add(text);
+            return Task.FromResult(Handler(text));
+        }
+    }
+
+    [Fact]
+    public async Task TranslateEntries_ResumesFromCacheAfterCancellation()
+    {
+        var entries = Enumerable.Range(0, 6)
+            .Select(i => new PatchEntry($"k{i}", $"Line {i}", "sub.txt"))
+            .ToList();
+
+        var cts = new CancellationTokenSource();
+        var provider = new FakeProvider();
+        provider.Handler = text =>
+        {
+            if (provider.CallCount >= 2) cts.Cancel();
+            return new TranslationResult(text, text.Replace("Line", "Satir"), "FakeProvider", 1, false, true);
+        };
+
+        var service = new BatchTranslationService((_, _) => Task.CompletedTask);
+        using var cache = new SqlitePatchCache(_dbPath);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(BatchSize: 2), null, cts.Token));
+
+        int cachedAfterCancel = cache.GetCachedCount("tr");
+        Assert.True(cachedAfterCancel >= 2);
+
+        // Resume with fresh provider
+        var provider2 = new FakeProvider
+        {
+            Handler = text => new TranslationResult(text, text.Replace("Line", "Satir"), "FakeProvider", 1, false, true)
+        };
+        var summary = await service.TranslateEntriesAsync(entries, provider2, cache, null, new PatchOptions(BatchSize: 2));
+
+        Assert.Equal(6, summary.TranslationsByKey.Count);
+        Assert.Equal(cachedAfterCancel, summary.CachedHits);
+    }
+
+    [Fact]
+    public async Task TranslateEntries_FallsBackToOriginal_WhenPlaceholderCorrupted()
+    {
+        var entries = new[] { new PatchEntry("k1", "Ammo: %d", "ui.txt") };
+        var provider = new FakeProvider
+        {
+            Handler = text => new TranslationResult(text, "Mermi: BOZUK", "FakeProvider", 1, false, true) // drops <v0/>
+        };
+
+        using var cache = new SqlitePatchCache(_dbPath);
+        var summary = await new BatchTranslationService()
+            .TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(BatchSize: 1));
+
+        Assert.Equal(1, summary.FallbackCount);
+        Assert.Equal("Ammo: %d", summary.TranslationsByKey["k1"]);
+        Assert.Equal(0, cache.GetCachedCount("tr"));
+    }
+
+    [Fact]
+    public async Task TranslateEntries_DeduplicatesIdenticalSourceTexts()
+    {
+        var entries = new[]
+        {
+            new PatchEntry("k1", "Press Start", "ui.txt"),
+            new PatchEntry("k2", "Press Start", "menu.txt"),
+            new PatchEntry("k3", "Quit Game", "menu.txt")
+        };
+
+        var provider = new FakeProvider
+        {
+            Handler = text => new TranslationResult(
+                text,
+                text.Replace("Press Start", "Baslat").Replace("Quit Game", "Cikis"),
+                "FakeProvider",
+                1,
+                false,
+                true)
+        };
+
+        using var cache = new SqlitePatchCache(_dbPath);
+        var summary = await new BatchTranslationService((_, _) => Task.CompletedTask)
+            .TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(BatchSize: 10));
+
+        Assert.Equal(1, provider.CallCount);
+        Assert.Equal(3, summary.TotalEntries);
+        Assert.Equal(2, summary.NewlyTranslated);
+        Assert.Equal("Baslat", summary.TranslationsByKey["k1"]);
+        Assert.Equal("Baslat", summary.TranslationsByKey["k2"]);
+        Assert.Equal("Cikis", summary.TranslationsByKey["k3"]);
+    }
+
+    [Fact]
+    public async Task TranslateEntries_FallsBackToIndividualTranslation_WhenBatchMarkersMissing()
+    {
+        var entries = new[]
+        {
+            new PatchEntry("k1", "Hello", "sub.txt"),
+            new PatchEntry("k2", "World", "sub.txt")
+        };
+
+        var provider = new FakeProvider();
+        provider.Handler = text =>
+        {
+            if (text.Contains("[0]", StringComparison.Ordinal))
+            {
+                // Corrupt batch format by omitting [0] and [1] markers
+                return new TranslationResult(text, "Merhaba Dunya", "FakeProvider", 1, false, true);
+            }
+
+            string translated = text switch
+            {
+                "Hello" => "Merhaba",
+                "World" => "Dunya",
+                _ => text
+            };
+            return new TranslationResult(text, translated, "FakeProvider", 1, false, true);
+        };
+
+        using var cache = new SqlitePatchCache(_dbPath);
+        var summary = await new BatchTranslationService((_, _) => Task.CompletedTask)
+            .TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(BatchSize: 2));
+
+        Assert.Equal(3, provider.CallCount);
+        Assert.Equal(0, summary.FallbackCount);
+        Assert.Equal("Merhaba", summary.TranslationsByKey["k1"]);
+        Assert.Equal("Dunya", summary.TranslationsByKey["k2"]);
+    }
+
+    [Fact]
+    public async Task TranslateEntries_RetriesTransientFailureWithExponentialBackoff()
+    {
+        var entries = new[] { new PatchEntry("k1", "Save Game", "ui.txt") };
+        var recordedDelays = new List<TimeSpan>();
+
+        var provider = new FakeProvider();
+        provider.Handler = text =>
+        {
+            if (provider.CallCount == 1)
+            {
+                return TranslationResult.Failed(text, "FakeProvider", "HTTP 429 Too Many Requests");
+            }
+
+            if (provider.CallCount == 2)
+            {
+                throw new HttpRequestException("Transient network error");
+            }
+
+            if (provider.CallCount == 3)
+            {
+                return TranslationResult.Failed(text, "FakeProvider", "HTTP 503 Service Unavailable");
+            }
+
+            return new TranslationResult(text, "Oyunu Kaydet", "FakeProvider", 1, false, true);
+        };
+
+        var service = new BatchTranslationService((delay, _) =>
+        {
+            recordedDelays.Add(delay);
+            return Task.CompletedTask;
+        });
+
+        using var cache = new SqlitePatchCache(_dbPath);
+        var summary = await service.TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(BatchSize: 1));
+
+        Assert.Equal(4, provider.CallCount);
+        Assert.Equal(
+            new[] { TimeSpan.FromMilliseconds(500), TimeSpan.FromMilliseconds(1500), TimeSpan.FromMilliseconds(3500) },
+            recordedDelays);
+        Assert.Equal(0, summary.FallbackCount);
+        Assert.Equal("Oyunu Kaydet", summary.TranslationsByKey["k1"]);
+    }
+
+    [Fact]
+    public async Task TranslateEntries_ProtectsGlossaryAndAppliesPostEditAndAsciiFallback()
+    {
+        var entries = new[] { new PatchEntry("k1", "Wait in Skyrim, %s!", "sub.txt") };
+        var glossary = new GameGlossary();
+        glossary.AddOrUpdateTerm("Skyrim", "Skyrim");
+
+        var provider = new FakeProvider
+        {
+            Handler = text =>
+            {
+                // Verify placeholder and glossary token were both protected
+                Assert.Contains("<v0/>", text);
+                Assert.Contains("[[VT_0]]", text);
+                return new TranslationResult(text, "Bekleyin [[VT_0]] şehrinde, <v0/>!", "FakeProvider", 1, false, true);
+            }
+        };
+
+        using var cache = new SqlitePatchCache(_dbPath);
+        var options = new PatchOptions(
+            ApplyTurkishPostEdit: true,
+            ApplyAsciiFallback: true,
+            BatchSize: 1);
+
+        var summary = await new BatchTranslationService((_, _) => Task.CompletedTask)
+            .TranslateEntriesAsync(entries, provider, cache, glossary, options);
+
+        Assert.Equal(0, summary.FallbackCount);
+        Assert.Equal("Bekle Skyrim sehrinde, %s!", summary.TranslationsByKey["k1"]);
+    }
+
+    [Fact]
+    public async Task TranslateEntries_ReportsProgressPhases()
+    {
+        var entries = new[] { new PatchEntry("k1", "Start", "ui.txt") };
+        var phases = new List<string>();
+        var progress = new SyncProgress<PatchProgress>(p => phases.Add(p.CurrentPhase));
+
+        var provider = new FakeProvider
+        {
+            Handler = text => new TranslationResult(text, "Basla", "FakeProvider", 1, false, true)
+        };
+
+        using var cache = new SqlitePatchCache(_dbPath);
+        await new BatchTranslationService((_, _) => Task.CompletedTask)
+            .TranslateEntriesAsync(entries, provider, cache, null, new PatchOptions(BatchSize: 1), progress);
+
+        Assert.Contains("Cache", phases);
+        Assert.Contains("Translating", phases);
+        Assert.Contains("Completed", phases);
+    }
+
+    private sealed class SyncProgress<T>(Action<T> handler) : IProgress<T>
+    {
+        public void Report(T value) => handler(value);
+    }
+}
