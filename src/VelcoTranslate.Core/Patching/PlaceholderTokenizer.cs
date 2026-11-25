@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.RegularExpressions;
 
 namespace VelcoTranslate.Core.Patching;
@@ -12,6 +13,9 @@ public sealed partial class PlaceholderTokenizer
         @"\{[0-9a-zA-Z_.:-]+\}|%%|%[0-9$+\-#0*.]*[hlL]?[sdfiuxXeEgGcsp]|\\n|\\r|\\t|<[^>]+>|\[/?[a-zA-Z]+(?:=[^\]]+)?\]|\$\([^)]+\)",
         RegexOptions.CultureInvariant)]
     private static partial Regex PlaceholderRegex();
+
+    [GeneratedRegex(@"<v(\d+)/>", RegexOptions.CultureInvariant)]
+    private static partial Regex TokenTagRegex();
 
     public MaskedText Mask(string input)
     {
@@ -38,19 +42,39 @@ public sealed partial class PlaceholderTokenizer
         ArgumentNullException.ThrowIfNull(translated);
         ArgumentNullException.ThrowIfNull(tokens);
 
-        for (int i = 0; i < tokens.Count; i++)
+        int[] counts = new int[tokens.Count];
+        string? errorReason = null;
+
+        string result = TokenTagRegex().Replace(translated, match =>
         {
-            string placeholder = $"<v{i}/>";
-            if (!translated.Contains(placeholder, StringComparison.Ordinal))
+            if (!int.TryParse(match.Groups[1].ValueSpan, NumberStyles.None, CultureInfo.InvariantCulture, out int index)
+                || index >= tokens.Count)
             {
-                return new UnmaskResult(translated, false, $"Missing token {placeholder}");
+                errorReason ??= $"Unexpected token {match.Value}";
+                return match.Value;
             }
+
+            counts[index]++;
+            if (counts[index] > 1)
+            {
+                errorReason ??= $"Duplicate token {match.Value}";
+                return match.Value;
+            }
+
+            return tokens[index];
+        });
+
+        if (errorReason is not null)
+        {
+            return new UnmaskResult(translated, false, errorReason);
         }
 
-        string result = translated;
-        for (int i = 0; i < tokens.Count; i++)
+        for (int i = 0; i < counts.Length; i++)
         {
-            result = result.Replace($"<v{i}/>", tokens[i], StringComparison.Ordinal);
+            if (counts[i] == 0)
+            {
+                return new UnmaskResult(translated, false, $"Missing token <v{i}/>");
+            }
         }
 
         return new UnmaskResult(result, true, null);
