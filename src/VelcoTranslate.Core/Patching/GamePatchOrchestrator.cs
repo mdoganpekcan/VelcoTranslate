@@ -1,4 +1,4 @@
-using VelcoTranslate.Core.Diagnostics;
+﻿using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Patching.Handlers;
 using VelcoTranslate.Core.Patching.Models;
 using VelcoTranslate.Core.Text;
@@ -29,7 +29,7 @@ public sealed class GamePatchOrchestrator
 
     public GamePatchOrchestrator(IEnumerable<IGamePatchHandler>? handlers = null)
     {
-        IEnumerable<IGamePatchHandler> source = handlers ?? [new FrozenbyteHandler(), new GenericTextHandler()];
+        IEnumerable<IGamePatchHandler> source = handlers ?? [new FrozenbyteHandler(), new CryEnginePakHandler(), new UnityAutoTranslatorHandler(), new UnrealLocresHandler(), new GenericTextHandler()];
         _handlers = source
             .Where(h => h is not null)
             .OrderByDescending(h => h.Priority)
@@ -230,14 +230,21 @@ public sealed class GamePatchOrchestrator
     {
         if (manualFiles is { Count: > 0 })
         {
-            bool hasFbz = manualFiles.Any(f =>
-                !string.IsNullOrWhiteSpace(f) &&
-                f.EndsWith(".fbz", StringComparison.OrdinalIgnoreCase));
+            bool Has(string ext) => manualFiles.Any(f => !string.IsNullOrWhiteSpace(f) && f.EndsWith(ext, StringComparison.OrdinalIgnoreCase));
 
-            if (hasFbz)
+            if (Has(".fbz"))
             {
-                return _handlers.OfType<FrozenbyteHandler>().FirstOrDefault()
-                    ?? _handlers.FirstOrDefault();
+                return _handlers.OfType<FrozenbyteHandler>().FirstOrDefault() ?? _handlers.FirstOrDefault();
+            }
+
+            if (Has(".pak"))
+            {
+                return _handlers.OfType<CryEnginePakHandler>().FirstOrDefault() ?? _handlers.FirstOrDefault();
+            }
+
+            if (Has(".locres"))
+            {
+                return _handlers.OfType<UnrealLocresHandler>().FirstOrDefault() ?? _handlers.FirstOrDefault();
             }
 
             return _handlers.OfType<GenericTextHandler>().FirstOrDefault()
@@ -250,6 +257,7 @@ public sealed class GamePatchOrchestrator
 
     private (IGamePatchHandler? Handler, GameDetectionResult Detection) DetectBestHandler(string gameDirectory)
     {
+        string? guidance = null;
         if (!string.IsNullOrWhiteSpace(gameDirectory) && Directory.Exists(gameDirectory))
         {
             foreach (IGamePatchHandler handler in _handlers)
@@ -259,14 +267,21 @@ public sealed class GamePatchOrchestrator
                 {
                     return (handler, result);
                 }
+
+                if (handler is UnityAutoTranslatorHandler &&
+                    string.Equals(result.Summary, UnityAutoTranslatorHandler.MissingXUnitySummary, StringComparison.Ordinal))
+                {
+                    guidance = result.Summary;
+                }
             }
         }
 
         return (null, new GameDetectionResult(
             IsDetected: false,
             EngineName: "Unknown",
-            Summary: "No supported game files detected.",
+            Summary: guidance ?? "No supported game files detected.",
             EstimatedEntries: 0,
             TargetFiles: Array.Empty<string>()));
     }
 }
+

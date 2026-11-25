@@ -1,4 +1,4 @@
-<UserControl x:Class="VelcoTranslate.App.Views.PatcherView"
+﻿<UserControl x:Class="VelcoTranslate.App.Views.PatcherView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              AllowDrop="True"
@@ -184,6 +184,7 @@
                                        Foreground="#8F9BB3"
                                        TextWrapping="Wrap"
                                        Margin="0,4,0,0"/>
+                            <TextBlock x:Name="TxtDetectedFiles" FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
                         </StackPanel>
                     </Border>
 
@@ -423,3 +424,5 @@
         </StackPanel>
     </ScrollViewer>
 </UserControl>
+
+

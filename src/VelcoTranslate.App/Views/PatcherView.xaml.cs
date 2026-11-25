@@ -1,4 +1,4 @@
-using System.IO;
+﻿using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -166,7 +166,7 @@ public partial class PatcherView : UserControl
             {
                 Title = "Çevrilecek Dil Dosyalarını Seçin",
                 Multiselect = true,
-                Filter = "Desteklenen Dil Dosyaları (*.json;*.txt;*.csv;*.po;*.xml;*.fbz)|*.json;*.txt;*.csv;*.po;*.xml;*.fbz|Tüm Dosyalar (*.*)|*.*"
+                Filter = "Desteklenen Dil Dosyaları (*.json;*.txt;*.csv;*.po;*.xml;*.fbz;*.pak;*.locres)|*.json;*.txt;*.csv;*.po;*.xml;*.fbz;*.pak;*.locres|Tüm Dosyalar (*.*)|*.*"
             };
 
             if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
@@ -558,6 +558,7 @@ public partial class PatcherView : UserControl
 
         AntiCheatAlertPanel.Visibility = Visibility.Collapsed;
         DetectionInfoPanel.Visibility = Visibility.Visible;
+        UpdateDetectedFilesPreview(analysis);
 
         if (_manualRelativeFiles.Count > 0)
         {
@@ -577,9 +578,32 @@ public partial class PatcherView : UserControl
         else
         {
             TxtDetectionStatus.Text = "⚠️ Otomatik Desteklenen Dil Dosyası Bulunamadı";
-            TxtDetectionDetails.Text =
-                "Bu klasörde bilinen oyun motoru dil paketi bulunamadı. '📄 Manuel Dosya Seç' düğmesiyle .json, .txt, .csv, .po veya .xml dosyalarını manuel olarak seçebilirsiniz.";
+            TxtDetectionDetails.Text = analysis.Detection.Summary.StartsWith("Unity", StringComparison.Ordinal)
+                ? analysis.Detection.Summary
+                : "Bu klasörde bilinen oyun motoru dil paketi bulunamadı. '📄 Manuel Dosya Seç' düğmesiyle .json, .txt, .csv, .po veya .xml dosyalarını manuel olarak seçebilirsiniz.";
         }
+    }
+
+    private void UpdateDetectedFilesPreview(GameAnalysisResult analysis)
+    {
+        var files = analysis.Detection.IsDetected && _manualRelativeFiles.Count == 0
+            ? analysis.Detection.TargetFiles
+            : Array.Empty<string>();
+        if (files.Count == 0)
+        {
+            TxtDetectedFiles.Text = string.Empty;
+            TxtDetectedFiles.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        string text = "Hedef dosyalar: " + string.Join(", ", files.Take(8));
+        if (files.Count > 8)
+        {
+            text += $" (+{files.Count - 8} dosya daha)";
+        }
+
+        TxtDetectedFiles.Text = text;
+        TxtDetectedFiles.Visibility = Visibility.Visible;
     }
 
     private void SetManualFilesForDirectory(string baseDirectory, IEnumerable<string> filePaths)
@@ -737,3 +761,4 @@ public partial class PatcherView : UserControl
         return brush;
     }
 }
+
