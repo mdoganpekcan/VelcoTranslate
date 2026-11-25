@@ -453,10 +453,15 @@ public sealed class UnityBepInExInstallerTests : IDisposable
         UnityInstallResult firstInstall = await installer.InstallAsync(_gameDir);
         Assert.True(firstInstall.Success, firstInstall.Message);
 
-        // Second install skips already-existing files, but must preserve previously tracked manifest entries.
+        // Second install skips already-existing files, but must preserve previously tracked manifest entries and BepInExVersion.
         UnityInstallResult secondInstall = await installer.InstallAsync(_gameDir);
         Assert.True(secondInstall.Success, secondInstall.Message);
         Assert.Equal(0, secondInstall.ExtractedFileCount);
+
+        string manifestPath = Path.Combine(_gameDir, UnityGameInspector.InstallManifestFileName);
+        UnityInstallManifest? manifest = JsonSerializer.Deserialize<UnityInstallManifest>(File.ReadAllText(manifestPath, Encoding.UTF8));
+        Assert.NotNull(manifest);
+        Assert.Equal("v5.4.23.5", manifest.BepInExVersion);
 
         UnityUninstallResult uninstallResult = installer.Uninstall(_gameDir);
         Assert.True(uninstallResult.Success, uninstallResult.Message);
@@ -482,5 +487,208 @@ public sealed class UnityBepInExInstallerTests : IDisposable
         UnityUninstallResult corruptResult = installer.Uninstall(_gameDir);
         Assert.False(corruptResult.Success);
         Assert.Equal(0, corruptResult.RemovedFileCount);
+    }
+
+    [Theory]
+    [InlineData("winhttp.dll:evil")]
+    [InlineData("..\\..\\evil.dll")]
+    [InlineData("/etc/passwd")]
+    [InlineData("\\Windows\\System32\\evil.dll")]
+    public async Task InstallAsync_RejectsMaliciousZipEntries(string maliciousEntryName)
+    {
+        SetupMonoX64UnityGame(_gameDir);
+        string[] filesBefore = Directory.GetFiles(_gameDir, "*", SearchOption.AllDirectories);
+
+        byte[] bepInExZip = CreateZipBytes(
+            ("winhttp.dll", "winhttp-stub"),
+            ("BepInEx/core/BepInEx.dll", "bepinex-core"));
+        byte[] maliciousXUnityZip = CreateZipBytes(
+            ("BepInEx/plugins/XUnity.AutoTranslator/XUnity.AutoTranslator.Plugin.Core.dll", "ok"),
+            (maliciousEntryName, "malicious-payload"));
+
+        var handler = CreateStandardHandler(bepInExZip, maliciousXUnityZip);
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _cacheDir);
+        var installer = new UnityBepInExInstaller(downloader);
+
+        UnityInstallResult result = await installer.InstallAsync(_gameDir);
+
+        Assert.False(result.Success);
+        Assert.False(result.BlockedByAntiCheat);
+        Assert.Equal(0, result.ExtractedFileCount);
+
+        string[] filesAfter = Directory.GetFiles(_gameDir, "*", SearchOption.AllDirectories);
+        Assert.Equal(filesBefore.OrderBy(static x => x), filesAfter.OrderBy(static x => x));
+        Assert.False(File.Exists(Path.Combine(_gameDir, "winhttp.dll")));
+        Assert.False(Directory.Exists(Path.Combine(_gameDir, "BepInEx")));
+        Assert.False(File.Exists(Path.Combine(_gameDir, UnityGameInspector.InstallManifestFileName)));
+    }
+
+    [Fact]
+    public async Task InstallAsync_RejectsUnixSymlinkZipEntry()
+    {
+        SetupMonoX64UnityGame(_gameDir);
+        string[] filesBefore = Directory.GetFiles(_gameDir, "*", SearchOption.AllDirectories);
+
+        byte[] bepInExZip = CreateZipBytes(
+            ("winhttp.dll", "winhttp-stub"));
+
+        byte[] symlinkXUnityZip;
+        using (var ms = new MemoryStream())
+        {
+            using (var archive = new ZipArchive(ms, ZipArchiveMode.Create, leaveOpen: true))
+            {
+                ZipArchiveEntry entry = archive.CreateEntry("BepInEx/plugins/link.dll");
+                entry.ExternalAttributes = 0xA1FF << 16; // Unix S_IFLNK (0xA000) | 0777
+                using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                writer.Write("../../outside.dll");
+            }
+
+            symlinkXUnityZip = ms.ToArray();
+        }
+
+        var handler = CreateStandardHandler(bepInExZip, symlinkXUnityZip);
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _cacheDir);
+        var installer = new UnityBepInExInstaller(downloader);
+
+        UnityInstallResult result = await installer.InstallAsync(_gameDir);
+
+        Assert.False(result.Success);
+        Assert.False(result.BlockedByAntiCheat);
+        Assert.Equal(0, result.ExtractedFileCount);
+
+        string[] filesAfter = Directory.GetFiles(_gameDir, "*", SearchOption.AllDirectories);
+        Assert.Equal(filesBefore.OrderBy(static x => x), filesAfter.OrderBy(static x => x));
+        Assert.False(File.Exists(Path.Combine(_gameDir, "winhttp.dll")));
+    }
+
+    [Fact]
+    public async Task InstallAsync_HandlesDuplicateIniSectionHeaderCleanly()
+    {
+        SetupMonoX64UnityGame(_gameDir);
+
+        string iniPath = Path.Combine(_gameDir, "BepInEx", "config", "AutoTranslatorConfig.ini");
+        Directory.CreateDirectory(Path.GetDirectoryName(iniPath)!);
+        File.WriteAllText(
+            iniPath,
+            "[General]\r\nLanguage=ja\r\n\r\n[Service]\r\nCustomServiceKey=KeepMe\r\n\r\n[UserSection]\r\nKeepIntact=1\r\n\r\n[Service]\r\nDuplicateKey=LeaveAlone\r\n",
+            new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+        byte[] bepInExZip = CreateZipBytes(("winhttp.dll", "winhttp-stub"));
+        byte[] xUnityZip = CreateZipBytes(("BepInEx/plugins/XUnity.AutoTranslator/XUnity.AutoTranslator.Plugin.Core.dll", "xunity-core"));
+
+        var handler = CreateStandardHandler(bepInExZip, xUnityZip);
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _cacheDir);
+        var installer = new UnityBepInExInstaller(downloader);
+
+        UnityInstallResult result = await installer.InstallAsync(_gameDir);
+        Assert.True(result.Success, result.Message);
+
+        string iniContent = File.ReadAllText(iniPath, Encoding.UTF8);
+        int firstServiceIdx = iniContent.IndexOf("[Service]", StringComparison.Ordinal);
+        int endpointIdx = iniContent.IndexOf("Endpoint=GoogleTranslateV2", StringComparison.Ordinal);
+        int userSectionIdx = iniContent.IndexOf("[UserSection]", StringComparison.Ordinal);
+        int keepIntactIdx = iniContent.IndexOf("KeepIntact=1", StringComparison.Ordinal);
+
+        Assert.True(firstServiceIdx >= 0);
+        Assert.True(endpointIdx > firstServiceIdx, "Endpoint should be inside the first [Service] section.");
+        Assert.True(endpointIdx < userSectionIdx, "Endpoint must be inserted before [UserSection], not into an unrelated section.");
+        Assert.True(keepIntactIdx > userSectionIdx);
+        Assert.Contains("CustomServiceKey=KeepMe", iniContent, StringComparison.Ordinal);
+        Assert.Contains("DuplicateKey=LeaveAlone", iniContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task InstallAsync_ReturnsFailure_OnMalformedJsonResponse()
+    {
+        SetupMonoX64UnityGame(_gameDir);
+
+        var handler = new FakeHttpMessageHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("{ not-valid-json", Encoding.UTF8, "application/json")
+        });
+
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _cacheDir);
+        var installer = new UnityBepInExInstaller(downloader);
+
+        UnityInstallResult result = await installer.InstallAsync(_gameDir);
+
+        Assert.False(result.Success);
+        Assert.False(result.BlockedByAntiCheat);
+        Assert.Equal(0, result.ExtractedFileCount);
+    }
+
+    [Fact]
+    public async Task InstallAsync_ReturnsFailure_OnHttpTimeout()
+    {
+        SetupMonoX64UnityGame(_gameDir);
+
+        var handler = new FakeHttpMessageHandler(_ => throw new TaskCanceledException("The request timed out."));
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _cacheDir);
+        var installer = new UnityBepInExInstaller(downloader);
+
+        UnityInstallResult result = await installer.InstallAsync(_gameDir, ct: CancellationToken.None);
+
+        Assert.False(result.Success);
+        Assert.False(result.BlockedByAntiCheat);
+        Assert.Equal(0, result.ExtractedFileCount);
+    }
+
+    [Fact]
+    public async Task InstallAsync_ThrowsOperationCanceledException_WhenCallerTokenCancelled()
+    {
+        SetupMonoX64UnityGame(_gameDir);
+
+        var handler = new FakeHttpMessageHandler(_ => throw new InvalidOperationException("HTTP must not be called when already cancelled."));
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _cacheDir);
+        var installer = new UnityBepInExInstaller(downloader);
+
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => installer.InstallAsync(_gameDir, ct: cts.Token));
+        Assert.Equal(0, handler.RequestCount);
+    }
+
+    [Fact]
+    public void Uninstall_SkipsTamperedOutOfRootManifestEntry()
+    {
+        SetupMonoX64UnityGame(_gameDir);
+
+        string outsideFile = Path.Combine(_tempRoot, "outside_secret.txt");
+        File.WriteAllText(outsideFile, "do-not-delete");
+
+        string insideFile = Path.Combine(_gameDir, "winhttp.dll");
+        File.WriteAllText(insideFile, "installed-file");
+
+        var tamperedManifest = new UnityInstallManifest(
+            InstalledUtc: DateTime.UtcNow,
+            Backend: "Mono",
+            Architecture: "X64",
+            BepInExVersion: "v5.4.23.5",
+            XUnityVersion: "v5.6.3.1",
+            InstalledFiles:
+            [
+                "../outside_secret.txt",
+                "../../outside_secret.txt",
+                "winhttp.dll"
+            ]);
+
+        string manifestPath = Path.Combine(_gameDir, UnityGameInspector.InstallManifestFileName);
+        File.WriteAllText(manifestPath, JsonSerializer.Serialize(tamperedManifest));
+
+        var installer = new UnityBepInExInstaller();
+        UnityUninstallResult result = installer.Uninstall(_gameDir);
+
+        Assert.True(result.Success, result.Message);
+        Assert.Equal(1, result.RemovedFileCount);
+        Assert.True(File.Exists(outsideFile), "Out-of-root file must never be deleted.");
+        Assert.False(File.Exists(insideFile));
+        Assert.False(File.Exists(manifestPath));
     }
 }

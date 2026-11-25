@@ -69,6 +69,8 @@ public sealed class UnityBepInExInstaller
         IProgress<string>? status = null,
         CancellationToken ct = default)
     {
+        ct.ThrowIfCancellationRequested();
+
         if (string.IsNullOrWhiteSpace(gameDirectory) || !Directory.Exists(gameDirectory))
         {
             return new UnityInstallResult(
@@ -126,6 +128,9 @@ public sealed class UnityBepInExInstaller
 
         ct.ThrowIfCancellationRequested();
 
+        var newlyInstalledFiles = new List<string>();
+        var newlyInstalledSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
         try
         {
             var archivesToExtract = new List<string>(2);
@@ -171,8 +176,6 @@ public sealed class UnityBepInExInstaller
             }
 
             // 4. Extract validated archives without overwriting pre-existing user files.
-            var newlyInstalledFiles = new List<string>();
-            var newlyInstalledSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int extractedFileCount = 0;
 
             status?.Report("Extracting packages to game directory...");
@@ -212,12 +215,21 @@ public sealed class UnityBepInExInstaller
                 BlockedByAntiCheat: false,
                 ExtractedFileCount: extractedFileCount);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            RollbackInstalledFiles(fullGameDir, newlyInstalledFiles);
             throw;
         }
-        catch (Exception ex) when (ex is InvalidOperationException or InvalidDataException or IOException or UnauthorizedAccessException or HttpRequestException or ArgumentException)
+        catch (Exception ex) when (ex is InvalidOperationException
+            or InvalidDataException
+            or IOException
+            or UnauthorizedAccessException
+            or HttpRequestException
+            or ArgumentException
+            or JsonException
+            or OperationCanceledException)
         {
+            RollbackInstalledFiles(fullGameDir, newlyInstalledFiles);
             return new UnityInstallResult(
                 Success: false,
                 Message: $"Installation failed: {ex.Message}",
@@ -355,12 +367,33 @@ public sealed class UnityBepInExInstaller
         using var archive = ZipFile.OpenRead(zipPath);
         foreach (ZipArchiveEntry entry in archive.Entries)
         {
+            // Block drive letters and NTFS Alternate Data Streams (e.g. "winhttp.dll:evil").
+            if (entry.FullName.Contains(':'))
+            {
+                throw new InvalidOperationException($"Archive entry '{entry.FullName}' contains an invalid ':' character.");
+            }
+
+            // Block rooted or leading-separator paths.
+            if (Path.IsPathRooted(entry.FullName) ||
+                entry.FullName.StartsWith('/') ||
+                entry.FullName.StartsWith('\\'))
+            {
+                throw new InvalidOperationException($"Archive entry '{entry.FullName}' uses a rooted path.");
+            }
+
+            // Block Unix symlink entries (S_IFLNK = 0xA000 in upper 16 bits of ExternalAttributes).
+            if (((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000)
+            {
+                throw new InvalidOperationException($"Archive entry '{entry.FullName}' is a symbolic link.");
+            }
+
             if (IsDirectoryEntry(entry))
             {
                 continue;
             }
 
-            _ = PatchFileSystem.ResolveSafePath(fullGameDir, entry.FullName);
+            string destPath = PatchFileSystem.ResolveSafePath(fullGameDir, entry.FullName);
+            EnsureNoReparsePointInParentPath(fullGameDir, destPath);
         }
     }
 
@@ -389,23 +422,48 @@ public sealed class UnityBepInExInstaller
                 continue;
             }
 
+            EnsureNoReparsePointInParentPath(fullGameDir, destPath);
+
             string? parentDir = Path.GetDirectoryName(destPath);
             if (!string.IsNullOrEmpty(parentDir))
             {
                 Directory.CreateDirectory(parentDir);
             }
 
-            entry.ExtractToFile(destPath, overwrite: false);
-            extracted++;
-
             string relPath = PatchFileSystem.NormalizeRelativePath(Path.GetRelativePath(fullGameDir, destPath));
             if (newlyInstalledSet.Add(relPath))
             {
                 newlyInstalledFiles.Add(relPath);
             }
+
+            entry.ExtractToFile(destPath, overwrite: false);
+            extracted++;
         }
 
         return extracted;
+    }
+
+    private static void EnsureNoReparsePointInParentPath(string fullGameDir, string destPath)
+    {
+        string normalizedRoot = fullGameDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string rootPrefix = normalizedRoot + Path.DirectorySeparatorChar;
+
+        string? current = Path.GetDirectoryName(destPath)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        while (!string.IsNullOrEmpty(current) &&
+               !string.Equals(current, normalizedRoot, StringComparison.OrdinalIgnoreCase) &&
+               current.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            if (Directory.Exists(current))
+            {
+                FileAttributes attrs = File.GetAttributes(current);
+                if ((attrs & FileAttributes.ReparsePoint) != 0)
+                {
+                    throw new InvalidOperationException($"Refusing to extract through reparse point directory: '{current}'.");
+                }
+            }
+
+            current = Path.GetDirectoryName(current)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
     }
 
     private static void ConfigureAutoTranslator(
@@ -480,9 +538,10 @@ public sealed class UnityBepInExInstaller
                 {
                     sectionEndIndex = i;
                     insideSection = false;
+                    break;
                 }
 
-                if (trimmed.Equals(sectionHeader, StringComparison.OrdinalIgnoreCase))
+                if (sectionStartIndex < 0 && trimmed.Equals(sectionHeader, StringComparison.OrdinalIgnoreCase))
                 {
                     sectionStartIndex = i;
                     insideSection = true;
@@ -556,6 +615,7 @@ public sealed class UnityBepInExInstaller
 
         var mergedFiles = new List<string>();
         var mergedSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string effectiveBepInExVersion = bepInExVersion;
 
         if (File.Exists(manifestPath))
         {
@@ -563,19 +623,29 @@ public sealed class UnityBepInExInstaller
             {
                 string existingJson = File.ReadAllText(manifestPath, Encoding.UTF8);
                 UnityInstallManifest? existing = JsonSerializer.Deserialize<UnityInstallManifest>(existingJson, ManifestJsonOptions);
-                if (existing?.InstalledFiles is not null)
+                if (existing is not null)
                 {
-                    foreach (string rel in existing.InstalledFiles)
+                    if (string.Equals(effectiveBepInExVersion, "Pre-existing", StringComparison.OrdinalIgnoreCase) &&
+                        !string.IsNullOrWhiteSpace(existing.BepInExVersion) &&
+                        !string.Equals(existing.BepInExVersion, "Pre-existing", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (string.IsNullOrWhiteSpace(rel))
-                        {
-                            continue;
-                        }
+                        effectiveBepInExVersion = existing.BepInExVersion;
+                    }
 
-                        string normalized = PatchFileSystem.NormalizeRelativePath(rel);
-                        if (mergedSet.Add(normalized))
+                    if (existing.InstalledFiles is not null)
+                    {
+                        foreach (string rel in existing.InstalledFiles)
                         {
-                            mergedFiles.Add(normalized);
+                            if (string.IsNullOrWhiteSpace(rel))
+                            {
+                                continue;
+                            }
+
+                            string normalized = PatchFileSystem.NormalizeRelativePath(rel);
+                            if (mergedSet.Add(normalized))
+                            {
+                                mergedFiles.Add(normalized);
+                            }
                         }
                     }
                 }
@@ -598,12 +668,58 @@ public sealed class UnityBepInExInstaller
             InstalledUtc: DateTime.UtcNow,
             Backend: info.Backend.ToString(),
             Architecture: info.Architecture.ToString(),
-            BepInExVersion: bepInExVersion,
+            BepInExVersion: effectiveBepInExVersion,
             XUnityVersion: xUnityVersion,
             InstalledFiles: mergedFiles);
 
         byte[] manifestBytes = JsonSerializer.SerializeToUtf8Bytes(manifest, ManifestJsonOptions);
         PatchFileSystem.WriteBytesAtomically(manifestPath, manifestBytes);
+    }
+
+    private static void RollbackInstalledFiles(string fullGameDir, IReadOnlyList<string> newlyInstalledFiles)
+    {
+        if (newlyInstalledFiles.Count == 0)
+        {
+            return;
+        }
+
+        var candidateDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (string relPath in newlyInstalledFiles)
+        {
+            if (string.IsNullOrWhiteSpace(relPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                string resolvedPath = PatchFileSystem.ResolveSafePath(fullGameDir, relPath);
+                if (File.Exists(resolvedPath))
+                {
+                    File.Delete(resolvedPath);
+                }
+
+                string? parentDir = Path.GetDirectoryName(resolvedPath);
+                if (!string.IsNullOrEmpty(parentDir))
+                {
+                    candidateDirs.Add(parentDir);
+                }
+            }
+            catch
+            {
+                // Best-effort rollback; never mask the original failure or cancellation.
+            }
+        }
+
+        try
+        {
+            PruneEmptyDirectories(fullGameDir, candidateDirs);
+        }
+        catch
+        {
+            // Best-effort directory cleanup.
+        }
     }
 
     private static void PruneEmptyDirectories(string fullGameDir, HashSet<string> candidateDirs)
@@ -620,7 +736,7 @@ public sealed class UnityBepInExInstaller
             {
                 if (!Directory.Exists(current))
                 {
-                    current = Path.GetDirectoryName(current);
+                    current = Path.GetDirectoryName(current)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                     continue;
                 }
 
@@ -638,7 +754,7 @@ public sealed class UnityBepInExInstaller
                     break;
                 }
 
-                current = Path.GetDirectoryName(current);
+                current = Path.GetDirectoryName(current)?.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             }
         }
     }
