@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 
 namespace VelcoTranslate.Core.Patching;
@@ -63,13 +64,13 @@ public sealed class BackupManager
                 continue;
             }
 
-            string fullPath = ResolveSafePath(fullGameDir, relativePath);
+            string fullPath = PatchFileSystem.ResolveSafePath(fullGameDir, relativePath);
             if (!File.Exists(fullPath))
             {
                 throw new FileNotFoundException($"File to back up was not found: {fullPath}", fullPath);
             }
 
-            string canonicalRelativePath = NormalizeRelativePath(Path.GetRelativePath(fullGameDir, fullPath));
+            string canonicalRelativePath = PatchFileSystem.NormalizeRelativePath(Path.GetRelativePath(fullGameDir, fullPath));
             string backupFullPath = fullPath + BackupExtension;
             string backupRelativePath = canonicalRelativePath + BackupExtension;
 
@@ -121,8 +122,8 @@ public sealed class BackupManager
         {
             try
             {
-                string originalFullPath = ResolveSafePath(fullGameDir, entry.RelativePath);
-                string backupFullPath = ResolveSafePath(fullGameDir, entry.BackupRelativePath);
+                string originalFullPath = PatchFileSystem.ResolveSafePath(fullGameDir, entry.RelativePath);
+                string backupFullPath = PatchFileSystem.ResolveSafePath(fullGameDir, entry.BackupRelativePath);
 
                 if (!File.Exists(backupFullPath))
                 {
@@ -187,27 +188,10 @@ public sealed class BackupManager
     private static string GetManifestPath(string gameDirectory) =>
         Path.Combine(gameDirectory, ManifestFileName);
 
-    private static string NormalizeRelativePath(string relativePath) =>
-        relativePath.Replace('\\', '/').TrimStart('/');
-
     private static string CanonicalizeRelativePath(string fullGameDir, string relativePath)
     {
-        string fullPath = ResolveSafePath(fullGameDir, relativePath);
-        return NormalizeRelativePath(Path.GetRelativePath(fullGameDir, fullPath));
-    }
-
-    private static string ResolveSafePath(string fullGameDir, string relativePath)
-    {
-        string combined = Path.GetFullPath(Path.Combine(fullGameDir, relativePath));
-        string normalizedRoot = fullGameDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
-            + Path.DirectorySeparatorChar;
-
-        if (!combined.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
-        {
-            throw new InvalidOperationException($"Path '{relativePath}' resolves outside the game directory.");
-        }
-
-        return combined;
+        string fullPath = PatchFileSystem.ResolveSafePath(fullGameDir, relativePath);
+        return PatchFileSystem.NormalizeRelativePath(Path.GetRelativePath(fullGameDir, fullPath));
     }
 
     private static PatchBackupManifest? TryReadManifest(string manifestPath)
@@ -230,27 +214,8 @@ public sealed class BackupManager
 
     private static void WriteManifestAtomically(string manifestPath, PatchBackupManifest manifest)
     {
-        string? dir = Path.GetDirectoryName(manifestPath);
-        if (!string.IsNullOrEmpty(dir))
-        {
-            Directory.CreateDirectory(dir);
-        }
-
-        string tempPath = manifestPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            string json = JsonSerializer.Serialize(manifest, JsonOptions);
-            File.WriteAllText(tempPath, json);
-            File.Move(tempPath, manifestPath, overwrite: true);
-        }
-        catch
-        {
-            if (File.Exists(tempPath))
-            {
-                try { File.Delete(tempPath); } catch { /* best-effort cleanup */ }
-            }
-            throw;
-        }
+        string json = JsonSerializer.Serialize(manifest, JsonOptions);
+        PatchFileSystem.WriteBytesAtomically(manifestPath, Encoding.UTF8.GetBytes(json));
     }
 
     private static string ComputeSha256Hex(string filePath)
