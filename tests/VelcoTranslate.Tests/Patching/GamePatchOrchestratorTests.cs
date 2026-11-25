@@ -1,4 +1,6 @@
 using System.IO;
+using System.IO.Compression;
+using System.Text;
 using VelcoTranslate.Core.Models;
 using VelcoTranslate.Core.Patching;
 using VelcoTranslate.Core.Patching.Models;
@@ -38,9 +40,13 @@ public class GamePatchOrchestratorTests : IDisposable
     private sealed class StubProvider : ITranslationProvider
     {
         public string Name => "Stub";
+        public int CallCount { get; private set; }
 
         public Task<TranslationResult> TranslateAsync(string text, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
-            => Task.FromResult(new TranslationResult(text, "TR_" + text, Name, 1, false, true));
+        {
+            CallCount++;
+            return Task.FromResult(new TranslationResult(text, "TR_" + text, Name, 1, false, true));
+        }
     }
 
     private sealed class CancellingProvider : ITranslationProvider
@@ -157,5 +163,74 @@ public class GamePatchOrchestratorTests : IDisposable
         Assert.False(string.IsNullOrWhiteSpace(result.Message));
         Assert.False(File.Exists(jsonFile + BackupManager.BackupExtension));
         Assert.False(File.Exists(Path.Combine(_tempDir, BackupManager.ManifestFileName)));
+    }
+
+    [Fact]
+    public async Task ApplyPatchAsync_AutoDetectsHighestPriorityHandlerAndResumesFromCache()
+    {
+        string fbzPath = Path.Combine(_tempDir, "data1.fbz");
+        const string originalLocaleContent = "SUB_1 = \"Hello Commander\"";
+        using (var zip = ZipFile.Open(fbzPath, ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("data/locale/en/subtitles.txt");
+            using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            writer.Write(originalLocaleContent);
+        }
+
+        string jsonFile = Path.Combine(_tempDir, "en.json");
+        const string originalJson = """{"hello":"Hello"}""";
+        File.WriteAllText(jsonFile, originalJson);
+
+        var provider = new StubProvider();
+        var orch = new GamePatchOrchestrator();
+
+        // First run with manualFiles: null -> FrozenbyteHandler (Priority 100) must beat GenericTextHandler (Priority 10).
+        var firstRun = await orch.ApplyPatchAsync(
+            _tempDir,
+            provider,
+            new PatchOptions(ApplyTurkishPostEdit: false),
+            manualFiles: null,
+            customCacheDbPath: _cacheDb);
+
+        Assert.True(firstRun.Success);
+        Assert.False(firstRun.BlockedByAntiCheat);
+        Assert.Contains("Frozenbyte", firstRun.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(1, firstRun.InjectedCount);
+        Assert.Equal(1, firstRun.TranslatedCount);
+        Assert.Equal(0, firstRun.CachedCount);
+        Assert.Equal(1, provider.CallCount);
+        Assert.Contains("TR_Hello Commander", ReadZipEntryText(fbzPath, "data/locale/en/subtitles.txt"));
+        Assert.Equal(originalJson, File.ReadAllText(jsonFile));
+
+        // Restore restores the original .fbz archive.
+        var restore = orch.RestoreGame(_tempDir);
+        Assert.True(restore.Success);
+        Assert.Equal(1, restore.RestoredCount);
+        Assert.Equal(originalLocaleContent, ReadZipEntryText(fbzPath, "data/locale/en/subtitles.txt"));
+
+        // Second run with the same SQLite cache -> served from cache without calling the provider.
+        var secondRun = await orch.ApplyPatchAsync(
+            _tempDir,
+            provider,
+            new PatchOptions(ApplyTurkishPostEdit: false),
+            manualFiles: null,
+            customCacheDbPath: _cacheDb);
+
+        Assert.True(secondRun.Success);
+        Assert.False(secondRun.BlockedByAntiCheat);
+        Assert.Equal(1, secondRun.InjectedCount);
+        Assert.True(secondRun.CachedCount > 0);
+        Assert.Equal(0, secondRun.TranslatedCount);
+        Assert.Equal(1, provider.CallCount);
+        Assert.Contains("TR_Hello Commander", ReadZipEntryText(fbzPath, "data/locale/en/subtitles.txt"));
+    }
+
+    private static string ReadZipEntryText(string archivePath, string entryPath)
+    {
+        using var zip = ZipFile.OpenRead(archivePath);
+        var entry = zip.GetEntry(entryPath);
+        Assert.NotNull(entry);
+        using var reader = new StreamReader(entry!.Open(), Encoding.UTF8);
+        return reader.ReadToEnd();
     }
 }

@@ -58,126 +58,132 @@ public sealed class GamePatchOrchestrator
         ArgumentNullException.ThrowIfNull(provider);
         ArgumentNullException.ThrowIfNull(options);
 
-        if (!Directory.Exists(gameDirectory))
+        return await Task.Run(async () =>
         {
+            if (!Directory.Exists(gameDirectory))
+            {
+                return new PatchRunResult(
+                    Success: false,
+                    Message: "Game directory does not exist.",
+                    TranslatedCount: 0,
+                    CachedCount: 0,
+                    FallbackCount: 0,
+                    InjectedCount: 0,
+                    BlockedByAntiCheat: false);
+            }
+
+            ct.ThrowIfCancellationRequested();
+
+            // 1. Fail-closed Anti-Cheat scan before any disk writes or extraction.
+            AntiCheatScanResult antiCheat = _antiCheatScanner.Scan(gameDirectory);
+            if (antiCheat.IsDetected)
+            {
+                return new PatchRunResult(
+                    Success: false,
+                    Message: $"Patching blocked: Anti-Cheat signature detected ({antiCheat.MatchedSignature}).",
+                    TranslatedCount: 0,
+                    CachedCount: 0,
+                    FallbackCount: 0,
+                    InjectedCount: 0,
+                    BlockedByAntiCheat: true);
+            }
+
+            // 2. Select handler (manual file list vs. automatic highest-priority detection).
+            bool hasManualFiles = manualFiles is { Count: > 0 };
+            IGamePatchHandler? handler = SelectHandler(gameDirectory, hasManualFiles ? manualFiles : null);
+            if (handler is null)
+            {
+                return new PatchRunResult(
+                    Success: false,
+                    Message: "No supported game localization files were detected.",
+                    TranslatedCount: 0,
+                    CachedCount: 0,
+                    FallbackCount: 0,
+                    InjectedCount: 0,
+                    BlockedByAntiCheat: false);
+            }
+
+            // 3. Extract translatable entries.
+            ct.ThrowIfCancellationRequested();
+            progress?.Report(new PatchProgress(0, 0, 0, 0, "Extracting", $"Extracting entries using {handler.EngineName}..."));
+
+            IReadOnlyList<string>? explicitFiles = hasManualFiles ? manualFiles : null;
+            IReadOnlyList<PatchEntry> entries = handler.Extract(gameDirectory, explicitFiles);
+            if (entries.Count == 0)
+            {
+                return new PatchRunResult(
+                    Success: false,
+                    Message: "No translatable text entries were found.",
+                    TranslatedCount: 0,
+                    CachedCount: 0,
+                    FallbackCount: 0,
+                    InjectedCount: 0,
+                    BlockedByAntiCheat: false);
+            }
+
+            // 4. Translate entries with persistent SQLite cache (cancellation here leaves game files untouched).
+            ct.ThrowIfCancellationRequested();
+            string cachePath = string.IsNullOrWhiteSpace(customCacheDbPath)
+                ? SqlitePatchCache.GetDefaultDatabasePath(gameDirectory)
+                : customCacheDbPath;
+
+            BatchTranslationSummary summary;
+            using (var cache = new SqlitePatchCache(cachePath))
+            {
+                summary = await _batchTranslationService
+                    .TranslateEntriesAsync(entries, provider, cache, glossary, options, progress, ct)
+                    .ConfigureAwait(false);
+            }
+
+            // 5. Back up target files right before injection.
+            ct.ThrowIfCancellationRequested();
+            List<string> targetFiles = entries
+                .Select(e => e.RelativeFilePath)
+                .Where(p => !string.IsNullOrWhiteSpace(p))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (targetFiles.Count > 0)
+            {
+                progress?.Report(new PatchProgress(
+                    summary.TotalEntries,
+                    summary.TotalEntries,
+                    summary.CachedHits,
+                    summary.FallbackCount,
+                    "Backup",
+                    $"Backing up {targetFiles.Count} file(s)..."));
+
+                _backupManager.BackupFiles(gameDirectory, targetFiles);
+            }
+
+            // 6. Inject translated entries into target files.
+            progress?.Report(new PatchProgress(
+                summary.TotalEntries,
+                summary.TotalEntries,
+                summary.CachedHits,
+                summary.FallbackCount,
+                "Injecting",
+                $"Injecting translations using {handler.EngineName}..."));
+
+            int injectedCount = handler.Inject(gameDirectory, summary.TranslationsByKey, explicitFiles);
+
+            progress?.Report(new PatchProgress(
+                summary.TotalEntries,
+                summary.TotalEntries,
+                summary.CachedHits,
+                summary.FallbackCount,
+                "Done",
+                $"Patched {injectedCount} entries across {targetFiles.Count} file(s)."));
+
             return new PatchRunResult(
-                Success: false,
-                Message: "Game directory does not exist.",
-                TranslatedCount: 0,
-                CachedCount: 0,
-                FallbackCount: 0,
-                InjectedCount: 0,
+                Success: true,
+                Message: $"Successfully patched {injectedCount} entries using {handler.EngineName}.",
+                TranslatedCount: summary.NewlyTranslated,
+                CachedCount: summary.CachedHits,
+                FallbackCount: summary.FallbackCount,
+                InjectedCount: injectedCount,
                 BlockedByAntiCheat: false);
-        }
-
-        ct.ThrowIfCancellationRequested();
-
-        // 1. Fail-closed Anti-Cheat scan before any disk writes or extraction.
-        AntiCheatScanResult antiCheat = _antiCheatScanner.Scan(gameDirectory);
-        if (antiCheat.IsDetected)
-        {
-            return new PatchRunResult(
-                Success: false,
-                Message: $"Patching blocked: Anti-Cheat signature detected ({antiCheat.MatchedSignature}).",
-                TranslatedCount: 0,
-                CachedCount: 0,
-                FallbackCount: 0,
-                InjectedCount: 0,
-                BlockedByAntiCheat: true);
-        }
-
-        // 2. Select handler (manual file list vs. automatic highest-priority detection).
-        bool hasManualFiles = manualFiles is { Count: > 0 };
-        IGamePatchHandler? handler = SelectHandler(gameDirectory, hasManualFiles ? manualFiles : null);
-        if (handler is null)
-        {
-            return new PatchRunResult(
-                Success: false,
-                Message: "No supported game localization files were detected.",
-                TranslatedCount: 0,
-                CachedCount: 0,
-                FallbackCount: 0,
-                InjectedCount: 0,
-                BlockedByAntiCheat: false);
-        }
-
-        // 3. Extract translatable entries.
-        ct.ThrowIfCancellationRequested();
-        progress?.Report(new PatchProgress(0, 0, 0, 0, "Extracting", $"Extracting entries using {handler.EngineName}..."));
-
-        IReadOnlyList<string>? explicitFiles = hasManualFiles ? manualFiles : null;
-        IReadOnlyList<PatchEntry> entries = handler.Extract(gameDirectory, explicitFiles);
-        if (entries.Count == 0)
-        {
-            return new PatchRunResult(
-                Success: false,
-                Message: "No translatable text entries were found.",
-                TranslatedCount: 0,
-                CachedCount: 0,
-                FallbackCount: 0,
-                InjectedCount: 0,
-                BlockedByAntiCheat: false);
-        }
-
-        // 4. Translate entries with persistent SQLite cache (cancellation here leaves game files untouched).
-        ct.ThrowIfCancellationRequested();
-        string cachePath = string.IsNullOrWhiteSpace(customCacheDbPath)
-            ? SqlitePatchCache.GetDefaultDatabasePath(gameDirectory)
-            : customCacheDbPath;
-
-        BatchTranslationSummary summary;
-        using (var cache = new SqlitePatchCache(cachePath))
-        {
-            summary = await _batchTranslationService
-                .TranslateEntriesAsync(entries, provider, cache, glossary, options, progress, ct)
-                .ConfigureAwait(false);
-        }
-
-        // 5. Back up target files right before injection.
-        ct.ThrowIfCancellationRequested();
-        List<string> targetFiles = entries
-            .Select(e => e.RelativeFilePath)
-            .Where(p => !string.IsNullOrWhiteSpace(p))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-
-        progress?.Report(new PatchProgress(
-            summary.TotalEntries,
-            summary.TotalEntries,
-            summary.CachedHits,
-            summary.FallbackCount,
-            "Backup",
-            $"Backing up {targetFiles.Count} file(s)..."));
-
-        _backupManager.BackupFiles(gameDirectory, targetFiles);
-
-        // 6. Inject translated entries into target files.
-        progress?.Report(new PatchProgress(
-            summary.TotalEntries,
-            summary.TotalEntries,
-            summary.CachedHits,
-            summary.FallbackCount,
-            "Injecting",
-            $"Injecting translations using {handler.EngineName}..."));
-
-        int injectedCount = handler.Inject(gameDirectory, summary.TranslationsByKey, explicitFiles);
-
-        progress?.Report(new PatchProgress(
-            summary.TotalEntries,
-            summary.TotalEntries,
-            summary.CachedHits,
-            summary.FallbackCount,
-            "Done",
-            $"Patched {injectedCount} entries across {targetFiles.Count} file(s)."));
-
-        return new PatchRunResult(
-            Success: true,
-            Message: $"Successfully patched {injectedCount} entries using {handler.EngineName}.",
-            TranslatedCount: summary.NewlyTranslated,
-            CachedCount: summary.CachedHits,
-            FallbackCount: summary.FallbackCount,
-            InjectedCount: injectedCount,
-            BlockedByAntiCheat: false);
+        }, ct).ConfigureAwait(false);
     }
 
     public RestoreResult RestoreGame(string gameDirectory) =>
