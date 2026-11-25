@@ -381,7 +381,8 @@ public sealed partial class BatchTranslationService
     }
 
     private static bool IsGetBasedProvider(ITranslationProvider provider) =>
-        provider.Name.Contains("Google", StringComparison.OrdinalIgnoreCase)
+        (provider.Name.Contains("Google", StringComparison.OrdinalIgnoreCase)
+            && !provider.Name.Contains("Gemini", StringComparison.OrdinalIgnoreCase))
         || provider.Name.Contains("MyMemory", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsLocalDictionaryProvider(ITranslationProvider provider) =>
@@ -423,6 +424,7 @@ public sealed partial class BatchTranslationService
             || errorMessage.Contains("api key", StringComparison.OrdinalIgnoreCase)
             || errorMessage.Contains("401", StringComparison.OrdinalIgnoreCase)
             || errorMessage.Contains("403", StringComparison.OrdinalIgnoreCase)
+            || errorMessage.Contains("404", StringComparison.OrdinalIgnoreCase)
             || errorMessage.Contains("unauthorized", StringComparison.OrdinalIgnoreCase)
             || errorMessage.Contains("forbidden", StringComparison.OrdinalIgnoreCase);
     }

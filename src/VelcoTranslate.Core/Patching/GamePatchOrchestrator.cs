@@ -158,13 +158,14 @@ public sealed class GamePatchOrchestrator
                     BlockedByAntiCheat: false);
             }
 
-            if (summary.NewlyTranslated == 0 && summary.CachedHits == 0)
+            if ((summary.NewlyTranslated == 0 && summary.CachedHits == 0) ||
+                (summary.NewlyTranslated == 0 && summary.FallbackCount > summary.CachedHits))
             {
                 return new PatchRunResult(
                     Success: false,
-                    Message: "No strings could be translated. Original game files were left untouched.",
+                    Message: $"Çeviri başarısız oldu ({summary.FallbackCount} metin çevrilemedi, {summary.CachedHits} önbellek). Orijinal oyun dosyalarına dokunulmadı.",
                     TranslatedCount: 0,
-                    CachedCount: 0,
+                    CachedCount: summary.CachedHits,
                     FallbackCount: summary.FallbackCount,
                     InjectedCount: 0,
                     BlockedByAntiCheat: false);

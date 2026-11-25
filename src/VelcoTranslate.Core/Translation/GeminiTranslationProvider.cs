@@ -145,6 +145,10 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             bool supportsThinking = Array.IndexOf(ThinkingBudgetRetryModels, ModelName) >= 0
                 && !_modelsWithoutThinkingConfig.Contains(ModelName);
 
+            bool isBatchPayload = text.Length > 250 || text.Contains("[0] ", StringComparison.Ordinal);
+            int maxTokens = isBatchPayload ? 2048 : 250;
+            HttpClient activeClient = _injectedHttpClient ?? (isBatchPayload ? _visionHttpClient : _httpClient);
+
             var requestBody = new
             {
                 system_instruction = new
@@ -167,7 +171,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                 generationConfig = new
                 {
                     temperature = 0.2,
-                    maxOutputTokens = 250,
+                    maxOutputTokens = maxTokens,
                     thinkingConfig = supportsThinking ? new { thinkingBudget = 0 } : null
                 }
             };
@@ -179,7 +183,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
             };
             request.Headers.Add("x-goog-api-key", ApiKey.Trim());
 
-            HttpResponseMessage response = await (_injectedHttpClient ?? _httpClient).SendAsync(request, ct);
+            HttpResponseMessage response = await activeClient.SendAsync(request, ct);
 
             // thinkingBudget 400 ile desteklenmeyen model: HTTP 400 → alan çıkarılmış olarak yeniden dene.
             if (response.StatusCode == HttpStatusCode.BadRequest && supportsThinking)
@@ -188,7 +192,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                 {
                     system_instruction = requestBody.system_instruction,
                     contents = requestBody.contents,
-                    generationConfig = new { temperature = 0.2, maxOutputTokens = 250 }
+                    generationConfig = new { temperature = 0.2, maxOutputTokens = maxTokens }
                 };
                 string retryPayload = JsonSerializer.Serialize(retryBody);
                 using var retryRequest = new HttpRequestMessage(HttpMethod.Post, url)
@@ -196,8 +200,25 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                     Content = new StringContent(retryPayload, Encoding.UTF8, "application/json")
                 };
                 retryRequest.Headers.Add("x-goog-api-key", ApiKey.Trim());
-                response = await (_injectedHttpClient ?? _httpClient).SendAsync(retryRequest, ct);
+                response = await activeClient.SendAsync(retryRequest, ct);
                 _modelsWithoutThinkingConfig.Add(ModelName);
+            }
+
+            // HTTP 404 (Not Found): seçili model adı artık mevcut değilse varsayılan modele düş.
+            if (response.StatusCode == HttpStatusCode.NotFound &&
+                !string.Equals(ModelName, DefaultModelName, StringComparison.OrdinalIgnoreCase))
+            {
+                string fallbackUrl = $"https://generativelanguage.googleapis.com/v1beta/models/{DefaultModelName}:generateContent";
+                using var fallbackRequest = new HttpRequestMessage(HttpMethod.Post, fallbackUrl)
+                {
+                    Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
+                };
+                fallbackRequest.Headers.Add("x-goog-api-key", ApiKey.Trim());
+                response = await activeClient.SendAsync(fallbackRequest, ct);
+                if (response.IsSuccessStatusCode)
+                {
+                    ModelName = DefaultModelName;
+                }
             }
 
             response.EnsureSuccessStatusCode();
@@ -226,7 +247,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         {
             sw.Stop();
             string safeMessage = SanitizeApiKey(ex.Message, ApiKey);
-            return TranslationResult.Failed(text, Name, $"Gemini API hatası: {safeMessage}", sw.ElapsedMilliseconds);
+            return TranslationResult.Failed(text, Name, $"Gemini API hatası (model={ModelName}): {safeMessage}", sw.ElapsedMilliseconds);
         }
     }
 
