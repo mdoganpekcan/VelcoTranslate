@@ -295,6 +295,10 @@
                     Padding="14"
                     Margin="0,0,0,12">
                 <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="260"/>
                         <ColumnDefinition Width="*"/>
@@ -308,6 +312,7 @@
                                    Margin="0,0,0,6"/>
                         <ComboBox x:Name="CmbProvider"
                                   DisplayMemberPath="Name"
+                                  SelectionChanged="OnProviderSelectionChanged"
                                   ToolTip="Oyun metinlerini çevirmek için kullanılacak sağlayıcıyı seçin"/>
                     </StackPanel>
 
@@ -334,6 +339,67 @@
                                   FontSize="13"
                                   ToolTip="Türkçe karakter eksikliği tespit edilen TTF/OTF oyun fontlarını orijinallerini yedekleyerek uyumlu sistem fontuyla değiştirir"/>
                     </StackPanel>
+
+                    <!-- Offline CTranslate2 + NLLB-200 Engine Controls (shown when Local Sidecar is selected) -->
+                    <Border x:Name="OfflineEnginePanel"
+                            Grid.Row="1"
+                            Grid.ColumnSpan="2"
+                            Visibility="Collapsed"
+                            Background="#141B26"
+                            BorderBrush="#2D3A4F"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="12"
+                            Margin="0,12,0,0">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0"
+                                           Text="🧠 Çevrimdışı Motor (CTranslate2)"
+                                           FontSize="13"
+                                           FontWeight="SemiBold"
+                                           Foreground="#00E5FF"
+                                           VerticalAlignment="Center"/>
+                                <TextBlock Grid.Column="1"
+                                           x:Name="TxtOfflineEngineStatus"
+                                           Text="📦 Kurulu Değil (~650 MB)"
+                                           FontSize="12"
+                                           Foreground="#A0AEC0"
+                                           HorizontalAlignment="Right"
+                                           VerticalAlignment="Center"/>
+                            </Grid>
+
+                            <WrapPanel Orientation="Horizontal">
+                                <ComboBox x:Name="CmbOfflineModel"
+                                          Width="270"
+                                          DisplayMemberPath="DisplayName"
+                                          SelectionChanged="OnOfflineModelSelectionChanged"
+                                          Margin="0,0,10,4"
+                                          ToolTip="Kullanılacak çevrimdışı CTranslate2 modelini seçin"/>
+                                <Button x:Name="BtnInstallOfflineEngine"
+                                        Content="⬇️ Çevrimdışı Motoru Kur"
+                                        Style="{StaticResource PatcherButtonStyle}"
+                                        Background="#00E5FF"
+                                        Foreground="#0B0E14"
+                                        FontWeight="Bold"
+                                        Margin="0,0,10,4"
+                                        ToolTip="İzole CTranslate2 motorunu ve NLLB-200 INT8 modelini indirip kurar (API anahtarı gerekmez)"
+                                        Click="OnInstallOfflineEngineClicked"/>
+                                <Button x:Name="BtnUninstallOfflineEngine"
+                                        Content="🗑️ Motoru Kaldır"
+                                        Style="{StaticResource PatcherButtonStyle}"
+                                        Background="#1C2433"
+                                        Foreground="#FF5252"
+                                        Margin="0,0,0,4"
+                                        IsEnabled="False"
+                                        ToolTip="İndirilen çevrimdışı model ve çalışma zamanı dosyalarını siler"
+                                        Click="OnUninstallOfflineEngineClicked"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Border>
 
@@ -345,6 +411,10 @@
                     Padding="14"
                     Margin="0,0,0,12">
                 <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
