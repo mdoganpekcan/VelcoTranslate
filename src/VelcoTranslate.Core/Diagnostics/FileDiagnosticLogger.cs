@@ -49,7 +49,8 @@ public static class Log
     {
         EnsureInitialized();
         // Fire-and-forget, hot-path'te 0 ms bekleme. Kanal doluyorsa en eski mesajı atar.
-        _ = _channel.Writer.TryWrite($"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [{level}] [{category}] {message}");
+        string safeMessage = SecretRedactor.Redact(message);
+        _ = _channel.Writer.TryWrite($"[{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff}] [{level}] [{category}] {safeMessage}");
     }
 
     private static void EnsureInitialized()
