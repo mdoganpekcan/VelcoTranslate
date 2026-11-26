@@ -44,7 +44,13 @@ public partial class PatcherView : UserControl
     public void Initialize(TranslationManager translationManager)
     {
         ArgumentNullException.ThrowIfNull(translationManager);
+        if (_translationManager is not null)
+        {
+            _translationManager.GeminiProvider.QuotaUpdated -= OnGeminiQuotaUpdated;
+        }
+
         _translationManager = translationManager;
+        _translationManager.GeminiProvider.QuotaUpdated += OnGeminiQuotaUpdated;
 
         CmbProvider.ItemsSource = _translationManager.AvailableProviders;
         CmbProvider.SelectedItem = _translationManager.PrimaryProvider
@@ -53,6 +59,7 @@ public partial class PatcherView : UserControl
         CmbOfflineModel.ItemsSource = OfflineModelCatalog.All;
         CmbOfflineModel.SelectedItem = OfflineModelCatalog.DefaultModel;
         RefreshOfflineEngineUi();
+        RefreshGeminiQuotaUi();
 
         UpdateActionButtonsState();
     }
@@ -1106,6 +1113,41 @@ public partial class PatcherView : UserControl
     private void OnProviderSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         RefreshOfflineEngineUi();
+        RefreshGeminiQuotaUi();
+    }
+
+    private void OnGeminiQuotaUpdated(GeminiQuotaSnapshot snapshot)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(() => RefreshGeminiQuotaUi(snapshot));
+    }
+
+    private void RefreshGeminiQuotaUi(GeminiQuotaSnapshot? snapshot = null)
+    {
+        if (GeminiQuotaPanel is null || TxtGeminiQuotaInfo is null || CmbProvider is null)
+        {
+            return;
+        }
+
+        if (CmbProvider.SelectedItem is not GeminiTranslationProvider geminiProvider)
+        {
+            GeminiQuotaPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        GeminiQuotaPanel.Visibility = Visibility.Visible;
+        GeminiQuotaSnapshot info = snapshot ?? geminiProvider.GetQuotaSnapshot();
+        string cooldownNote = info.CooldownModels.Count > 0
+            ? $" • Beklemede: {string.Join(", ", info.CooldownModels)}"
+            : string.Empty;
+
+        TxtGeminiQuotaInfo.Text =
+            $"✨ Gemini Havuzu: {info.ActiveModel} • Bugün: {info.DailyRequestCount:N0} istek • {info.AvailableModelCount}/{info.TotalPoolModels} model hazır{cooldownNote}";
+        TxtGeminiQuotaInfo.Foreground = info.CooldownModels.Count > 0 ? FontWarningBrush : FontInfoBrush;
     }
 
     private void OnOfflineModelSelectionChanged(object sender, SelectionChangedEventArgs e)

@@ -15,6 +15,13 @@ namespace VelcoTranslate.Core.Translation;
 /// </summary>
 public record GeminiModelItem(string ModelId, string DisplayName, bool IsRecommended, string Description);
 
+public sealed record GeminiQuotaSnapshot(
+    string ActiveModel,
+    int DailyRequestCount,
+    int AvailableModelCount,
+    int TotalPoolModels,
+    IReadOnlyList<string> CooldownModels);
+
 /// <summary>
 /// Official Google AI Studio (Gemini Flash) Translation Provider.
 /// Delivers human-grade colloquial game localization (< 250-350 ms).
@@ -89,6 +96,24 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         "gemini-flash-latest"
     };
 
+    public static readonly string[] TextRotationModels =
+    {
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-2.0-flash-lite",
+        "gemini-flash-latest",
+        "gemini-flash-lite-latest"
+    };
+
+    private readonly object _quotaLock = new();
+    private readonly Dictionary<string, DateTime> _modelCooldownUntilUtc = new(StringComparer.OrdinalIgnoreCase);
+    private DateTime _textUsageDateUtc = DateTime.UtcNow.Date;
+    private int _dailyTextRequestCount;
+    private string _activeModelName = DefaultModelName;
+
+    public event Action<GeminiQuotaSnapshot>? QuotaUpdated;
+
     public GeminiTranslationProvider(HttpClient? httpClient = null, AppSettings? settings = null)
     {
         _injectedHttpClient = httpClient;
@@ -124,6 +149,100 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         }
     }
 
+    public GeminiQuotaSnapshot GetQuotaSnapshot()
+    {
+        lock (_quotaLock)
+        {
+            DateTime now = DateTime.UtcNow;
+            PruneExpiredCooldownsLocked(now);
+            RollTextUsageDateLocked(now);
+
+            var cooled = _modelCooldownUntilUtc.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+            int available = Math.Max(0, TextRotationModels.Length - cooled.Count);
+            return new GeminiQuotaSnapshot(_activeModelName, _dailyTextRequestCount, available, TextRotationModels.Length, cooled);
+        }
+    }
+
+    private void PruneExpiredCooldownsLocked(DateTime nowUtc)
+    {
+        if (_modelCooldownUntilUtc.Count == 0) return;
+
+        var expired = _modelCooldownUntilUtc
+            .Where(kv => kv.Value <= nowUtc)
+            .Select(kv => kv.Key)
+            .ToList();
+
+        foreach (string key in expired)
+        {
+            _modelCooldownUntilUtc.Remove(key);
+        }
+    }
+
+    private void RollTextUsageDateLocked(DateTime nowUtc)
+    {
+        if (_textUsageDateUtc != nowUtc.Date)
+        {
+            _textUsageDateUtc = nowUtc.Date;
+            _dailyTextRequestCount = 0;
+        }
+    }
+
+    private List<string> BuildRotationCandidates()
+    {
+        string primary = NormalizeModelName(ModelName);
+        var ordered = new List<string>(TextRotationModels.Length + 1) { primary };
+        foreach (string poolModel in TextRotationModels)
+        {
+            if (!ordered.Contains(poolModel, StringComparer.OrdinalIgnoreCase))
+            {
+                ordered.Add(poolModel);
+            }
+        }
+
+        lock (_quotaLock)
+        {
+            DateTime now = DateTime.UtcNow;
+            PruneExpiredCooldownsLocked(now);
+            var available = ordered.Where(m => !_modelCooldownUntilUtc.ContainsKey(m)).ToList();
+            return available.Count > 0 ? available : new List<string> { primary };
+        }
+    }
+
+    private void MarkModelCooldown(string model, TimeSpan duration)
+    {
+        GeminiQuotaSnapshot snapshot;
+        lock (_quotaLock)
+        {
+            DateTime now = DateTime.UtcNow;
+            _modelCooldownUntilUtc[model] = now + duration;
+            PruneExpiredCooldownsLocked(now);
+            RollTextUsageDateLocked(now);
+            var cooled = _modelCooldownUntilUtc.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+            int available = Math.Max(0, TextRotationModels.Length - cooled.Count);
+            snapshot = new GeminiQuotaSnapshot(_activeModelName, _dailyTextRequestCount, available, TextRotationModels.Length, cooled);
+        }
+
+        QuotaUpdated?.Invoke(snapshot);
+    }
+
+    private void RecordSuccessfulRequest(string model)
+    {
+        GeminiQuotaSnapshot snapshot;
+        lock (_quotaLock)
+        {
+            DateTime now = DateTime.UtcNow;
+            PruneExpiredCooldownsLocked(now);
+            RollTextUsageDateLocked(now);
+            _activeModelName = model;
+            _dailyTextRequestCount++;
+            var cooled = _modelCooldownUntilUtc.Keys.OrderBy(k => k, StringComparer.OrdinalIgnoreCase).ToList();
+            int available = Math.Max(0, TextRotationModels.Length - cooled.Count);
+            snapshot = new GeminiQuotaSnapshot(_activeModelName, _dailyTextRequestCount, available, TextRotationModels.Length, cooled);
+        }
+
+        QuotaUpdated?.Invoke(snapshot);
+    }
+
     public async Task<TranslationResult> TranslateAsync(string text, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(text))
@@ -137,117 +256,142 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         }
 
         var sw = Stopwatch.StartNew();
+        List<string> candidates = BuildRotationCandidates();
+        string currentAttemptModel = candidates[0];
 
         try
         {
-            string url = $"https://generativelanguage.googleapis.com/v1beta/models/{ModelName}:generateContent";
-
-            bool supportsThinking = Array.IndexOf(ThinkingBudgetRetryModels, ModelName) >= 0
-                && !_modelsWithoutThinkingConfig.Contains(ModelName);
-
             bool isBatchPayload = text.Length > 250 || text.Contains("[0] ", StringComparison.Ordinal);
             int maxTokens = isBatchPayload ? 2048 : 250;
             HttpClient activeClient = _injectedHttpClient ?? (isBatchPayload ? _visionHttpClient : _httpClient);
 
-            var requestBody = new
+            HttpResponseMessage? finalResponse = null;
+
+            for (int i = 0; i < candidates.Count; i++)
             {
-                system_instruction = new
+                ct.ThrowIfCancellationRequested();
+                string candidateModel = candidates[i];
+                currentAttemptModel = candidateModel;
+
+                string url = $"https://generativelanguage.googleapis.com/v1beta/models/{candidateModel}:generateContent";
+                bool supportsThinking = Array.IndexOf(ThinkingBudgetRetryModels, candidateModel) >= 0
+                    && !_modelsWithoutThinkingConfig.Contains(candidateModel);
+
+                var requestBody = new
                 {
-                    parts = new[]
-                    {
-                        new { text = "You translate English video game subtitles into natural, spoken Turkish, the way people really talk. Characters address each other informally (use 'sen', not 'siz') unless the line is clearly formal. Keep character names, place names and speaker labels such as 'ATREUS:' or 'Jason:' exactly as they are. Keep line breaks. Keep the meaning and tone; do not add or leave out anything. Reply with only the translation, no explanations, notes or quotes. CONSERVATIVE CONTEXT: translate each subtitle line as a standalone unit; do not carry over unresolved pronouns, names or context from previous lines, and do not invent context that is not present in the current line." }
-                    }
-                },
-                contents = new[]
-                {
-                    new
+                    system_instruction = new
                     {
                         parts = new[]
                         {
-                            new { text = text.Trim() }
+                            new { text = "You translate English video game subtitles into natural, spoken Turkish, the way people really talk. Characters address each other informally (use 'sen', not 'siz') unless the line is clearly formal. Keep character names, place names and speaker labels such as 'ATREUS:' or 'Jason:' exactly as they are. Keep line breaks. Keep the meaning and tone; do not add or leave out anything. Reply with only the translation, no explanations, notes or quotes. CONSERVATIVE CONTEXT: translate each subtitle line as a standalone unit; do not carry over unresolved pronouns, names or context from previous lines, and do not invent context that is not present in the current line." }
                         }
+                    },
+                    contents = new[]
+                    {
+                        new
+                        {
+                            parts = new[]
+                            {
+                                new { text = text.Trim() }
+                            }
+                        }
+                    },
+                    generationConfig = new
+                    {
+                        temperature = 0.2,
+                        maxOutputTokens = maxTokens,
+                        thinkingConfig = supportsThinking ? new { thinkingBudget = 0 } : null
                     }
-                },
-                generationConfig = new
-                {
-                    temperature = 0.2,
-                    maxOutputTokens = maxTokens,
-                    thinkingConfig = supportsThinking ? new { thinkingBudget = 0 } : null
-                }
-            };
-
-            string jsonPayload = JsonSerializer.Serialize(requestBody);
-            using var request = new HttpRequestMessage(HttpMethod.Post, url)
-            {
-                Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
-            };
-            request.Headers.Add("x-goog-api-key", ApiKey.Trim());
-
-            HttpResponseMessage response = await activeClient.SendAsync(request, ct);
-
-            // thinkingBudget 400 ile desteklenmeyen model: HTTP 400 → alan çıkarılmış olarak yeniden dene.
-            if (response.StatusCode == HttpStatusCode.BadRequest && supportsThinking)
-            {
-                var retryBody = new
-                {
-                    system_instruction = requestBody.system_instruction,
-                    contents = requestBody.contents,
-                    generationConfig = new { temperature = 0.2, maxOutputTokens = maxTokens }
                 };
-                string retryPayload = JsonSerializer.Serialize(retryBody);
-                using var retryRequest = new HttpRequestMessage(HttpMethod.Post, url)
-                {
-                    Content = new StringContent(retryPayload, Encoding.UTF8, "application/json")
-                };
-                retryRequest.Headers.Add("x-goog-api-key", ApiKey.Trim());
-                response = await activeClient.SendAsync(retryRequest, ct);
-                _modelsWithoutThinkingConfig.Add(ModelName);
-            }
 
-            // HTTP 404 (Not Found): seçili model adı artık mevcut değilse varsayılan modele düş.
-            if (response.StatusCode == HttpStatusCode.NotFound &&
-                !string.Equals(ModelName, DefaultModelName, StringComparison.OrdinalIgnoreCase))
-            {
-                string fallbackUrl = $"https://generativelanguage.googleapis.com/v1beta/models/{DefaultModelName}:generateContent";
-                using var fallbackRequest = new HttpRequestMessage(HttpMethod.Post, fallbackUrl)
+                string jsonPayload = JsonSerializer.Serialize(requestBody);
+                using var request = new HttpRequestMessage(HttpMethod.Post, url)
                 {
                     Content = new StringContent(jsonPayload, Encoding.UTF8, "application/json")
                 };
-                fallbackRequest.Headers.Add("x-goog-api-key", ApiKey.Trim());
-                response = await activeClient.SendAsync(fallbackRequest, ct);
-                if (response.IsSuccessStatusCode)
+                request.Headers.Add("x-goog-api-key", ApiKey.Trim());
+
+                HttpResponseMessage response = await activeClient.SendAsync(request, ct);
+
+                // thinkingBudget 400 ile desteklenmeyen model: HTTP 400 -> alan cikarilmis olarak yeniden dene.
+                if (response.StatusCode == HttpStatusCode.BadRequest && supportsThinking)
                 {
-                    ModelName = DefaultModelName;
+                    response.Dispose();
+                    var retryBody = new
+                    {
+                        system_instruction = requestBody.system_instruction,
+                        contents = requestBody.contents,
+                        generationConfig = new { temperature = 0.2, maxOutputTokens = maxTokens }
+                    };
+                    string retryPayload = JsonSerializer.Serialize(retryBody);
+                    using var retryRequest = new HttpRequestMessage(HttpMethod.Post, url)
+                    {
+                        Content = new StringContent(retryPayload, Encoding.UTF8, "application/json")
+                    };
+                    retryRequest.Headers.Add("x-goog-api-key", ApiKey.Trim());
+                    response = await activeClient.SendAsync(retryRequest, ct);
+                    _modelsWithoutThinkingConfig.Add(candidateModel);
                 }
-            }
 
-            response.EnsureSuccessStatusCode();
-
-            string json = await response.Content.ReadAsStringAsync(ct);
-            sw.Stop();
-
-            string translated = ParseGeminiResponse(json);
-            if (string.IsNullOrWhiteSpace(translated))
-            {
-                return TranslationResult.Failed(text, Name, "Could not extract text from Gemini response", sw.ElapsedMilliseconds);
-            }
-
-            lock (_contextLock)
-            {
-                _recentLines.Enqueue(text.Trim());
-                while (_recentLines.Count > 5)
+                if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable or HttpStatusCode.NotFound)
                 {
-                    _recentLines.Dequeue();
+                    TimeSpan cooldown = response.StatusCode switch
+                    {
+                        HttpStatusCode.TooManyRequests => TimeSpan.FromSeconds(60),
+                        HttpStatusCode.ServiceUnavailable => TimeSpan.FromSeconds(30),
+                        _ => TimeSpan.FromMinutes(10)
+                    };
+
+                    MarkModelCooldown(candidateModel, cooldown);
+                    Log.Warn("GEMINI", $"Model '{candidateModel}' returned HTTP {(int)response.StatusCode}; rotating to next candidate.");
+
+                    if (i + 1 < candidates.Count)
+                    {
+                        response.Dispose();
+                        continue;
+                    }
                 }
+
+                finalResponse = response;
+                break;
             }
 
-            return new TranslationResult(text, translated, Name, sw.ElapsedMilliseconds, false, true);
+            if (finalResponse is null)
+            {
+                return TranslationResult.Failed(text, Name, $"Gemini API hatası (model={currentAttemptModel}): Yanıt alınamadı.", sw.ElapsedMilliseconds);
+            }
+
+            using (finalResponse)
+            {
+                finalResponse.EnsureSuccessStatusCode();
+                string json = await finalResponse.Content.ReadAsStringAsync(ct);
+                sw.Stop();
+
+                string translated = ParseGeminiResponse(json);
+                if (string.IsNullOrWhiteSpace(translated))
+                {
+                    return TranslationResult.Failed(text, Name, "Could not extract text from Gemini response", sw.ElapsedMilliseconds);
+                }
+
+                RecordSuccessfulRequest(currentAttemptModel);
+
+                lock (_contextLock)
+                {
+                    _recentLines.Enqueue(text.Trim());
+                    while (_recentLines.Count > 5)
+                    {
+                        _recentLines.Dequeue();
+                    }
+                }
+
+                return new TranslationResult(text, translated, Name, sw.ElapsedMilliseconds, false, true);
+            }
         }
         catch (Exception ex)
         {
             sw.Stop();
             string safeMessage = SanitizeApiKey(ex.Message, ApiKey);
-            return TranslationResult.Failed(text, Name, $"Gemini API hatası (model={ModelName}): {safeMessage}", sw.ElapsedMilliseconds);
+            return TranslationResult.Failed(text, Name, $"Gemini API hatası (model={currentAttemptModel}): {safeMessage}", sw.ElapsedMilliseconds);
         }
     }
 

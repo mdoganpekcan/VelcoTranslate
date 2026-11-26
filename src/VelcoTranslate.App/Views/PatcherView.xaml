@@ -298,6 +298,7 @@
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="260"/>
@@ -400,6 +401,24 @@
                             </WrapPanel>
                         </StackPanel>
                     </Border>
+
+                    <!-- Live Gemini Multi-Model Rotation & Quota Bar (shown when Gemini is selected) -->
+                    <Border x:Name="GeminiQuotaPanel"
+                            Grid.Row="2"
+                            Grid.ColumnSpan="2"
+                            Visibility="Collapsed"
+                            Background="#141B26"
+                            BorderBrush="#2D3A4F"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="10,8"
+                            Margin="0,12,0,0">
+                        <TextBlock x:Name="TxtGeminiQuotaInfo"
+                                   Text="✨ Gemini Havuzu: gemini-2.5-flash • Bugün: 0 istek • 6/6 model hazır"
+                                   FontSize="12"
+                                   Foreground="#00E5FF"
+                                   TextWrapping="Wrap"/>
+                    </Border>
                 </Grid>
             </Border>
 
@@ -412,6 +431,7 @@
                     Margin="0,0,0,12">
                 <Grid>
                     <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
