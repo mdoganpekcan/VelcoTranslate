@@ -4,7 +4,9 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
 using VelcoTranslate.Core.Patching;
+using VelcoTranslate.Core.Patching.Fonts;
 using VelcoTranslate.Core.Patching.Models;
+using VelcoTranslate.Core.Patching.Unity;
 using VelcoTranslate.Core.Translation;
 
 namespace VelcoTranslate.App.Views;
@@ -13,8 +15,12 @@ public partial class PatcherView : UserControl
 {
     private const int MaxLogLength = 60_000;
     private static readonly SolidColorBrush SelectedPathBrush = CreateFrozenBrush("#ECEFF4");
+    private static readonly SolidColorBrush FontReadyBrush = CreateFrozenBrush("#00E676");
+    private static readonly SolidColorBrush FontWarningBrush = CreateFrozenBrush("#FFD600");
+    private static readonly SolidColorBrush FontInfoBrush = CreateFrozenBrush("#00E5FF");
 
     private readonly GamePatchOrchestrator _orchestrator = new();
+    private readonly UnityBepInExInstaller _unityInstaller = new();
     private TranslationManager? _translationManager;
 
     private string? _selectedGameDirectory;
@@ -238,6 +244,171 @@ public partial class PatcherView : UserControl
         SwitchToLiveOverlayRequested?.Invoke();
     }
 
+    private async void OnInstallUnityModClicked(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || _isAnalyzing || string.IsNullOrWhiteSpace(_selectedGameDirectory))
+        {
+            return;
+        }
+
+        if (_lastAnalysis?.AntiCheat.IsDetected == true)
+        {
+            AppendLog("🛡️ Anti-Cheat tespit edildiği için BepInEx + XUnity kurulumu engellendi.");
+            return;
+        }
+
+        if (_lastAnalysis?.UnityInfo is not { IsUnityGame: true } unityInfo ||
+            unityInfo.Backend == UnityScriptingBackend.Unknown ||
+            unityInfo.Architecture == UnityArchitecture.Unknown)
+        {
+            return;
+        }
+
+        string gameDir = _selectedGameDirectory;
+        _isBusy = true;
+        _patchCts = new CancellationTokenSource();
+        CancellationToken ct = _patchCts.Token;
+        bool installFinished = false;
+        UpdateActionButtonsState();
+        TxtProgressPhase.Text = "BepInEx + XUnity kuruluyor...";
+        AppendLog($"⚙️ Unity BepInEx + XUnity.AutoTranslator kurulumu başlatıldı: {gameDir}");
+
+        var progress = new Progress<string>(message =>
+        {
+            if (installFinished || ct.IsCancellationRequested || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(message))
+            {
+                AppendLog($"⚙️ {message}");
+            }
+        });
+
+        try
+        {
+            bool enableTurkishFallbackFont = ChkUnityFallbackFont.IsChecked == true;
+            UnityInstallResult result = await Task.Run(
+                () => _unityInstaller.InstallAsync(
+                    gameDir,
+                    targetLang: "tr",
+                    sourceLang: "en",
+                    status: progress,
+                    ct: ct,
+                    enableTurkishFallbackFont: enableTurkishFallbackFont),
+                ct);
+
+            installFinished = true;
+
+            if (result.BlockedByAntiCheat)
+            {
+                TxtProgressPhase.Text = "Anti-Cheat Engeli";
+                AppendLog($"🛡️ Kurulum güvenlik nedeniyle engellendi: {result.Message}");
+            }
+            else if (result.Success)
+            {
+                TxtProgressPhase.Text = "Kurulum Tamamlandı";
+                AppendLog($"✅ BepInEx + XUnity.AutoTranslator başarıyla kuruldu! ({result.ExtractedFileCount:N0} dosya çıkarıldı). Oyunu başlattığınızda metinler otomatik olarak Türkçeye çevrilecektir.");
+            }
+            else
+            {
+                TxtProgressPhase.Text = "Kurulum Hatası";
+                AppendLog($"❌ BepInEx + XUnity kurulumu başarısız: {result.Message}");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            installFinished = true;
+            TxtProgressPhase.Text = "İptal Edildi";
+            AppendLog("⏹ BepInEx + XUnity kurulumu iptal edildi. Değişiklikler geri alındı.");
+        }
+        catch (Exception ex)
+        {
+            installFinished = true;
+            TxtProgressPhase.Text = "Kurulum Hatası";
+            AppendLog($"❌ BepInEx + XUnity kurulumu sırasında beklenmeyen hata: {ex.Message}");
+        }
+        finally
+        {
+            installFinished = true;
+
+            CancellationTokenSource? cts = _patchCts;
+            _patchCts = null;
+            cts?.Dispose();
+
+            _isBusy = false;
+            UpdateActionButtonsState();
+
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished &&
+                !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            {
+                await AnalyzeSelectedDirectoryAsync(_selectedGameDirectory, logSummary: false);
+            }
+        }
+    }
+
+    private async void OnUninstallUnityModClicked(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || _isAnalyzing || string.IsNullOrWhiteSpace(_selectedGameDirectory))
+        {
+            return;
+        }
+
+        if (_lastAnalysis?.UnityInfo?.HasVelcoInstallManifest != true)
+        {
+            return;
+        }
+
+        MessageBoxResult confirm = MessageBox.Show(
+            "VelcoTranslate tarafından kurulan BepInEx ve XUnity.AutoTranslator dosyaları kaldırılacak. Devam etmek istiyor musunuz?",
+            "BepInEx + XUnity Kaldır",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        string gameDir = _selectedGameDirectory;
+        _isBusy = true;
+        UpdateActionButtonsState();
+        TxtProgressPhase.Text = "BepInEx + XUnity kaldırılıyor...";
+        AppendLog($"🗑️ BepInEx + XUnity kaldırılıyor: {gameDir}");
+
+        try
+        {
+            UnityUninstallResult result = await Task.Run(() => _unityInstaller.Uninstall(gameDir));
+            if (result.Success)
+            {
+                TxtProgressPhase.Text = "Kaldırma Tamamlandı";
+                AppendLog($"✅ BepInEx + XUnity kaldırıldı! ({result.RemovedFileCount:N0} dosya silindi).");
+            }
+            else
+            {
+                TxtProgressPhase.Text = "Kaldırma Hatası";
+                AppendLog($"❌ BepInEx + XUnity kaldırılamadı: {result.Message}");
+            }
+        }
+        catch (Exception ex)
+        {
+            TxtProgressPhase.Text = "Kaldırma Hatası";
+            AppendLog($"❌ BepInEx + XUnity kaldırılırken hata oluştu: {ex.Message}");
+        }
+        finally
+        {
+            _isBusy = false;
+            UpdateActionButtonsState();
+
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished &&
+                !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            {
+                await AnalyzeSelectedDirectoryAsync(_selectedGameDirectory, logSummary: false);
+            }
+        }
+    }
+
     private async void OnApplyPatchClicked(object sender, RoutedEventArgs e)
     {
         if (_isBusy || _isAnalyzing || string.IsNullOrWhiteSpace(_selectedGameDirectory))
@@ -263,7 +434,8 @@ public partial class PatcherView : UserControl
             SourceLanguage: "en",
             TargetLanguage: "tr",
             ApplyTurkishPostEdit: ChkTurkishPostEdit.IsChecked == true,
-            ApplyAsciiFallback: ChkAsciiFallback.IsChecked == true);
+            ApplyAsciiFallback: ChkAsciiFallback.IsChecked == true,
+            PatchMissingTurkishFonts: ChkPatchMissingFonts.IsChecked == true);
 
         IReadOnlyList<string>? manualFilesSnapshot = _manualRelativeFiles.Count > 0
             ? _manualRelativeFiles.ToArray()
@@ -315,6 +487,10 @@ public partial class PatcherView : UserControl
                 TxtProgressPercent.Text = "%100";
                 TxtProgressPhase.Text = "Tamamlandı";
                 AppendLog($"✅ Yama başarıyla uygulandı! {result.InjectedCount:N0} metin işlendi (Çevrilen: {result.TranslatedCount:N0}, Önbellek: {result.CachedCount:N0}, Korunan: {result.FallbackCount:N0}).");
+                if (result.PatchedFontCount > 0)
+                {
+                    AppendLog($"🔤 {result.PatchedFontCount} eksik Türkçe font yedeklenerek güncellendi.");
+                }
             }
             else
             {
@@ -343,7 +519,8 @@ public partial class PatcherView : UserControl
             _isBusy = false;
             UpdateActionButtonsState();
 
-            if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished &&
+                !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
             {
                 await AnalyzeSelectedDirectoryAsync(_selectedGameDirectory, logSummary: false);
             }
@@ -419,7 +596,8 @@ public partial class PatcherView : UserControl
             _isBusy = false;
             UpdateActionButtonsState();
 
-            if (!string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
+            if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished &&
+                !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
             {
                 await AnalyzeSelectedDirectoryAsync(_selectedGameDirectory, logSummary: false);
             }
@@ -482,7 +660,9 @@ public partial class PatcherView : UserControl
         TxtGameDirectory.Foreground = SelectedPathBrush;
         DetectionInfoPanel.Visibility = Visibility.Visible;
         AntiCheatAlertPanel.Visibility = Visibility.Collapsed;
+        UnityModPanel.Visibility = Visibility.Collapsed;
         BackupStatusBadge.Visibility = Visibility.Collapsed;
+        TxtFontStatus.Visibility = Visibility.Collapsed;
         TxtDetectionStatus.Text = "🔍 Oyun klasörü analiz ediliyor...";
         TxtDetectionDetails.Text = "Anti-Cheat taraması ve dil dosyası algılama çalışıyor, lütfen bekleyin.";
         UpdateActionButtonsState();
@@ -496,6 +676,11 @@ public partial class PatcherView : UserControl
             }
 
             _lastAnalysis = analysis;
+            if (logSummary && analysis.FontAnalysis?.RecommendedMode == FontCompatibilityMode.BitmapLegacyAsciiRecommended)
+            {
+                ChkAsciiFallback.IsChecked = true;
+            }
+
             ApplyAnalysisToUi(analysis);
 
             if (logSummary)
@@ -512,6 +697,10 @@ public partial class PatcherView : UserControl
                 {
                     AppendLog($"🔎 Motor algılandı: {analysis.Detection.EngineName} (~{analysis.Detection.EstimatedEntries:N0} satır, {analysis.Detection.TargetFiles.Count} dosya).");
                 }
+                else if (analysis.UnityInfo?.IsUnityGame == true)
+                {
+                    AppendLog("🎮 Unity oyunu algılandı. Otomatik çeviri için yukarıdaki 'BepInEx + XUnity Kur (Türkçe)' butonunu kullanabilirsiniz.");
+                }
                 else
                 {
                     AppendLog("ℹ️ Desteklenen oyun dosyası otomatik bulunamadı. 'Manuel Dosya Seç' ile dosya gösterebilirsiniz.");
@@ -526,6 +715,7 @@ public partial class PatcherView : UserControl
             }
 
             _lastAnalysis = null;
+            UnityModPanel.Visibility = Visibility.Collapsed;
             TxtDetectionStatus.Text = "❌ Klasör analizi başarısız oldu.";
             TxtDetectionDetails.Text = ex.Message;
             AppendLog($"❌ Klasör analizi hatası: {ex.Message}");
@@ -548,6 +738,9 @@ public partial class PatcherView : UserControl
         {
             DetectionInfoPanel.Visibility = Visibility.Collapsed;
             AntiCheatAlertPanel.Visibility = Visibility.Visible;
+            UnityModPanel.Visibility = Visibility.Collapsed;
+            TxtFontStatus.Visibility = Visibility.Collapsed;
+            ChkPatchMissingFonts.IsChecked = false;
             string signature = string.IsNullOrWhiteSpace(analysis.AntiCheat.MatchedSignature)
                 ? "Bilinmeyen imza"
                 : analysis.AntiCheat.MatchedSignature;
@@ -559,6 +752,8 @@ public partial class PatcherView : UserControl
         AntiCheatAlertPanel.Visibility = Visibility.Collapsed;
         DetectionInfoPanel.Visibility = Visibility.Visible;
         UpdateDetectedFilesPreview(analysis);
+        UpdateFontStatusUi(analysis);
+        UpdateUnityModPanel(analysis);
 
         if (_manualRelativeFiles.Count > 0)
         {
@@ -584,6 +779,47 @@ public partial class PatcherView : UserControl
         }
     }
 
+    private void UpdateUnityModPanel(GameAnalysisResult analysis)
+    {
+        UnityGameInfo? unityInfo = analysis.UnityInfo;
+        if (unityInfo is null || !unityInfo.IsUnityGame || analysis.AntiCheat.IsDetected)
+        {
+            UnityModPanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        string backendLabel = unityInfo.Backend switch
+        {
+            UnityScriptingBackend.Mono => "Mono",
+            UnityScriptingBackend.Il2Cpp => "IL2CPP",
+            _ => "Bilinmeyen"
+        };
+
+        string archLabel = unityInfo.Architecture switch
+        {
+            UnityArchitecture.X64 => "x64",
+            UnityArchitecture.X86 => "x86",
+            _ => "Bilinmeyen"
+        };
+
+        TxtUnityRuntimeBadge.Text = $"🎮 Unity Oyunu ({backendLabel} • {archLabel})";
+
+        if (unityInfo.IsBepInExInstalled && unityInfo.IsXUnityInstalled)
+        {
+            TxtUnityModStatus.Text = "✅ BepInEx + XUnity Kurulu (Türkçe Hazır)";
+        }
+        else if (unityInfo.IsBepInExInstalled)
+        {
+            TxtUnityModStatus.Text = "⚙️ BepInEx Kurulu — XUnity.AutoTranslator Eksik";
+        }
+        else
+        {
+            TxtUnityModStatus.Text = "📦 BepInEx + XUnity Kurulu Değil";
+        }
+
+        UnityModPanel.Visibility = Visibility.Visible;
+    }
+
     private void UpdateDetectedFilesPreview(GameAnalysisResult analysis)
     {
         var files = analysis.Detection.IsDetected && _manualRelativeFiles.Count == 0
@@ -604,6 +840,45 @@ public partial class PatcherView : UserControl
 
         TxtDetectedFiles.Text = text;
         TxtDetectedFiles.Visibility = Visibility.Visible;
+    }
+
+    private void UpdateFontStatusUi(GameAnalysisResult analysis)
+    {
+        GameFontAnalysis? fontAnalysis = analysis.FontAnalysis;
+        if (fontAnalysis is null)
+        {
+            TxtFontStatus.Visibility = Visibility.Collapsed;
+            ChkPatchMissingFonts.IsChecked = false;
+            return;
+        }
+
+        if (fontAnalysis.RecommendedMode != FontCompatibilityMode.VectorMissingTurkish)
+        {
+            ChkPatchMissingFonts.IsChecked = false;
+        }
+
+        switch (fontAnalysis.RecommendedMode)
+        {
+            case FontCompatibilityMode.VectorTurkishReady:
+                TxtFontStatus.Text = "🔤 Fontlar Türkçe uyumlu (TTF/OTF tam destek)";
+                TxtFontStatus.Foreground = FontReadyBrush;
+                TxtFontStatus.Visibility = Visibility.Visible;
+                break;
+            case FontCompatibilityMode.VectorMissingTurkish:
+                TxtFontStatus.Text = $"⚠️ {fontAnalysis.MissingTurkishFontCount} fontta Türkçe karakter eksik — 'Eksik Türkçe Fontları Düzelt' ile yedekli yamalanabilir";
+                TxtFontStatus.Foreground = FontWarningBrush;
+                TxtFontStatus.Visibility = Visibility.Visible;
+                break;
+            case FontCompatibilityMode.BitmapLegacyAsciiRecommended:
+                TxtFontStatus.Text = "ℹ️ Eski tip bitmap font algılandı — Bozuk karakter olmaması için ASCII Modu otomatik açıldı";
+                TxtFontStatus.Foreground = FontInfoBrush;
+                TxtFontStatus.Visibility = Visibility.Visible;
+                break;
+            default:
+                TxtFontStatus.Text = string.Empty;
+                TxtFontStatus.Visibility = Visibility.Collapsed;
+                break;
+        }
     }
 
     private void SetManualFilesForDirectory(string baseDirectory, IEnumerable<string> filePaths)
@@ -698,6 +973,13 @@ public partial class PatcherView : UserControl
         bool blockedByAntiCheat = _lastAnalysis?.AntiCheat.IsDetected == true;
         bool hasTargets = _lastAnalysis?.Detection.IsDetected == true || _manualRelativeFiles.Count > 0;
         bool hasActiveBackup = _lastAnalysis?.HasActiveBackup == true;
+        bool isUnityAllowed = _lastAnalysis?.UnityInfo?.IsUnityGame == true && !blockedByAntiCheat;
+        bool isUnityInstallSupported = isUnityAllowed
+            && _lastAnalysis?.UnityInfo?.Backend != UnityScriptingBackend.Unknown
+            && _lastAnalysis?.UnityInfo?.Architecture != UnityArchitecture.Unknown;
+        bool hasUnityManifest = _lastAnalysis?.UnityInfo?.HasVelcoInstallManifest == true;
+        bool canPatchMissingFonts = !blockedByAntiCheat
+            && _lastAnalysis?.FontAnalysis?.RecommendedMode == FontCompatibilityMode.VectorMissingTurkish;
 
         BtnSelectFolder.IsEnabled = !_isBusy;
         BtnSelectManualFiles.IsEnabled = !_isBusy;
@@ -705,11 +987,15 @@ public partial class PatcherView : UserControl
         CmbProvider.IsEnabled = !_isBusy;
         ChkTurkishPostEdit.IsEnabled = !_isBusy;
         ChkAsciiFallback.IsEnabled = !_isBusy;
+        ChkPatchMissingFonts.IsEnabled = !_isBusy && !_isAnalyzing && canPatchMissingFonts;
+        ChkUnityFallbackFont.IsEnabled = !_isBusy;
 
         BtnApplyPatch.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && !blockedByAntiCheat && hasTargets;
         BtnCancelPatch.IsEnabled = _isBusy && _patchCts is not null;
         BtnRestoreBackup.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && hasActiveBackup;
         BtnClearCache.IsEnabled = !_isBusy && hasDirectory;
+        BtnInstallUnityMod.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && isUnityInstallSupported;
+        BtnUninstallUnityMod.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && isUnityAllowed && hasUnityManifest;
     }
 
     private void AppendLog(string message)
@@ -737,6 +1023,7 @@ public partial class PatcherView : UserControl
         "Completed" => "Çeviri tamamlandı",
         "Backup" => "Orijinal dosyalar yedekleniyor...",
         "Injecting" => "Çeviriler oyuna uygulanıyor...",
+        "FontPatch" => "Eksik Türkçe fontlar yamalanıyor...",
         "Done" => "Tamamlandı",
         _ => string.IsNullOrWhiteSpace(phase) ? "İşleniyor..." : phase
     };

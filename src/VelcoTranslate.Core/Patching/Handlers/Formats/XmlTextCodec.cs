@@ -74,10 +74,24 @@ internal static class XmlTextCodec
         }
 
         int childIndex = 0;
-        foreach (XElement child in element.Elements())
+        int textIndex = 0;
+        foreach (XNode node in element.Nodes())
         {
-            TraverseForExtract(child, $"{path}/{child.Name.LocalName}[{childIndex}]", relPath, entries);
-            childIndex++;
+            if (node is XText textNode)
+            {
+                string trimmed = textNode.Value.Trim();
+                if (!string.IsNullOrWhiteSpace(trimmed) && trimmed.Any(char.IsLetter))
+                {
+                    entries.Add(new PatchEntry($"{relPath}::xml:{path}/text()[{textIndex}]", trimmed, relPath));
+                }
+
+                textIndex++;
+            }
+            else if (node is XElement child)
+            {
+                TraverseForExtract(child, $"{path}/{child.Name.LocalName}[{childIndex}]", relPath, entries);
+                childIndex++;
+            }
         }
     }
 
@@ -109,10 +123,50 @@ internal static class XmlTextCodec
 
         int updated = 0;
         int childIndex = 0;
-        foreach (XElement child in element.Elements())
+        int textIndex = 0;
+        foreach (XNode node in element.Nodes().ToList())
         {
-            updated += TraverseForInject(child, $"{path}/{child.Name.LocalName}[{childIndex}]", relPath, translations);
-            childIndex++;
+            if (node is XText textNode)
+            {
+                string raw = textNode.Value;
+                string trimmed = raw.Trim();
+                string key = $"{relPath}::xml:{path}/text()[{textIndex}]";
+                if (!string.IsNullOrWhiteSpace(trimmed) &&
+                    trimmed.Any(char.IsLetter) &&
+                    translations.TryGetValue(key, out string? translated))
+                {
+                    int leadingLen = 0;
+                    while (leadingLen < raw.Length && char.IsWhiteSpace(raw[leadingLen]))
+                    {
+                        leadingLen++;
+                    }
+
+                    int trailingStart = raw.Length;
+                    while (trailingStart > leadingLen && char.IsWhiteSpace(raw[trailingStart - 1]))
+                    {
+                        trailingStart--;
+                    }
+
+                    string replacement = raw[..leadingLen] + translated + raw[trailingStart..];
+                    if (textNode is XCData)
+                    {
+                        textNode.ReplaceWith(new XCData(replacement));
+                    }
+                    else
+                    {
+                        textNode.Value = replacement;
+                    }
+
+                    updated++;
+                }
+
+                textIndex++;
+            }
+            else if (node is XElement child)
+            {
+                updated += TraverseForInject(child, $"{path}/{child.Name.LocalName}[{childIndex}]", relPath, translations);
+                childIndex++;
+            }
         }
 
         return updated;

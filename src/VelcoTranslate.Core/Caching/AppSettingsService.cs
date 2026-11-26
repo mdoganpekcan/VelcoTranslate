@@ -100,19 +100,39 @@ public class AppSettingsService
         PropertyNameCaseInsensitive = true
     };
 
+    private static readonly string GeminiCredentialTarget = "VelcoTranslate:GeminiApiKey";
+    private static readonly string DeepLCredentialTarget = "VelcoTranslate:DeepLApiKey";
+    private static readonly string OpenAiCredentialTarget = "VelcoTranslate:OpenAiApiKey";
+
+    private const string GeminiEnvVar = "VELCO_GEMINI_API_KEY";
+    private const string DeepLEnvVar = "VELCO_DEEPL_API_KEY";
+    private const string OpenAiEnvVar = "VELCO_OPENAI_API_KEY";
+
     private readonly string? _customSettingsFile;
+    private readonly ISecretStore? _secretStore;
+    private readonly Func<string, string?> _envReader;
 
     private string EffectiveSettingsFile => _customSettingsFile ?? SettingsFile;
     private string EffectiveAppDir => _customSettingsFile != null
         ? (Path.GetDirectoryName(_customSettingsFile) ?? AppDir)
         : AppDir;
 
-    public AppSettingsService(string? customSettingsFilePath = null)
+    public AppSettingsService(
+        string? customSettingsFilePath = null,
+        ISecretStore? secretStore = null,
+        Func<string, string?>? envReader = null)
     {
         if (!string.IsNullOrWhiteSpace(customSettingsFilePath))
         {
             _customSettingsFile = customSettingsFilePath;
+            _secretStore = secretStore;
         }
+        else
+        {
+            _secretStore = secretStore ?? new WindowsCredentialStore();
+        }
+
+        _envReader = envReader ?? Environment.GetEnvironmentVariable;
     }
 
     public AppSettings Load()
@@ -120,37 +140,64 @@ public class AppSettingsService
         lock (_fileLock)
         {
             string settingsFile = EffectiveSettingsFile;
+            AppSettings settings;
             if (!File.Exists(settingsFile))
-                return new AppSettings();
-
-            string json = File.ReadAllText(settingsFile);
-            if (string.IsNullOrWhiteSpace(json))
-                return new AppSettings();
-
-            try
             {
-                var settings = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions);
-                if (settings == null) return new AppSettings();
-
-                // Her bir anahtarı DPAPI ile çöz; başarısız olursa tekrar girilmesi gerekir.
-                settings.GeminiApiKey = SecretProtector.Unprotect(settings.GeminiApiKey, out bool gFailed);
-                settings.DeepLApiKey = SecretProtector.Unprotect(settings.DeepLApiKey, out bool dFailed);
-                settings.OpenAiApiKey = SecretProtector.Unprotect(settings.OpenAiApiKey, out bool oFailed);
-
-                settings.NeedsKeyReentry = gFailed || dFailed || oFailed;
-                if (settings.NeedsKeyReentry)
+                settings = new AppSettings();
+            }
+            else
+            {
+                string json = File.ReadAllText(settingsFile);
+                if (string.IsNullOrWhiteSpace(json))
                 {
-                    settings.MigrationNotice = "Bazı API anahtarları çözülemedi. Lütfen ayarlardan tekrar giriniz.";
+                    settings = new AppSettings();
                 }
+                else
+                {
+                    try
+                    {
+                        settings = JsonSerializer.Deserialize<AppSettings>(json, _jsonOptions) ?? new AppSettings();
+                    }
+                    catch
+                    {
+                        // Bozuk dosya durumunda sıfırdan başla, exception fırlatma
+                        settings = new AppSettings();
+                    }
+                }
+            }
 
-                return settings;
-            }
-            catch
+            settings.GeminiApiKey = ResolveSecret(settings.GeminiApiKey, GeminiCredentialTarget, GeminiEnvVar, out bool gFailed);
+            settings.DeepLApiKey = ResolveSecret(settings.DeepLApiKey, DeepLCredentialTarget, DeepLEnvVar, out bool dFailed);
+            settings.OpenAiApiKey = ResolveSecret(settings.OpenAiApiKey, OpenAiCredentialTarget, OpenAiEnvVar, out bool oFailed);
+
+            settings.NeedsKeyReentry = gFailed || dFailed || oFailed;
+            if (settings.NeedsKeyReentry)
             {
-                // Bozuk dosya durumunda sıfırdan başla, exception fırlatma
-                return new AppSettings();
+                settings.MigrationNotice = "Bazı API anahtarları çözülemedi. Lütfen ayarlardan tekrar giriniz.";
             }
+
+            return settings;
         }
+    }
+
+    private string ResolveSecret(string storedJsonValue, string credentialTarget, string envVarName, out bool failed)
+    {
+        failed = false;
+
+        string? envValue = _envReader(envVarName);
+        if (!string.IsNullOrWhiteSpace(envValue))
+        {
+            return envValue.Trim();
+        }
+
+        if (_secretStore is not null &&
+            _secretStore.TryRead(credentialTarget, out string credSecret) &&
+            !string.IsNullOrEmpty(credSecret))
+        {
+            return credSecret;
+        }
+
+        return SecretProtector.Unprotect(storedJsonValue, out failed);
     }
 
     public void Save(AppSettings settings)
@@ -169,10 +216,10 @@ public class AppSettingsService
             var persisted = new AppSettings
             {
                 SchemaVersion = settings.SchemaVersion,
-                GeminiApiKey = SecretProtector.Protect(settings.GeminiApiKey),
+                GeminiApiKey = PersistSecret(settings.GeminiApiKey, GeminiCredentialTarget),
                 GeminiModel = settings.GeminiModel,
-                DeepLApiKey = SecretProtector.Protect(settings.DeepLApiKey),
-                OpenAiApiKey = SecretProtector.Protect(settings.OpenAiApiKey),
+                DeepLApiKey = PersistSecret(settings.DeepLApiKey, DeepLCredentialTarget),
+                OpenAiApiKey = PersistSecret(settings.OpenAiApiKey, OpenAiCredentialTarget),
                 OpenAiBaseUrl = settings.OpenAiBaseUrl,
                 OpenAiModel = settings.OpenAiModel,
                 PreferredProvider = settings.PreferredProvider,
@@ -203,6 +250,28 @@ public class AppSettingsService
             File.Move(tmp, settingsFile, overwrite: true);
             // Hiçbir .bak bırakma.
         }
+    }
+
+    private string PersistSecret(string plaintext, string credentialTarget)
+    {
+        if (_secretStore is null)
+        {
+            return SecretProtector.Protect(plaintext);
+        }
+
+        if (string.IsNullOrWhiteSpace(plaintext))
+        {
+            _secretStore.Delete(credentialTarget);
+            return string.Empty;
+        }
+
+        if (_secretStore.Write(credentialTarget, plaintext))
+        {
+            return string.Empty;
+        }
+
+        // Fallback to DPAPI in appsettings.json if Credential Manager write fails.
+        return SecretProtector.Protect(plaintext);
     }
 
     public Task<AppSettings> LoadAsync() => Task.FromResult(Load());

@@ -185,6 +185,13 @@
                                        TextWrapping="Wrap"
                                        Margin="0,4,0,0"/>
                             <TextBlock x:Name="TxtDetectedFiles" FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
+                            <TextBlock x:Name="TxtFontStatus"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Foreground="#00E676"
+                                       TextWrapping="Wrap"
+                                       Margin="0,6,0,0"
+                                       Visibility="Collapsed"/>
                         </StackPanel>
                     </Border>
 
@@ -224,6 +231,58 @@
                                     ToolTip="Oyun dosyalarına dokunmadan canlı ekran altyazı moduna geçin"
                                     Click="OnSwitchToLiveOverlayClicked"/>
                         </Grid>
+                    </Border>
+
+                    <!-- Unity BepInEx + XUnity.AutoTranslator Panel -->
+                    <Border x:Name="UnityModPanel"
+                            Background="#141B26"
+                            BorderBrush="#2D3A4F"
+                            BorderThickness="1"
+                            CornerRadius="6"
+                            Padding="12,10"
+                            Margin="0,10,0,0"
+                            Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock x:Name="TxtUnityRuntimeBadge"
+                                       Text="🎮 Unity Oyunu"
+                                       FontSize="13"
+                                       FontWeight="Bold"
+                                       Foreground="#00E5FF"/>
+                            <TextBlock x:Name="TxtUnityModStatus"
+                                       Text="📦 BepInEx + XUnity Kurulu Değil"
+                                       FontSize="12"
+                                       Foreground="#ECEFF4"
+                                       TextWrapping="Wrap"
+                                       Margin="0,4,0,8"/>
+                            <CheckBox x:Name="ChkUnityFallbackFont"
+                                      Content="🔤 Türkçe Yedek Font (Segoe UI + UI Genişletme)"
+                                      IsChecked="True"
+                                      Foreground="#ECEFF4"
+                                      FontSize="12"
+                                      Margin="0,0,0,10"
+                                      ToolTip="XUnity kurulumunda Türkçe karakterler için Segoe UI yedek fontu ve UI taşma önlemeyi etkinleştirir"/>
+                            <WrapPanel Orientation="Horizontal">
+                                <Button x:Name="BtnInstallUnityMod"
+                                        Content="⚙️ BepInEx + XUnity Kur (Türkçe)"
+                                        Style="{StaticResource PatcherButtonStyle}"
+                                        Background="#00E5FF"
+                                        Foreground="#0B0E14"
+                                        FontWeight="Bold"
+                                        Margin="0,0,10,4"
+                                        IsEnabled="False"
+                                        ToolTip="Bu Unity oyunu için BepInEx ve XUnity.AutoTranslator eklentisini indirip Türkçe olarak otomatik kurar"
+                                        Click="OnInstallUnityModClicked"/>
+                                <Button x:Name="BtnUninstallUnityMod"
+                                        Content="🗑️ BepInEx + XUnity Kaldır"
+                                        Style="{StaticResource PatcherButtonStyle}"
+                                        Background="#1C2433"
+                                        Foreground="#FF5252"
+                                        Margin="0,0,0,4"
+                                        IsEnabled="False"
+                                        ToolTip="VelcoTranslate tarafından kurulan BepInEx ve XUnity.AutoTranslator dosyalarını kaldırır"
+                                        Click="OnUninstallUnityModClicked"/>
+                            </WrapPanel>
+                        </StackPanel>
                     </Border>
                 </StackPanel>
             </Border>
@@ -265,7 +324,15 @@
                                   IsChecked="False"
                                   Foreground="#ECEFF4"
                                   FontSize="13"
+                                  Margin="0,0,0,8"
                                   ToolTip="Türkçe karakter desteklemeyen eski oyun fontları için ASCII dönüşümü uygular"/>
+                        <CheckBox x:Name="ChkPatchMissingFonts"
+                                  Content="🔤 Eksik Türkçe Fontları Düzelt (Yedekli)"
+                                  IsChecked="False"
+                                  IsEnabled="False"
+                                  Foreground="#ECEFF4"
+                                  FontSize="13"
+                                  ToolTip="Türkçe karakter eksikliği tespit edilen TTF/OTF oyun fontlarını orijinallerini yedekleyerek uyumlu sistem fontuyla değiştirir"/>
                     </StackPanel>
                 </Grid>
             </Border>

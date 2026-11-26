@@ -389,6 +389,15 @@ public sealed class FrozenbyteHandler : IGamePatchHandler
 
             if (braceDepth > 0)
             {
+                if (!string.IsNullOrWhiteSpace(trimmed) && !trimmed.StartsWith("//", StringComparison.Ordinal))
+                {
+                    IReadOnlyList<RichTextSegment> segments = RichTextSegmentHelper.ExtractSegments(lines[i]);
+                    foreach (RichTextSegment seg in segments)
+                    {
+                        entries.Add(new PatchEntry($"{keyPrefix}::line:{i}::seg:{seg.Index}", seg.Text, relativeFilePath));
+                    }
+                }
+
                 continue;
             }
 
@@ -427,6 +436,18 @@ public sealed class FrozenbyteHandler : IGamePatchHandler
 
             if (braceDepth > 0)
             {
+                if (!string.IsNullOrWhiteSpace(trimmed) && !trimmed.StartsWith("//", StringComparison.Ordinal))
+                {
+                    (int segUpdated, string modifiedLine) = RichTextSegmentHelper.InjectSegments(
+                        lines[i],
+                        segIndex => translations.TryGetValue($"{keyPrefix}::line:{i}::seg:{segIndex}", out string? t) ? t : null);
+                    if (segUpdated > 0)
+                    {
+                        lines[i] = modifiedLine;
+                        updated += segUpdated;
+                    }
+                }
+
                 continue;
             }
 

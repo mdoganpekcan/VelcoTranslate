@@ -22,7 +22,8 @@ public sealed record PatchOptions(
     string TargetLanguage = "tr",
     bool ApplyTurkishPostEdit = true,
     bool ApplyAsciiFallback = false,
-    int BatchSize = 25);
+    int BatchSize = 25,
+    bool PatchMissingTurkishFonts = false);
 
 public sealed record BatchTranslationSummary(
     Dictionary<string, string> TranslationsByKey,

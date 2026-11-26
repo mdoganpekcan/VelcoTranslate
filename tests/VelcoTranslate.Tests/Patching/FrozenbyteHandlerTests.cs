@@ -365,4 +365,92 @@ public class FrozenbyteHandlerTests : IDisposable
         Assert.Contains(entries, e => e.SourceText == "Celebrating mankind's achievement.");
         Assert.Contains(entries, e => e.SourceText == "Facilities Inspected");
     }
+
+    [Fact]
+    public void ExtractAndInject_TranslatesShadowgroundsPdaUpgradeAndCinematicBraceBlocks()
+    {
+        string fbzPath = Path.Combine(_tempDir, "Data2.fbz");
+        using (var zip = ZipFile.Open(fbzPath, ZipArchiveMode.Create))
+        {
+            var logs = zip.CreateEntry("Data/Locales/en/logs.txt");
+            using (var sw = new StreamWriter(logs.Open(), new UTF8Encoding(false)))
+            {
+                sw.WriteLine("log_entry_desc_mission01log1 = Facilities Inspected");
+                sw.WriteLine("log_entry_type_mission01log1 = 0");
+                sw.WriteLine("log_entry_style_mission01log1 = terminal");
+                sw.WriteLine("log_entry_text_mission01log1");
+                sw.WriteLine("{");
+                sw.WriteLine("<header><img src=\"Data/GUI/Ingame/Terminals/logo_igto.tga\" width=\"125\" height=\"125\" align=\"left\">");
+                sw.WriteLine("<b>Author:</b><br><i>Ltn G. Wallace<br>IGTO repair unit</i><br>");
+                sw.WriteLine("<b>Date:</b><br><i>15 June 2096</i><br></header>");
+                sw.WriteLine("<br><br><b>Facilities Inspected</b>");
+                sw.WriteLine("<img src=\"Data/GUI/Ingame/Terminals/terminal-line.tga\" width=\"456\" height=\"5\" align=\"left\" nowarp=\"1\">");
+                sw.WriteLine("IGTO General Paul Hagen has inspected all facilities on Ganymede.");
+                sw.WriteLine("<br><br><br>");
+                sw.WriteLine("}");
+            }
+
+            var upgrades = zip.CreateEntry("Data/Locales/en/upgrade_descriptions.txt");
+            using (var sw = new StreamWriter(upgrades.Open(), new UTF8Encoding(false)))
+            {
+                sw.WriteLine("upgrade_weapon_desc_weapon_0");
+                sw.WriteLine("{");
+                sw.WriteLine("HP2 PISTOL");
+                sw.WriteLine("_");
+                sw.WriteLine("Wareng HP2 Pistols are designed for police and military use.");
+                sw.WriteLine("}");
+            }
+        }
+
+        var handler = new FrozenbyteHandler();
+        var detect = handler.Detect(_tempDir);
+        Assert.True(detect.IsDetected);
+
+        var entries = handler.Extract(_tempDir);
+        Assert.Contains(entries, e => e.SourceText == "Facilities Inspected");
+        Assert.Contains(entries, e => e.SourceText == "Author:");
+        Assert.Contains(entries, e => e.SourceText == "Ltn G. Wallace");
+        Assert.Contains(entries, e => e.SourceText == "IGTO repair unit");
+        Assert.Contains(entries, e => e.SourceText == "Date:");
+        Assert.Contains(entries, e => e.SourceText == "15 June 2096");
+        Assert.Contains(entries, e => e.SourceText == "IGTO General Paul Hagen has inspected all facilities on Ganymede.");
+        Assert.Contains(entries, e => e.SourceText == "HP2 PISTOL");
+        Assert.Contains(entries, e => e.SourceText == "Wareng HP2 Pistols are designed for police and military use.");
+        Assert.DoesNotContain(entries, e => e.SourceText == "_");
+        Assert.DoesNotContain(entries, e => e.SourceText.Contains("logo_igto.tga"));
+
+        var translations = entries.ToDictionary(
+            e => e.Key,
+            e => e.SourceText switch
+            {
+                "Author:" => "Yazar:",
+                "Ltn G. Wallace" => "Tegmen G. Wallace",
+                "IGTO repair unit" => "IGTO tamir birimi",
+                "Date:" => "Tarih:",
+                "15 June 2096" => "15 Haziran 2096",
+                "Facilities Inspected" => "Denetlenen Tesisler",
+                "IGTO General Paul Hagen has inspected all facilities on Ganymede." => "IGTO Generali Paul Hagen Ganymede tesislerini denetledi.",
+                "HP2 PISTOL" => "HP2 TABANCA",
+                "Wareng HP2 Pistols are designed for police and military use." => "Wareng HP2 Tabancalar polis ve askeri kullanim icindir.",
+                _ => e.SourceText
+            });
+
+        int injected = handler.Inject(_tempDir, translations);
+        Assert.Equal(entries.Count, injected);
+
+        using var verifyZip = ZipFile.OpenRead(fbzPath);
+        using var logsReader = new StreamReader(verifyZip.GetEntry("Data/Locales/en/logs.txt")!.Open(), Encoding.UTF8);
+        string updatedLogs = logsReader.ReadToEnd();
+        Assert.Contains("<header><img src=\"Data/GUI/Ingame/Terminals/logo_igto.tga\" width=\"125\" height=\"125\" align=\"left\">", updatedLogs);
+        Assert.Contains("<b>Yazar:</b><br><i>Tegmen G. Wallace<br>IGTO tamir birimi</i><br>", updatedLogs);
+        Assert.Contains("<b>Tarih:</b><br><i>15 Haziran 2096</i><br></header>", updatedLogs);
+        Assert.Contains("<br><br><b>Denetlenen Tesisler</b>", updatedLogs);
+        Assert.Contains("IGTO Generali Paul Hagen Ganymede tesislerini denetledi.", updatedLogs);
+
+        using var upgradesReader = new StreamReader(verifyZip.GetEntry("Data/Locales/en/upgrade_descriptions.txt")!.Open(), Encoding.UTF8);
+        string updatedUpgrades = upgradesReader.ReadToEnd();
+        Assert.Contains("HP2 TABANCA", updatedUpgrades);
+        Assert.Contains("\n_\n", updatedUpgrades.Replace("\r\n", "\n"));
+        Assert.Contains("Wareng HP2 Tabancalar polis ve askeri kullanim icindir.", updatedUpgrades);
+    }
 }
