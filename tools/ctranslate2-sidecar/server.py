@@ -1,6 +1,7 @@
 import argparse
 import json
 import os
+import re
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -102,16 +103,19 @@ class EngineState:
             raise
 
     def _run_batch_internal(self, texts: list[str], src: str, tgt: str) -> list[str]:
-
         if self.model_type == "nllb":
             src_code = to_flores(src)
             tgt_code = to_flores(tgt)
             tokenized = []
             target_prefixes = []
+            sentence_counts = []
             for text in texts:
-                pieces = self.sp.EncodeAsPieces(text)
-                tokenized.append([src_code] + pieces + ["</s>"])
-                target_prefixes.append([tgt_code])
+                sents = split_sentences(text)
+                sentence_counts.append(len(sents))
+                for sent in sents:
+                    pieces = self.sp.EncodeAsPieces(sent)
+                    tokenized.append([src_code] + pieces + ["</s>"])
+                    target_prefixes.append([tgt_code])
 
             results = self.translator.translate_batch(
                 tokenized,
@@ -119,17 +123,56 @@ class EngineState:
                 max_batch_size=32,
                 beam_size=2,
             )
-            outputs = []
+            flat_outputs = []
             for res in results:
                 hyp = res.hypotheses[0] if res.hypotheses else []
                 if hyp and hyp[0] == tgt_code:
                     hyp = hyp[1:]
-                outputs.append(self.sp.DecodePieces(hyp).strip())
+                flat_outputs.append(self.sp.DecodePieces(hyp).strip())
+
+            outputs = []
+            cursor = 0
+            for count in sentence_counts:
+                outputs.append(" ".join(s for s in flat_outputs[cursor:cursor + count] if s))
+                cursor += count
             return outputs
 
         tokenized = [self.sp.EncodeAsPieces(t) + ["</s>"] for t in texts]
         results = self.translator.translate_batch(tokenized, max_batch_size=32, beam_size=2)
         return [self.sp.DecodePieces(r.hypotheses[0]).strip() if r.hypotheses else "" for r in results]
+
+
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(\[])")
+_NON_SPLIT_ABBREVS = (
+    "dr.", "mr.", "mrs.", "ms.", "lt.", "ltn.", "sgt.", "gen.", "col.", "st.", "no.", "vs.", "e.g.", "i.e."
+)
+
+
+def split_sentences(text: str) -> list[str]:
+    stripped = text.strip()
+    if not stripped:
+        return [text]
+
+    raw_parts = _SENTENCE_SPLIT_RE.split(stripped)
+    if len(raw_parts) <= 1:
+        return [stripped]
+
+    merged: list[str] = []
+    for part in raw_parts:
+        if not merged:
+            merged.append(part)
+            continue
+
+        prev = merged[-1]
+        prev_lower = prev.lower()
+        is_abbrev = any(prev_lower.endswith(abbr) for abbr in _NON_SPLIT_ABBREVS)
+        is_initial = len(prev) >= 2 and prev[-1] == "." and prev[-2].isalpha() and (len(prev) == 2 or prev[-3].isspace())
+        if is_abbrev or is_initial:
+            merged[-1] = f"{prev} {part}"
+        else:
+            merged.append(part)
+
+    return merged
 
 
 def make_handler(engine: EngineState):
