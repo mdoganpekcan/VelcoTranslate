@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
 using VelcoTranslate.Core.Patching;
+using VelcoTranslate.Core.Patching.Fonts;
 using VelcoTranslate.Core.Patching.Models;
 using VelcoTranslate.Core.Patching.Unity;
 using VelcoTranslate.Core.Translation;
@@ -14,6 +15,9 @@ public partial class PatcherView : UserControl
 {
     private const int MaxLogLength = 60_000;
     private static readonly SolidColorBrush SelectedPathBrush = CreateFrozenBrush("#ECEFF4");
+    private static readonly SolidColorBrush FontReadyBrush = CreateFrozenBrush("#00E676");
+    private static readonly SolidColorBrush FontWarningBrush = CreateFrozenBrush("#FFD600");
+    private static readonly SolidColorBrush FontInfoBrush = CreateFrozenBrush("#00E5FF");
 
     private readonly GamePatchOrchestrator _orchestrator = new();
     private readonly UnityBepInExInstaller _unityInstaller = new();
@@ -284,8 +288,15 @@ public partial class PatcherView : UserControl
 
         try
         {
+            bool enableTurkishFallbackFont = ChkUnityFallbackFont.IsChecked == true;
             UnityInstallResult result = await Task.Run(
-                () => _unityInstaller.InstallAsync(gameDir, targetLang: "tr", sourceLang: "en", status: progress, ct: ct),
+                () => _unityInstaller.InstallAsync(
+                    gameDir,
+                    targetLang: "tr",
+                    sourceLang: "en",
+                    status: progress,
+                    ct: ct,
+                    enableTurkishFallbackFont: enableTurkishFallbackFont),
                 ct);
 
             installFinished = true;
@@ -423,7 +434,8 @@ public partial class PatcherView : UserControl
             SourceLanguage: "en",
             TargetLanguage: "tr",
             ApplyTurkishPostEdit: ChkTurkishPostEdit.IsChecked == true,
-            ApplyAsciiFallback: ChkAsciiFallback.IsChecked == true);
+            ApplyAsciiFallback: ChkAsciiFallback.IsChecked == true,
+            PatchMissingTurkishFonts: ChkPatchMissingFonts.IsChecked == true);
 
         IReadOnlyList<string>? manualFilesSnapshot = _manualRelativeFiles.Count > 0
             ? _manualRelativeFiles.ToArray()
@@ -475,6 +487,10 @@ public partial class PatcherView : UserControl
                 TxtProgressPercent.Text = "%100";
                 TxtProgressPhase.Text = "Tamamlandı";
                 AppendLog($"✅ Yama başarıyla uygulandı! {result.InjectedCount:N0} metin işlendi (Çevrilen: {result.TranslatedCount:N0}, Önbellek: {result.CachedCount:N0}, Korunan: {result.FallbackCount:N0}).");
+                if (result.PatchedFontCount > 0)
+                {
+                    AppendLog($"🔤 {result.PatchedFontCount} eksik Türkçe font yedeklenerek güncellendi.");
+                }
             }
             else
             {
@@ -646,6 +662,7 @@ public partial class PatcherView : UserControl
         AntiCheatAlertPanel.Visibility = Visibility.Collapsed;
         UnityModPanel.Visibility = Visibility.Collapsed;
         BackupStatusBadge.Visibility = Visibility.Collapsed;
+        TxtFontStatus.Visibility = Visibility.Collapsed;
         TxtDetectionStatus.Text = "🔍 Oyun klasörü analiz ediliyor...";
         TxtDetectionDetails.Text = "Anti-Cheat taraması ve dil dosyası algılama çalışıyor, lütfen bekleyin.";
         UpdateActionButtonsState();
@@ -659,6 +676,11 @@ public partial class PatcherView : UserControl
             }
 
             _lastAnalysis = analysis;
+            if (logSummary && analysis.FontAnalysis?.RecommendedMode == FontCompatibilityMode.BitmapLegacyAsciiRecommended)
+            {
+                ChkAsciiFallback.IsChecked = true;
+            }
+
             ApplyAnalysisToUi(analysis);
 
             if (logSummary)
@@ -717,6 +739,8 @@ public partial class PatcherView : UserControl
             DetectionInfoPanel.Visibility = Visibility.Collapsed;
             AntiCheatAlertPanel.Visibility = Visibility.Visible;
             UnityModPanel.Visibility = Visibility.Collapsed;
+            TxtFontStatus.Visibility = Visibility.Collapsed;
+            ChkPatchMissingFonts.IsChecked = false;
             string signature = string.IsNullOrWhiteSpace(analysis.AntiCheat.MatchedSignature)
                 ? "Bilinmeyen imza"
                 : analysis.AntiCheat.MatchedSignature;
@@ -728,6 +752,7 @@ public partial class PatcherView : UserControl
         AntiCheatAlertPanel.Visibility = Visibility.Collapsed;
         DetectionInfoPanel.Visibility = Visibility.Visible;
         UpdateDetectedFilesPreview(analysis);
+        UpdateFontStatusUi(analysis);
         UpdateUnityModPanel(analysis);
 
         if (_manualRelativeFiles.Count > 0)
@@ -815,6 +840,45 @@ public partial class PatcherView : UserControl
 
         TxtDetectedFiles.Text = text;
         TxtDetectedFiles.Visibility = Visibility.Visible;
+    }
+
+    private void UpdateFontStatusUi(GameAnalysisResult analysis)
+    {
+        GameFontAnalysis? fontAnalysis = analysis.FontAnalysis;
+        if (fontAnalysis is null)
+        {
+            TxtFontStatus.Visibility = Visibility.Collapsed;
+            ChkPatchMissingFonts.IsChecked = false;
+            return;
+        }
+
+        if (fontAnalysis.RecommendedMode != FontCompatibilityMode.VectorMissingTurkish)
+        {
+            ChkPatchMissingFonts.IsChecked = false;
+        }
+
+        switch (fontAnalysis.RecommendedMode)
+        {
+            case FontCompatibilityMode.VectorTurkishReady:
+                TxtFontStatus.Text = "🔤 Fontlar Türkçe uyumlu (TTF/OTF tam destek)";
+                TxtFontStatus.Foreground = FontReadyBrush;
+                TxtFontStatus.Visibility = Visibility.Visible;
+                break;
+            case FontCompatibilityMode.VectorMissingTurkish:
+                TxtFontStatus.Text = $"⚠️ {fontAnalysis.MissingTurkishFontCount} fontta Türkçe karakter eksik — 'Eksik Türkçe Fontları Düzelt' ile yedekli yamalanabilir";
+                TxtFontStatus.Foreground = FontWarningBrush;
+                TxtFontStatus.Visibility = Visibility.Visible;
+                break;
+            case FontCompatibilityMode.BitmapLegacyAsciiRecommended:
+                TxtFontStatus.Text = "ℹ️ Eski tip bitmap font algılandı — Bozuk karakter olmaması için ASCII Modu otomatik açıldı";
+                TxtFontStatus.Foreground = FontInfoBrush;
+                TxtFontStatus.Visibility = Visibility.Visible;
+                break;
+            default:
+                TxtFontStatus.Text = string.Empty;
+                TxtFontStatus.Visibility = Visibility.Collapsed;
+                break;
+        }
     }
 
     private void SetManualFilesForDirectory(string baseDirectory, IEnumerable<string> filePaths)
@@ -914,6 +978,8 @@ public partial class PatcherView : UserControl
             && _lastAnalysis?.UnityInfo?.Backend != UnityScriptingBackend.Unknown
             && _lastAnalysis?.UnityInfo?.Architecture != UnityArchitecture.Unknown;
         bool hasUnityManifest = _lastAnalysis?.UnityInfo?.HasVelcoInstallManifest == true;
+        bool canPatchMissingFonts = !blockedByAntiCheat
+            && _lastAnalysis?.FontAnalysis?.RecommendedMode == FontCompatibilityMode.VectorMissingTurkish;
 
         BtnSelectFolder.IsEnabled = !_isBusy;
         BtnSelectManualFiles.IsEnabled = !_isBusy;
@@ -921,6 +987,8 @@ public partial class PatcherView : UserControl
         CmbProvider.IsEnabled = !_isBusy;
         ChkTurkishPostEdit.IsEnabled = !_isBusy;
         ChkAsciiFallback.IsEnabled = !_isBusy;
+        ChkPatchMissingFonts.IsEnabled = !_isBusy && !_isAnalyzing && canPatchMissingFonts;
+        ChkUnityFallbackFont.IsEnabled = !_isBusy;
 
         BtnApplyPatch.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && !blockedByAntiCheat && hasTargets;
         BtnCancelPatch.IsEnabled = _isBusy && _patchCts is not null;
@@ -955,6 +1023,7 @@ public partial class PatcherView : UserControl
         "Completed" => "Çeviri tamamlandı",
         "Backup" => "Orijinal dosyalar yedekleniyor...",
         "Injecting" => "Çeviriler oyuna uygulanıyor...",
+        "FontPatch" => "Eksik Türkçe fontlar yamalanıyor...",
         "Done" => "Tamamlandı",
         _ => string.IsNullOrWhiteSpace(phase) ? "İşleniyor..." : phase
     };

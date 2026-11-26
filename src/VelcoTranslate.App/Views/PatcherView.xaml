@@ -185,6 +185,13 @@
                                        TextWrapping="Wrap"
                                        Margin="0,4,0,0"/>
                             <TextBlock x:Name="TxtDetectedFiles" FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,4,0,0" Visibility="Collapsed"/>
+                            <TextBlock x:Name="TxtFontStatus"
+                                       FontSize="11"
+                                       FontWeight="SemiBold"
+                                       Foreground="#00E676"
+                                       TextWrapping="Wrap"
+                                       Margin="0,6,0,0"
+                                       Visibility="Collapsed"/>
                         </StackPanel>
                     </Border>
 
@@ -246,7 +253,14 @@
                                        FontSize="12"
                                        Foreground="#ECEFF4"
                                        TextWrapping="Wrap"
-                                       Margin="0,4,0,10"/>
+                                       Margin="0,4,0,8"/>
+                            <CheckBox x:Name="ChkUnityFallbackFont"
+                                      Content="🔤 Türkçe Yedek Font (Segoe UI + UI Genişletme)"
+                                      IsChecked="True"
+                                      Foreground="#ECEFF4"
+                                      FontSize="12"
+                                      Margin="0,0,0,10"
+                                      ToolTip="XUnity kurulumunda Türkçe karakterler için Segoe UI yedek fontu ve UI taşma önlemeyi etkinleştirir"/>
                             <WrapPanel Orientation="Horizontal">
                                 <Button x:Name="BtnInstallUnityMod"
                                         Content="⚙️ BepInEx + XUnity Kur (Türkçe)"
@@ -310,7 +324,15 @@
                                   IsChecked="False"
                                   Foreground="#ECEFF4"
                                   FontSize="13"
+                                  Margin="0,0,0,8"
                                   ToolTip="Türkçe karakter desteklemeyen eski oyun fontları için ASCII dönüşümü uygular"/>
+                        <CheckBox x:Name="ChkPatchMissingFonts"
+                                  Content="🔤 Eksik Türkçe Fontları Düzelt (Yedekli)"
+                                  IsChecked="False"
+                                  IsEnabled="False"
+                                  Foreground="#ECEFF4"
+                                  FontSize="13"
+                                  ToolTip="Türkçe karakter eksikliği tespit edilen TTF/OTF oyun fontlarını orijinallerini yedekleyerek uyumlu sistem fontuyla değiştirir"/>
                     </StackPanel>
                 </Grid>
             </Border>

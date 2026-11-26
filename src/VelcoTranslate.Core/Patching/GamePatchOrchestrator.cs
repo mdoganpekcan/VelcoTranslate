@@ -1,4 +1,5 @@
 ﻿using VelcoTranslate.Core.Diagnostics;
+using VelcoTranslate.Core.Patching.Fonts;
 using VelcoTranslate.Core.Patching.Handlers;
 using VelcoTranslate.Core.Patching.Models;
 using VelcoTranslate.Core.Patching.Unity;
@@ -11,7 +12,8 @@ public sealed record GameAnalysisResult(
     AntiCheatScanResult AntiCheat,
     GameDetectionResult Detection,
     bool HasActiveBackup,
-    UnityGameInfo? UnityInfo = null);
+    UnityGameInfo? UnityInfo = null,
+    GameFontAnalysis? FontAnalysis = null);
 
 public sealed record PatchRunResult(
     bool Success,
@@ -20,7 +22,8 @@ public sealed record PatchRunResult(
     int CachedCount,
     int FallbackCount,
     int InjectedCount,
-    bool BlockedByAntiCheat);
+    bool BlockedByAntiCheat,
+    int PatchedFontCount = 0);
 
 public sealed class GamePatchOrchestrator
 {
@@ -29,6 +32,8 @@ public sealed class GamePatchOrchestrator
     private readonly BackupManager _backupManager = new();
     private readonly BatchTranslationService _batchTranslationService = new();
     private readonly UnityGameInspector _unityInspector = new();
+    private readonly GameFontInspector _fontInspector = new();
+    private readonly GameFontPatcher _fontPatcher;
 
     public GamePatchOrchestrator(IEnumerable<IGamePatchHandler>? handlers = null)
     {
@@ -37,6 +42,7 @@ public sealed class GamePatchOrchestrator
             .Where(h => h is not null)
             .OrderByDescending(h => h.Priority)
             .ToList();
+        _fontPatcher = new GameFontPatcher(_backupManager);
     }
 
     public GameAnalysisResult AnalyzeGame(string gameDirectory)
@@ -45,11 +51,12 @@ public sealed class GamePatchOrchestrator
         (_, GameDetectionResult detection) = DetectBestHandler(gameDirectory);
         bool hasActiveBackup = _backupManager.HasActiveBackup(gameDirectory);
         UnityGameInfo unityInfo = _unityInspector.Inspect(gameDirectory);
+        GameFontAnalysis fontAnalysis = _fontInspector.Inspect(gameDirectory, detection.EngineName);
 
         string sampleFiles = string.Join(", ", detection.TargetFiles.Take(20));
-        Log.Info("PATCHER", $"[TRACE][PATCHER] AnalyzeGame dir='{gameDirectory}' antiCheat={antiCheat.IsDetected}({antiCheat.MatchedSignature}) detected={detection.IsDetected} engine='{detection.EngineName}' entries={detection.EstimatedEntries} filesCount={detection.TargetFiles.Count} hasBackup={hasActiveBackup} unity={unityInfo.IsUnityGame}({unityInfo.Backend}/{unityInfo.Architecture}) files=[{sampleFiles}]");
+        Log.Info("PATCHER", $"[TRACE][PATCHER] AnalyzeGame dir='{gameDirectory}' antiCheat={antiCheat.IsDetected}({antiCheat.MatchedSignature}) detected={detection.IsDetected} engine='{detection.EngineName}' entries={detection.EstimatedEntries} filesCount={detection.TargetFiles.Count} hasBackup={hasActiveBackup} unity={unityInfo.IsUnityGame}({unityInfo.Backend}/{unityInfo.Architecture}) fontMode={fontAnalysis.RecommendedMode} missingFonts={fontAnalysis.MissingTurkishFontCount} bitmapFonts={fontAnalysis.BitmapFontCount} files=[{sampleFiles}]");
 
-        return new GameAnalysisResult(antiCheat, detection, hasActiveBackup, unityInfo);
+        return new GameAnalysisResult(antiCheat, detection, hasActiveBackup, unityInfo, fontAnalysis);
     }
 
     public async Task<PatchRunResult> ApplyPatchAsync(
@@ -208,13 +215,38 @@ public sealed class GamePatchOrchestrator
 
             int injectedCount = handler.Inject(gameDirectory, summary.TranslationsByKey, explicitFiles);
 
+            // 7. Optionally patch missing Turkish vector fonts with automatic backup.
+            int patchedFontCount = 0;
+            if (options.PatchMissingTurkishFonts && !antiCheat.IsDetected)
+            {
+                GameFontAnalysis fontAnalysis = _fontInspector.Inspect(gameDirectory, handler.EngineName);
+                if (fontAnalysis.MissingTurkishFontCount > 0)
+                {
+                    progress?.Report(new PatchProgress(
+                        summary.TotalEntries,
+                        summary.TotalEntries,
+                        summary.CachedHits,
+                        summary.FallbackCount,
+                        "FontPatch",
+                        $"Patching {fontAnalysis.MissingTurkishFontCount} font(s) for Turkish support..."));
+
+                    FontPatchResult fontResult = _fontPatcher.PatchMissingTurkishFonts(gameDirectory, fontAnalysis.VectorFonts);
+                    patchedFontCount = fontResult.PatchedCount;
+                    Log.Info("PATCHER", $"[TRACE][PATCHER] PatchMissingTurkishFonts patched={fontResult.PatchedCount} skipped={fontResult.SkippedCount} msg='{fontResult.Message}'");
+                }
+            }
+
+            string doneMessage = patchedFontCount > 0
+                ? $"Patched {injectedCount} entries across {targetFiles.Count} file(s) and updated {patchedFontCount} font(s)."
+                : $"Patched {injectedCount} entries across {targetFiles.Count} file(s).";
+
             progress?.Report(new PatchProgress(
                 summary.TotalEntries,
                 summary.TotalEntries,
                 summary.CachedHits,
                 summary.FallbackCount,
                 "Done",
-                $"Patched {injectedCount} entries across {targetFiles.Count} file(s)."));
+                doneMessage));
 
             return new PatchRunResult(
                 Success: true,
@@ -223,7 +255,8 @@ public sealed class GamePatchOrchestrator
                 CachedCount: summary.CachedHits,
                 FallbackCount: summary.FallbackCount,
                 InjectedCount: injectedCount,
-                BlockedByAntiCheat: false);
+                BlockedByAntiCheat: false,
+                PatchedFontCount: patchedFontCount);
         }, ct).ConfigureAwait(false);
     }
 

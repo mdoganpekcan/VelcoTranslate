@@ -4,6 +4,7 @@ using System.IO.Compression;
 using System.Text;
 using VelcoTranslate.Core.Models;
 using VelcoTranslate.Core.Patching;
+using VelcoTranslate.Core.Patching.Fonts;
 using VelcoTranslate.Core.Patching.Models;
 using VelcoTranslate.Core.Patching.Unity;
 using VelcoTranslate.Core.Translation;
@@ -333,5 +334,104 @@ public class GamePatchOrchestratorTests : IDisposable
         bytes[0x43] = 0;
         BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(0x44, 2), machine);
         File.WriteAllBytes(path, bytes);
+    }
+
+    [Fact]
+    public void AnalyzeGame_PopulatesFontAnalysisAsBitmapLegacyAsciiRecommended_ForSyntheticFrozenbyteFolder()
+    {
+        string fbzPath = Path.Combine(_tempDir, "data1.fbz");
+        using (var zip = ZipFile.Open(fbzPath, ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("data/locale/en/subtitles.txt");
+            using var writer = new StreamWriter(entry.Open(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            writer.Write("SUB_1 = \"Hello\"");
+        }
+
+        var orch = new GamePatchOrchestrator();
+        GameAnalysisResult analysis = orch.AnalyzeGame(_tempDir);
+
+        Assert.NotNull(analysis.FontAnalysis);
+        Assert.Equal(FontCompatibilityMode.BitmapLegacyAsciiRecommended, analysis.FontAnalysis!.RecommendedMode);
+    }
+
+    [Fact]
+    public void AnalyzeGame_PopulatesFontAnalysisAsVectorMissingTurkish_ForAsciiOnlyTrueTypeFont()
+    {
+        string fontsDir = Path.Combine(_tempDir, "fonts");
+        Directory.CreateDirectory(fontsDir);
+        File.WriteAllBytes(Path.Combine(fontsDir, "ui.ttf"), BuildAsciiOnlyTrueTypeFont());
+
+        var orch = new GamePatchOrchestrator();
+        GameAnalysisResult analysis = orch.AnalyzeGame(_tempDir);
+
+        Assert.NotNull(analysis.FontAnalysis);
+        Assert.Equal(FontCompatibilityMode.VectorMissingTurkish, analysis.FontAnalysis!.RecommendedMode);
+        Assert.Equal(1, analysis.FontAnalysis.MissingTurkishFontCount);
+    }
+
+    private static byte[] BuildAsciiOnlyTrueTypeFont()
+    {
+        var segments = new List<(ushort Start, ushort End, short Delta)>
+        {
+            (0x0020, 0x007E, 0),
+            (0xFFFF, 0xFFFF, 1)
+        };
+
+        int segCount = segments.Count;
+        ushort segCountX2 = (ushort)(segCount * 2);
+        int subtableLength = 16 + segCount * 8;
+        byte[] cmapTable = new byte[4 + 8 + subtableLength];
+        Span<byte> cmap = cmapTable;
+        BinaryPrimitives.WriteUInt16BigEndian(cmap.Slice(0, 2), 0);
+        BinaryPrimitives.WriteUInt16BigEndian(cmap.Slice(2, 2), 1);
+        BinaryPrimitives.WriteUInt16BigEndian(cmap.Slice(4, 2), 3);
+        BinaryPrimitives.WriteUInt16BigEndian(cmap.Slice(6, 2), 1);
+        BinaryPrimitives.WriteUInt32BigEndian(cmap.Slice(8, 4), 12);
+
+        Span<byte> sub = cmap.Slice(12);
+        BinaryPrimitives.WriteUInt16BigEndian(sub.Slice(0, 2), 4);
+        BinaryPrimitives.WriteUInt16BigEndian(sub.Slice(2, 2), (ushort)subtableLength);
+        BinaryPrimitives.WriteUInt16BigEndian(sub.Slice(6, 2), segCountX2);
+
+        int endCodeBase = 14;
+        int startCodeBase = 16 + 2 * segCount;
+        int idDeltaBase = 16 + 4 * segCount;
+        int idRangeOffsetBase = 16 + 6 * segCount;
+        for (int i = 0; i < segCount; i++)
+        {
+            var (start, end, delta) = segments[i];
+            BinaryPrimitives.WriteUInt16BigEndian(sub.Slice(endCodeBase + i * 2, 2), end);
+            BinaryPrimitives.WriteUInt16BigEndian(sub.Slice(startCodeBase + i * 2, 2), start);
+            BinaryPrimitives.WriteUInt16BigEndian(sub.Slice(idDeltaBase + i * 2, 2), unchecked((ushort)delta));
+            BinaryPrimitives.WriteUInt16BigEndian(sub.Slice(idRangeOffsetBase + i * 2, 2), 0);
+        }
+
+        byte[] headTable = new byte[54];
+        const int headerSize = 12;
+        const int tableRecordSize = 16;
+        const int numTables = 2;
+        int cmapOffset = headerSize + numTables * tableRecordSize;
+        int cmapPaddedLength = (cmapTable.Length + 3) & ~3;
+        int headOffset = cmapOffset + cmapPaddedLength;
+        int headPaddedLength = (headTable.Length + 3) & ~3;
+
+        byte[] sfnt = new byte[headOffset + headPaddedLength];
+        Span<byte> span = sfnt;
+        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(0, 4), 0x00010000);
+        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(4, 2), numTables);
+        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(6, 2), 32);
+        BinaryPrimitives.WriteUInt16BigEndian(span.Slice(8, 2), 1);
+
+        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(12, 4), 0x636D6170); // cmap
+        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(20, 4), (uint)cmapOffset);
+        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(24, 4), (uint)cmapTable.Length);
+
+        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(28, 4), 0x68656164); // head
+        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(36, 4), (uint)headOffset);
+        BinaryPrimitives.WriteUInt32BigEndian(span.Slice(40, 4), (uint)headTable.Length);
+
+        cmapTable.CopyTo(span.Slice(cmapOffset, cmapTable.Length));
+        headTable.CopyTo(span.Slice(headOffset, headTable.Length));
+        return sfnt;
     }
 }
