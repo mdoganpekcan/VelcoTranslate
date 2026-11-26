@@ -2,7 +2,18 @@ import argparse
 import json
 import os
 import sys
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+if os.name == "nt":
+    _site_packages = os.path.join(os.path.dirname(sys.executable), "Lib", "site-packages")
+    for _rel in (("nvidia", "cublas", "bin"), ("nvidia", "cuda_runtime", "bin")):
+        _dll_dir = os.path.join(_site_packages, *_rel)
+        if os.path.isdir(_dll_dir):
+            try:
+                os.add_dll_directory(_dll_dir)
+            except OSError:
+                pass
 
 import ctranslate2
 import sentencepiece as spm
@@ -46,6 +57,8 @@ class EngineState:
         self.model_name = os.path.basename(os.path.normpath(model_dir))
         self.device = resolved_device
         self.compute_type = compute_type
+        self.intra_threads = intra_threads
+        self._fallback_lock = threading.Lock()
 
         sp_path = os.path.join(model_dir, "sentencepiece.bpe.model")
         if not os.path.isfile(sp_path):
@@ -56,15 +69,39 @@ class EngineState:
         self.sp = spm.SentencePieceProcessor()
         self.sp.Load(sp_path)
 
-        kwargs = {"device": resolved_device, "compute_type": compute_type}
-        if resolved_device == "cpu" and intra_threads > 0:
-            kwargs["intra_threads"] = intra_threads
+        self.translator = self._build_translator(resolved_device)
+        if device == "auto" and resolved_device == "cuda":
+            try:
+                self._run_batch_internal(["Hello"], "en", "tr")
+            except RuntimeError as ex:
+                print(f"CUDA warmup failed ({ex}); falling back to CPU INT8.", file=sys.stderr)
+                self.device = "cpu"
+                self.translator = self._build_translator("cpu")
 
-        self.translator = ctranslate2.Translator(model_dir, **kwargs)
+    def _build_translator(self, target_device: str):
+        kwargs = {"device": target_device, "compute_type": self.compute_type}
+        if target_device == "cpu" and self.intra_threads > 0:
+            kwargs["intra_threads"] = self.intra_threads
+        return ctranslate2.Translator(self.model_dir, **kwargs)
 
     def translate_batch(self, texts: list[str], src: str, tgt: str) -> list[str]:
         if not texts:
             return []
+
+        try:
+            return self._run_batch_internal(texts, src, tgt)
+        except RuntimeError as ex:
+            msg = str(ex).lower()
+            if self.device == "cuda" and ("cublas" in msg or "cuda" in msg):
+                with self._fallback_lock:
+                    if self.device == "cuda":
+                        print(f"CUDA runtime failed ({ex}); switching to CPU INT8.", file=sys.stderr)
+                        self.device = "cpu"
+                        self.translator = self._build_translator("cpu")
+                return self._run_batch_internal(texts, src, tgt)
+            raise
+
+    def _run_batch_internal(self, texts: list[str], src: str, tgt: str) -> list[str]:
 
         if self.model_type == "nllb":
             src_code = to_flores(src)

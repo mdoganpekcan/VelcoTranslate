@@ -122,10 +122,17 @@ public class LocalSidecarTranslationProvider : IBatchTranslationProvider
             };
 
             using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-
             string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             sw.Stop();
+
+            if (!response.IsSuccessStatusCode)
+            {
+                string detail = TryExtractServerError(json);
+                string message = string.IsNullOrWhiteSpace(detail)
+                    ? $"Sidecar error (HTTP {(int)response.StatusCode})"
+                    : $"Sidecar error (HTTP {(int)response.StatusCode}): {detail}";
+                return TranslationResult.Failed(text, Name, message, sw.ElapsedMilliseconds);
+            }
 
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.TryGetProperty("translation", out var transElem))
@@ -186,10 +193,17 @@ public class LocalSidecarTranslationProvider : IBatchTranslationProvider
             };
 
             using var response = await _httpClient.SendAsync(request, ct).ConfigureAwait(false);
-            response.EnsureSuccessStatusCode();
-
             string json = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
             sw.Stop();
+
+            if (!response.IsSuccessStatusCode)
+            {
+                string detail = TryExtractServerError(json);
+                string message = string.IsNullOrWhiteSpace(detail)
+                    ? $"Sidecar error (HTTP {(int)response.StatusCode})"
+                    : $"Sidecar error (HTTP {(int)response.StatusCode}): {detail}";
+                return texts.Select(t => TranslationResult.Failed(t, Name, message, sw.ElapsedMilliseconds)).ToList();
+            }
 
             using var doc = JsonDocument.Parse(json);
             if (!doc.RootElement.TryGetProperty("translations", out var arrayElem) ||
@@ -240,5 +254,28 @@ public class LocalSidecarTranslationProvider : IBatchTranslationProvider
             Query = string.Empty
         };
         return builder.Uri;
+    }
+
+    private static string TryExtractServerError(string body)
+    {
+        if (string.IsNullOrWhiteSpace(body))
+        {
+            return string.Empty;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.TryGetProperty("error", out var errElem))
+            {
+                return errElem.GetString() ?? string.Empty;
+            }
+        }
+        catch (JsonException)
+        {
+            // Non-JSON error body; fall back to trimmed raw text.
+        }
+
+        return body.Length > 200 ? body[..200] + "..." : body;
     }
 }

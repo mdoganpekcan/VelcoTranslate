@@ -70,6 +70,28 @@ public class LocalSidecarBatchTests : IDisposable
     }
 
     [Fact]
+    public async Task LocalSidecarTranslationProvider_TranslateBatchAsync_SurfacesHttp500ErrorJson()
+    {
+        var handler = new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError)
+        {
+            Content = new StringContent(
+                """{"error":"Library cublas64_12.dll is not found"}""",
+                Encoding.UTF8,
+                "application/json")
+        }));
+
+        using var httpClient = new HttpClient(handler);
+        var provider = new LocalSidecarTranslationProvider(httpClient);
+
+        IReadOnlyList<TranslationResult> results = await provider.TranslateBatchAsync(new[] { "Hello" }, "en", "tr");
+
+        Assert.Single(results);
+        Assert.False(results[0].IsSuccess);
+        Assert.Contains("HTTP 500", results[0].ErrorMessage);
+        Assert.Contains("cublas64_12.dll", results[0].ErrorMessage);
+    }
+
+    [Fact]
     public async Task LocalSidecarTranslationProvider_CheckHealthAsync_ParsesDeviceAndModel_AndHandlesOffline()
     {
         var okHandler = new StubHttpHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
