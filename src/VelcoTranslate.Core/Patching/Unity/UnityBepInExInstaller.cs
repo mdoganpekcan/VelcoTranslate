@@ -67,7 +67,9 @@ public sealed class UnityBepInExInstaller
         string targetLang = "tr",
         string sourceLang = "en",
         IProgress<string>? status = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool enableTurkishFallbackFont = true,
+        string fallbackOsFontName = "Segoe UI")
     {
         ct.ThrowIfCancellationRequested();
 
@@ -196,6 +198,8 @@ public sealed class UnityBepInExInstaller
                 fullGameDir,
                 normalizedTargetLang,
                 normalizedSourceLang,
+                enableTurkishFallbackFont,
+                fallbackOsFontName,
                 newlyInstalledFiles,
                 newlyInstalledSet);
 
@@ -470,6 +474,8 @@ public sealed class UnityBepInExInstaller
         string fullGameDir,
         string targetLang,
         string sourceLang,
+        bool enableTurkishFallbackFont,
+        string fallbackOsFontName,
         List<string> newlyInstalledFiles,
         HashSet<string> newlyInstalledSet)
     {
@@ -499,12 +505,31 @@ public sealed class UnityBepInExInstaller
         // Delegate [General] Language / FromLanguage setup to UnityAutoTranslatorHandler.
         UnityAutoTranslatorHandler.ConfigureAutoTranslatorIni(fullGameDir, targetLang, sourceLang);
 
-        // Ensure [Service] and [TextFrameworks] sections are configured while preserving other keys/sections.
+        // Ensure [Service], [TextFrameworks], and optional [Behaviour] sections are configured while preserving other keys/sections.
         DetectedFileText detected = EncodingHelper.ReadWithEncoding(iniPath);
         List<string> lines = PatchFileSystem.SplitLines(detected.Content).ToList();
 
         UpsertIniSection(lines, "Service", ServiceIniEntries);
         UpsertIniSection(lines, "TextFrameworks", TextFrameworkIniEntries);
+
+        if (enableTurkishFallbackFont &&
+            targetLang.Equals("tr", StringComparison.OrdinalIgnoreCase) &&
+            !string.IsNullOrWhiteSpace(fallbackOsFontName))
+        {
+            var behaviourEntries = new List<(string Key, string Value)>(3)
+            {
+                ("OverrideFont", fallbackOsFontName.Trim()),
+                ("ForceUIResizing", "True")
+            };
+
+            string? relativeBundlePath = FindTextMeshProFallbackFontRelativePath(fullGameDir);
+            if (!string.IsNullOrEmpty(relativeBundlePath))
+            {
+                behaviourEntries.Add(("FallbackFontTextMeshPro", relativeBundlePath));
+            }
+
+            UpsertIniSection(lines, "Behaviour", behaviourEntries);
+        }
 
         string updatedContent = string.Join(detected.NewLine, lines);
         byte[] encoded = EncodingHelper.EncodeBytes(updatedContent, detected.Encoding);
@@ -520,6 +545,30 @@ public sealed class UnityBepInExInstaller
 
             PatchFileSystem.WriteBytesAtomically(translationPath, Array.Empty<byte>());
         }
+    }
+
+    private static string? FindTextMeshProFallbackFontRelativePath(string fullGameDir)
+    {
+        string fontsDir = Path.Combine(fullGameDir, "BepInEx", "Fonts");
+        if (!Directory.Exists(fontsDir))
+        {
+            return null;
+        }
+
+        foreach (string bundlePath in Directory.EnumerateFiles(fontsDir).OrderBy(static p => p, StringComparer.Ordinal))
+        {
+            string ext = Path.GetExtension(bundlePath);
+            if (ext.Equals(".txt", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".md", StringComparison.OrdinalIgnoreCase) ||
+                ext.Equals(".json", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            return PatchFileSystem.NormalizeRelativePath(Path.GetRelativePath(fullGameDir, bundlePath));
+        }
+
+        return null;
     }
 
     private static void UpsertIniSection(

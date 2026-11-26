@@ -854,4 +854,100 @@ public sealed class UnityBepInExInstallerTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_gameDir, "UnityPlayer.dll")));
         Assert.True(Directory.Exists(Path.Combine(_gameDir, "Game_Data", "il2cpp_data")));
     }
+
+    [Fact]
+    public async Task InstallAsync_WithDefaultTurkishFallbackFont_WritesBehaviourOverrideFontAndForceUIResizing()
+    {
+        SetupMonoX64UnityGame(_gameDir);
+
+        byte[] bepInExZip = CreateZipBytes(
+            ("winhttp.dll", "winhttp-stub"),
+            ("doorstop_config.ini", "[General]\nenabled=true"),
+            ("BepInEx/core/BepInEx.dll", "bepinex-core"));
+        byte[] xUnityZip = CreateZipBytes(
+            ("BepInEx/plugins/XUnity.AutoTranslator/XUnity.AutoTranslator.Plugin.Core.dll", "xunity-core"));
+
+        var handler = CreateStandardHandler(bepInExZip, xUnityZip);
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _cacheDir);
+        var installer = new UnityBepInExInstaller(downloader);
+
+        UnityInstallResult result = await installer.InstallAsync(_gameDir, targetLang: "tr", sourceLang: "en");
+
+        Assert.True(result.Success, result.Message);
+
+        string iniPath = Path.Combine(_gameDir, "BepInEx", "config", "AutoTranslatorConfig.ini");
+        string iniContent = File.ReadAllText(iniPath, Encoding.UTF8);
+        Assert.Contains("[Behaviour]", iniContent, StringComparison.Ordinal);
+        Assert.Contains("OverrideFont=Segoe UI", iniContent, StringComparison.Ordinal);
+        Assert.Contains("ForceUIResizing=True", iniContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("FallbackFontTextMeshPro=", iniContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task InstallAsync_WithTurkishFallbackFontDisabled_OmitsOverrideFont()
+    {
+        SetupMonoX64UnityGame(_gameDir);
+
+        byte[] bepInExZip = CreateZipBytes(
+            ("winhttp.dll", "winhttp-stub"),
+            ("doorstop_config.ini", "[General]\nenabled=true"),
+            ("BepInEx/core/BepInEx.dll", "bepinex-core"));
+        byte[] xUnityZip = CreateZipBytes(
+            ("BepInEx/plugins/XUnity.AutoTranslator/XUnity.AutoTranslator.Plugin.Core.dll", "xunity-core"));
+
+        var handler = CreateStandardHandler(bepInExZip, xUnityZip);
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _cacheDir);
+        var installer = new UnityBepInExInstaller(downloader);
+
+        UnityInstallResult result = await installer.InstallAsync(
+            _gameDir,
+            targetLang: "tr",
+            sourceLang: "en",
+            enableTurkishFallbackFont: false);
+
+        Assert.True(result.Success, result.Message);
+
+        string iniPath = Path.Combine(_gameDir, "BepInEx", "config", "AutoTranslatorConfig.ini");
+        string iniContent = File.ReadAllText(iniPath, Encoding.UTF8);
+        Assert.DoesNotContain("OverrideFont=", iniContent, StringComparison.Ordinal);
+        Assert.DoesNotContain("ForceUIResizing=", iniContent, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task InstallAsync_WithTmpFallbackFontBundleInBepInExFonts_WritesFallbackFontTextMeshPro()
+    {
+        SetupMonoX64UnityGame(_gameDir);
+
+        string fontsDir = Path.Combine(_gameDir, "BepInEx", "Fonts");
+        Directory.CreateDirectory(fontsDir);
+        File.WriteAllText(Path.Combine(fontsDir, "00_readme.txt"), "ignore me");
+        File.WriteAllText(Path.Combine(fontsDir, "01_notes.md"), "ignore me");
+        File.WriteAllText(Path.Combine(fontsDir, "02_meta.json"), "{}");
+        File.WriteAllBytes(Path.Combine(fontsDir, "velco_tr_tmp"), new byte[] { 1, 2, 3, 4 });
+
+        byte[] bepInExZip = CreateZipBytes(
+            ("winhttp.dll", "winhttp-stub"),
+            ("doorstop_config.ini", "[General]\nenabled=true"),
+            ("BepInEx/core/BepInEx.dll", "bepinex-core"));
+        byte[] xUnityZip = CreateZipBytes(
+            ("BepInEx/plugins/XUnity.AutoTranslator/XUnity.AutoTranslator.Plugin.Core.dll", "xunity-core"));
+
+        var handler = CreateStandardHandler(bepInExZip, xUnityZip);
+        using var httpClient = new HttpClient(handler);
+        var downloader = new UnityModPackageDownloader(httpClient, _cacheDir);
+        var installer = new UnityBepInExInstaller(downloader);
+
+        UnityInstallResult result = await installer.InstallAsync(_gameDir, targetLang: "tr", sourceLang: "en");
+
+        Assert.True(result.Success, result.Message);
+
+        string iniPath = Path.Combine(_gameDir, "BepInEx", "config", "AutoTranslatorConfig.ini");
+        string iniContent = File.ReadAllText(iniPath, Encoding.UTF8);
+        Assert.Contains("[Behaviour]", iniContent, StringComparison.Ordinal);
+        Assert.Contains("OverrideFont=Segoe UI", iniContent, StringComparison.Ordinal);
+        Assert.Contains("ForceUIResizing=True", iniContent, StringComparison.Ordinal);
+        Assert.Contains("FallbackFontTextMeshPro=BepInEx/Fonts/velco_tr_tmp", iniContent, StringComparison.Ordinal);
+    }
 }
