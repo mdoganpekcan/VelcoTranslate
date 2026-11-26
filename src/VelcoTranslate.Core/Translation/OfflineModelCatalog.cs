@@ -22,7 +22,7 @@ public static class OfflineModelCatalog
         Files:
         [
             new OfflineModelFile("model.bin", NllbBaseUrl + "model.bin"),
-            new OfflineModelFile("shared_vocabulary.json", NllbBaseUrl + "shared_vocabulary.json"),
+            new OfflineModelFile("shared_vocabulary.txt", NllbBaseUrl + "shared_vocabulary.txt"),
             new OfflineModelFile("sentencepiece.bpe.model", NllbBaseUrl + "sentencepiece.bpe.model"),
             new OfflineModelFile("config.json", NllbBaseUrl + "config.json")
         ],

@@ -169,6 +169,7 @@ public class LocalSidecarBatchTests : IDisposable
         Assert.Equal("nllb-200-distilled-600m-int8", model.Id);
         Assert.Equal("nllb", model.ModelType);
         Assert.Contains(model.Files, f => f.FileName == "model.bin");
+        Assert.Contains(model.Files, f => f.FileName == "shared_vocabulary.txt");
         Assert.Contains(model.Files, f => f.FileName == "sentencepiece.bpe.model");
         Assert.All(model.Files, f => Assert.StartsWith("https://", f.DownloadUrl, StringComparison.OrdinalIgnoreCase));
     }

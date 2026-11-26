@@ -1070,6 +1070,14 @@ public partial class PatcherView : UserControl
         ChkTurkishPostEdit.IsEnabled = !_isBusy;
         ChkAsciiFallback.IsEnabled = !_isBusy;
         ChkPatchMissingFonts.IsEnabled = !_isBusy && !_isAnalyzing && canPatchMissingFonts;
+        ChkPatchMissingFonts.Content = _lastAnalysis?.FontAnalysis?.RecommendedMode switch
+        {
+            FontCompatibilityMode.VectorMissingTurkish =>
+                $"🔤 Eksik Türkçe Fontları Düzelt ({_lastAnalysis.FontAnalysis.MissingTurkishFontCount} font — Yedekli)",
+            FontCompatibilityMode.VectorTurkishReady =>
+                "🔤 Eksik Türkçe Fontları Düzelt (Fontlar zaten Türkçe uyumlu)",
+            _ => "🔤 Eksik Türkçe Fontları Düzelt (Bu oyunda açık TTF/OTF font yok)"
+        };
         ChkUnityFallbackFont.IsEnabled = !_isBusy;
 
         BtnApplyPatch.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && !blockedByAntiCheat && hasTargets;
