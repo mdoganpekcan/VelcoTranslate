@@ -19,6 +19,10 @@
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
       <Link>patches\%(RecursiveDir)%(FileName)%(Extension)</Link>
     </None>
+    <Content Include="..\..\tools\ctranslate2-sidecar\server.py">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+      <Link>tools\ctranslate2-sidecar\server.py</Link>
+    </Content>
   </ItemGroup>
 
 </Project>

@@ -292,6 +292,11 @@ public sealed partial class BatchTranslationService
     {
         var results = new string?[batch.Count];
 
+        if (provider is IBatchTranslationProvider batchProvider)
+        {
+            return await TranslateNativeBatchAsync(batch, batchProvider, options, ct).ConfigureAwait(false);
+        }
+
         if (batch.Count == 1)
         {
             (TranslationResult singleResult, FailureKind singleFailure) = await TranslateWithRetryAsync(provider, batch[0].ProtectedText, options, ct)
@@ -351,6 +356,90 @@ public sealed partial class BatchTranslationService
         // Fall back to per-item translation when indexed markers are missing/corrupted
         // or when a batch request fails for non-rate-limit, non-fatal reasons (e.g. payload too large / HTTP 400).
         return await TranslateIndividuallyAsync(batch, provider, options, ct).ConfigureAwait(false);
+    }
+
+    private async Task<(string?[] Results, string? FatalError)> TranslateNativeBatchAsync(
+        IReadOnlyList<PreparedItem> batch,
+        IBatchTranslationProvider provider,
+        PatchOptions options,
+        CancellationToken ct)
+    {
+        var results = new string?[batch.Count];
+        IReadOnlyList<string> payloadTexts = batch.Select(item => item.ProtectedText).ToList();
+        string? lastError = null;
+        FailureKind lastFailureKind = FailureKind.NonTransient;
+
+        for (int attempt = 0; attempt <= RetryDelaysMs.Length; attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+
+            try
+            {
+                IReadOnlyList<TranslationResult> batchResults = await provider
+                    .TranslateBatchAsync(payloadTexts, options.SourceLanguage, options.TargetLanguage, ct)
+                    .ConfigureAwait(false);
+
+                if (batchResults.Count == batch.Count)
+                {
+                    bool anySuccess = false;
+                    string? firstError = null;
+                    for (int i = 0; i < batchResults.Count; i++)
+                    {
+                        TranslationResult res = batchResults[i];
+                        if (res.IsSuccess && !string.IsNullOrWhiteSpace(res.TranslatedText))
+                        {
+                            results[i] = res.TranslatedText;
+                            anySuccess = true;
+                        }
+                        else
+                        {
+                            firstError ??= res.ErrorMessage;
+                        }
+                    }
+
+                    if (anySuccess)
+                    {
+                        return (results, null);
+                    }
+
+                    lastError = firstError ?? "Batch translation failed.";
+                    lastFailureKind = ClassifyFailure(provider, lastError, exception: null);
+                }
+                else
+                {
+                    lastError = $"Batch response count mismatch ({batchResults.Count} != {batch.Count}).";
+                    lastFailureKind = FailureKind.NonTransient;
+                }
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                lastError = ex.Message;
+                lastFailureKind = ClassifyFailure(provider, ex.Message, ex);
+            }
+
+            if (lastFailureKind == FailureKind.Fatal)
+            {
+                return (results, lastError ?? "Provider authentication or configuration error.");
+            }
+
+            if (lastFailureKind != FailureKind.Transient || attempt == RetryDelaysMs.Length)
+            {
+                break;
+            }
+
+            await _delayAsync(TimeSpan.FromMilliseconds(RetryDelaysMs[attempt]), ct).ConfigureAwait(false);
+        }
+
+        if (lastError is not null && lastError.Contains("Sidecar offline", StringComparison.OrdinalIgnoreCase))
+        {
+            return (results, lastError);
+        }
+
+        return (results, null);
     }
 
     private async Task<(string?[] Results, string? FatalError)> TranslateIndividuallyAsync(

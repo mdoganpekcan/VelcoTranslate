@@ -21,6 +21,7 @@ public partial class PatcherView : UserControl
 
     private readonly GamePatchOrchestrator _orchestrator = new();
     private readonly UnityBepInExInstaller _unityInstaller = new();
+    private readonly CTranslate2SidecarManager _sidecarManager = new();
     private TranslationManager? _translationManager;
 
     private string? _selectedGameDirectory;
@@ -48,6 +49,10 @@ public partial class PatcherView : UserControl
         CmbProvider.ItemsSource = _translationManager.AvailableProviders;
         CmbProvider.SelectedItem = _translationManager.PrimaryProvider
             ?? _translationManager.AvailableProviders.FirstOrDefault();
+
+        CmbOfflineModel.ItemsSource = OfflineModelCatalog.All;
+        CmbOfflineModel.SelectedItem = OfflineModelCatalog.DefaultModel;
+        RefreshOfflineEngineUi();
 
         UpdateActionButtonsState();
     }
@@ -441,11 +446,76 @@ public partial class PatcherView : UserControl
             ? _manualRelativeFiles.ToArray()
             : null;
 
+        bool autoStartedSidecar = false;
+        OfflineModelSpec? offlineModel = CmbOfflineModel.SelectedItem as OfflineModelSpec ?? OfflineModelCatalog.DefaultModel;
+
+        if (provider is LocalSidecarTranslationProvider sidecarProvider)
+        {
+            SidecarEngineStatus sidecarStatus = _sidecarManager.GetStatus(offlineModel);
+            if (!sidecarStatus.IsRuntimeInstalled || !sidecarStatus.IsModelInstalled)
+            {
+                AppendLog("⚠️ Çevrimdışı CTranslate2 motoru henüz kurulu değil. Lütfen önce '⬇️ Çevrimdışı Motoru Kur' butonuna basın.");
+                return;
+            }
+
+            if (!sidecarStatus.IsRunning)
+            {
+                _isBusy = true;
+                _patchCts = new CancellationTokenSource();
+                UpdateActionButtonsState();
+                ResetProgressUi("Çevrimdışı motor başlatılıyor...");
+
+                var startupProgress = new Progress<string>(msg =>
+                {
+                    if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                    {
+                        AppendLog(msg);
+                    }
+                });
+
+                try
+                {
+                    (bool started, string startMsg) = await _sidecarManager.StartAsync(
+                        offlineModel,
+                        sidecarProvider,
+                        port: 5000,
+                        status: startupProgress,
+                        ct: _patchCts.Token);
+
+                    if (!started)
+                    {
+                        AppendLog($"❌ Çevrimdışı motor başlatılamadı: {startMsg}");
+                        return;
+                    }
+
+                    autoStartedSidecar = true;
+                }
+                catch (OperationCanceledException)
+                {
+                    AppendLog("⏹ Çevrimdışı motor başlatma işlemi iptal edildi.");
+                    return;
+                }
+                finally
+                {
+                    if (!autoStartedSidecar)
+                    {
+                        CancellationTokenSource? startCts = _patchCts;
+                        _patchCts = null;
+                        startCts?.Dispose();
+                        _isBusy = false;
+                        UpdateActionButtonsState();
+                        RefreshOfflineEngineUi();
+                    }
+                }
+            }
+        }
+
         _isBusy = true;
-        _patchCts = new CancellationTokenSource();
+        _patchCts ??= new CancellationTokenSource();
         int runId = ++_activePatchRunId;
         ResetProgressUi("Başlatılıyor...");
         UpdateActionButtonsState();
+        RefreshOfflineEngineUi();
 
         AppendLog($"🚀 Yama başlatıldı: {_selectedGameDirectory}");
         AppendLog($"🌐 Sağlayıcı: {provider.Name} | Türkçe Düzeltme: {(options.ApplyTurkishPostEdit ? "Açık" : "Kapalı")} | Eski Font: {(options.ApplyAsciiFallback ? "Açık" : "Kapalı")}");
@@ -517,7 +587,17 @@ public partial class PatcherView : UserControl
             cts?.Dispose();
 
             _isBusy = false;
+            if (autoStartedSidecar)
+            {
+                _sidecarManager.Stop();
+                if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished)
+                {
+                    AppendLog("🧹 Çevrimdışı motor durduruldu (RAM serbest bırakıldı).");
+                }
+            }
+
             UpdateActionButtonsState();
+            RefreshOfflineEngineUi();
 
             if (!Dispatcher.HasShutdownStarted && !Dispatcher.HasShutdownFinished &&
                 !string.IsNullOrWhiteSpace(_selectedGameDirectory) && Directory.Exists(_selectedGameDirectory))
@@ -647,6 +727,8 @@ public partial class PatcherView : UserControl
                 // Already disposed in finally block.
             }
         }
+
+        _sidecarManager.Stop();
     }
 
     private async Task AnalyzeSelectedDirectoryAsync(string directory, bool logSummary = true)
@@ -996,6 +1078,160 @@ public partial class PatcherView : UserControl
         BtnClearCache.IsEnabled = !_isBusy && hasDirectory;
         BtnInstallUnityMod.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && isUnityInstallSupported;
         BtnUninstallUnityMod.IsEnabled = !_isBusy && !_isAnalyzing && hasDirectory && isUnityAllowed && hasUnityManifest;
+
+        OfflineModelSpec? selectedModel = CmbOfflineModel?.SelectedItem as OfflineModelSpec ?? OfflineModelCatalog.DefaultModel;
+        SidecarEngineStatus offlineStatus = _sidecarManager.GetStatus(selectedModel);
+        if (CmbOfflineModel is not null)
+        {
+            CmbOfflineModel.IsEnabled = !_isBusy;
+        }
+        if (BtnInstallOfflineEngine is not null)
+        {
+            BtnInstallOfflineEngine.IsEnabled = !_isBusy;
+        }
+        if (BtnUninstallOfflineEngine is not null)
+        {
+            BtnUninstallOfflineEngine.IsEnabled = !_isBusy && (offlineStatus.IsRuntimeInstalled || offlineStatus.IsModelInstalled);
+        }
+    }
+
+    private void OnProviderSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        RefreshOfflineEngineUi();
+    }
+
+    private void OnOfflineModelSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        RefreshOfflineEngineUi();
+        UpdateActionButtonsState();
+    }
+
+    private void RefreshOfflineEngineUi()
+    {
+        if (OfflineEnginePanel is null || TxtOfflineEngineStatus is null || CmbProvider is null)
+        {
+            return;
+        }
+
+        if (CmbProvider.SelectedItem is not LocalSidecarTranslationProvider)
+        {
+            OfflineEnginePanel.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        OfflineEnginePanel.Visibility = Visibility.Visible;
+        OfflineModelSpec model = CmbOfflineModel?.SelectedItem as OfflineModelSpec ?? OfflineModelCatalog.DefaultModel;
+        SidecarEngineStatus status = _sidecarManager.GetStatus(model);
+        TxtOfflineEngineStatus.Text = status.Summary;
+        TxtOfflineEngineStatus.Foreground = status.IsRunning
+            ? FontReadyBrush
+            : (status.IsRuntimeInstalled && status.IsModelInstalled ? FontInfoBrush : FontWarningBrush);
+    }
+
+    private async void OnInstallOfflineEngineClicked(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        OfflineModelSpec model = CmbOfflineModel.SelectedItem as OfflineModelSpec ?? OfflineModelCatalog.DefaultModel;
+        _isBusy = true;
+        _patchCts = new CancellationTokenSource();
+        ResetProgressUi("Çevrimdışı motor kuruluyor...");
+        UpdateActionButtonsState();
+
+        AppendLog($"⬇️ Çevrimdışı motor kurulumu başlatıldı: {model.DisplayName} ({model.EstimatedSizeLabel})");
+        bool installFinished = false;
+        CancellationToken ct = _patchCts.Token;
+
+        var progress = new Progress<string>(msg =>
+        {
+            if (installFinished || ct.IsCancellationRequested || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            {
+                return;
+            }
+
+            AppendLog(msg);
+        });
+
+        try
+        {
+            (bool success, string message) = await Task.Run(
+                () => _sidecarManager.InstallAsync(model, progress, ct),
+                ct);
+
+            installFinished = true;
+            if (success)
+            {
+                PrgPatch.Value = 100;
+                TxtProgressPercent.Text = "%100";
+                TxtProgressPhase.Text = "Motor Kuruldu";
+                AppendLog($"✅ {message}");
+            }
+            else
+            {
+                TxtProgressPhase.Text = "Kurulum Hatası";
+                AppendLog($"❌ {message}");
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            installFinished = true;
+            TxtProgressPhase.Text = "İptal Edildi";
+            AppendLog("⏹ Çevrimdışı motor kurulumu iptal edildi.");
+        }
+        catch (Exception ex)
+        {
+            installFinished = true;
+            TxtProgressPhase.Text = "Kurulum Hatası";
+            AppendLog($"❌ Çevrimdışı motor kurulumunda hata: {ex.Message}");
+        }
+        finally
+        {
+            installFinished = true;
+            CancellationTokenSource? cts = _patchCts;
+            _patchCts = null;
+            cts?.Dispose();
+
+            _isBusy = false;
+            UpdateActionButtonsState();
+            RefreshOfflineEngineUi();
+        }
+    }
+
+    private async void OnUninstallOfflineEngineClicked(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy)
+        {
+            return;
+        }
+
+        OfflineModelSpec model = CmbOfflineModel.SelectedItem as OfflineModelSpec ?? OfflineModelCatalog.DefaultModel;
+        MessageBoxResult confirm = MessageBox.Show(
+            $"İndirilen çevrimdışı motor ve model dosyaları ({model.DisplayName}) silinecek. Devam etmek istiyor musunuz?",
+            "Çevrimdışı Motoru Kaldır",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        UpdateActionButtonsState();
+        try
+        {
+            (bool success, string message) = await Task.Run(() => _sidecarManager.Uninstall(model));
+            AppendLog(success ? $"✅ {message}" : $"❌ {message}");
+        }
+        finally
+        {
+            _isBusy = false;
+            UpdateActionButtonsState();
+            RefreshOfflineEngineUi();
+        }
     }
 
     private void AppendLog(string message)
