@@ -34,6 +34,19 @@ public partial class PatcherView : UserControl
     private int _activePatchRunId;
 
     public event Action? SwitchToLiveOverlayRequested;
+    public event Action<string, string, bool>? GameAnalyzed;
+
+    public async Task LoadGameDirectoryAsync(string directory)
+    {
+        if (_isBusy || string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
+        {
+            return;
+        }
+
+        _manualRelativeFiles.Clear();
+        UpdateManualFilesUi();
+        await AnalyzeSelectedDirectoryAsync(directory);
+    }
 
     public PatcherView()
     {
@@ -771,6 +784,11 @@ public partial class PatcherView : UserControl
             }
 
             ApplyAnalysisToUi(analysis);
+            if (!analysis.AntiCheat.IsDetected &&
+                (analysis.Detection.IsDetected || analysis.UnityInfo?.IsUnityGame == true))
+            {
+                GameAnalyzed?.Invoke(directory, analysis.Detection.EngineName, analysis.UnityInfo?.IsUnityGame == true);
+            }
 
             if (logSummary)
             {

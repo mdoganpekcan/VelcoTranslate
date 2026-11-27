@@ -1,6 +1,7 @@
 ﻿using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
@@ -15,6 +16,7 @@ using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Engine;
 using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
+using VelcoTranslate.Core.Patching;
 using VelcoTranslate.Core.Translation;
 using VelcoTranslate.Core.Vision;
 
@@ -30,6 +32,8 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _hotkeyPollTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private readonly DispatcherTimer _autoSwitchTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
     private readonly ProfileAutoSwitchTracker _autoSwitchTracker = new();
+    private readonly RecentGamesService _recentGamesService = new();
+    private bool _sidebarCollapsed;
     private GlobalHotkeyService? _hotkeyService;
     private SubtitleOverlayWindow? _overlay;
     private HwndSource? _hwndSource;
@@ -65,9 +69,157 @@ public partial class MainWindow : Window
         InitProfiles();
         PatcherViewControl.Initialize(_engine.TranslationManager);
         PatcherViewControl.SwitchToLiveOverlayRequested += () => MainTabControl.SelectedIndex = 0;
+        PatcherViewControl.GameAnalyzed += OnPatcherGameAnalyzed;
+        _engine.TranslationManager.GeminiProvider.QuotaUpdated += OnSidebarGeminiQuotaUpdated;
+        RefreshRecentGamesUi();
+        UpdateSidebarNavHighlight(MainTabControl.SelectedIndex);
+        UpdateSidebarGeminiStatus(_engine.TranslationManager.GeminiProvider.GetQuotaSnapshot());
         RefreshGameWindows();
         WireEngineEvents();
     }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        ApplyDarkTitleBar();
+    }
+
+    private void ApplyDarkTitleBar()
+    {
+        try
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            int useDark = 1;
+            _ = DwmSetWindowAttribute(hwnd, 20, ref useDark, sizeof(int));
+
+            // BGR for #101014 -> 0x00141010
+            int captionColor = 0x00141010;
+            _ = DwmSetWindowAttribute(hwnd, 35, ref captionColor, sizeof(int));
+        }
+        catch
+        {
+            // Older Windows builds ignore DWMWA_CAPTION_COLOR cleanly.
+        }
+    }
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+    private void OnToggleSidebarClicked(object sender, RoutedEventArgs e)
+    {
+        _sidebarCollapsed = !_sidebarCollapsed;
+        SidebarColumn.Width = new GridLength(_sidebarCollapsed ? 60 : 236);
+
+        Visibility labelVis = _sidebarCollapsed ? Visibility.Collapsed : Visibility.Visible;
+        TxtGroupLive.Visibility = labelVis;
+        TxtGroupPatcher.Visibility = labelVis;
+        TxtGroupTools.Visibility = labelVis;
+        TxtGroupRecent.Visibility = labelVis;
+        RecentGamesItemsControl.Visibility = labelVis;
+        if (TxtNoRecentGames.Visibility != Visibility.Collapsed || !_sidebarCollapsed)
+        {
+            RefreshRecentGamesUi();
+        }
+        TxtSidebarGeminiTitle.Visibility = labelVis;
+        TxtSidebarGeminiStatus.Text = _sidebarCollapsed
+            ? $"{_engine.TranslationManager.GeminiProvider.GetQuotaSnapshot().AvailableModelCount}/{_engine.TranslationManager.GeminiProvider.GetQuotaSnapshot().TotalPoolModels}"
+            : FormatSidebarQuotaText(_engine.TranslationManager.GeminiProvider.GetQuotaSnapshot());
+
+        Button[] navButtons = { NavBtn0, NavBtn1, NavBtn2, NavBtn3, NavBtn4, NavBtn5, NavBtn6, NavBtn7 };
+        foreach (Button btn in navButtons)
+        {
+            btn.HorizontalContentAlignment = _sidebarCollapsed ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+            btn.Padding = _sidebarCollapsed ? new Thickness(0, 8, 0, 8) : new Thickness(10, 8, 10, 8);
+            if (btn.Content is StackPanel sp)
+            {
+                foreach (UIElement child in sp.Children)
+                {
+                    if (child is TextBlock tb && Equals(tb.Tag, "SidebarLabel"))
+                    {
+                        tb.Visibility = labelVis;
+                    }
+                }
+            }
+        }
+    }
+
+    private void OnSidebarNavClicked(object sender, RoutedEventArgs e)
+    {
+        Button[] navButtons = { NavBtn0, NavBtn1, NavBtn2, NavBtn3, NavBtn4, NavBtn5, NavBtn6, NavBtn7 };
+        int index = Array.IndexOf(navButtons, sender);
+        if (index >= 0)
+        {
+            MainTabControl.SelectedIndex = index;
+        }
+    }
+
+    private void OnMainTabSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, MainTabControl))
+        {
+            return;
+        }
+
+        UpdateSidebarNavHighlight(MainTabControl.SelectedIndex);
+    }
+
+    private void UpdateSidebarNavHighlight(int selectedIndex)
+    {
+        Button[] navButtons = { NavBtn0, NavBtn1, NavBtn2, NavBtn3, NavBtn4, NavBtn5, NavBtn6, NavBtn7 };
+        for (int i = 0; i < navButtons.Length; i++)
+        {
+            navButtons[i].Tag = i == selectedIndex ? "Active" : string.Empty;
+        }
+    }
+
+    private void OnPatcherGameAnalyzed(string directory, string engineName, bool isUnityGame)
+    {
+        _recentGamesService.Record(directory, engineName, isUnityGame);
+        RefreshRecentGamesUi();
+    }
+
+    private async void OnRecentGameClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string dir } && !string.IsNullOrWhiteSpace(dir))
+        {
+            MainTabControl.SelectedIndex = 7;
+            await PatcherViewControl.LoadGameDirectoryAsync(dir);
+        }
+    }
+
+    private void RefreshRecentGamesUi()
+    {
+        IReadOnlyList<RecentGameEntry> items = _recentGamesService.Load();
+        RecentGamesItemsControl.ItemsSource = items;
+        if (_sidebarCollapsed)
+        {
+            RecentGamesItemsControl.Visibility = Visibility.Collapsed;
+            TxtNoRecentGames.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            RecentGamesItemsControl.Visibility = items.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            TxtNoRecentGames.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+    }
+
+    private void OnSidebarGeminiQuotaUpdated(GeminiQuotaSnapshot snapshot)
+    {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+        Dispatcher.BeginInvoke(() => UpdateSidebarGeminiStatus(snapshot));
+    }
+
+    private void UpdateSidebarGeminiStatus(GeminiQuotaSnapshot snapshot)
+    {
+        TxtSidebarGeminiStatus.Text = _sidebarCollapsed
+            ? $"{snapshot.AvailableModelCount}/{snapshot.TotalPoolModels}"
+            : FormatSidebarQuotaText(snapshot);
+    }
+
+    private static string FormatSidebarQuotaText(GeminiQuotaSnapshot snapshot) =>
+        $"{snapshot.AvailableModelCount}/{snapshot.TotalPoolModels} model hazır • {snapshot.DailyRequestCount:N0} istek";
 
     private void InitProfiles()
     {

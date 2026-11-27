@@ -47,7 +47,7 @@
 
             <!-- 1. Drag & Drop / Folder Picker Card -->
             <Border x:Name="DropZoneBorder"
-                    Background="#101520"
+                    Background="#141418"
                     BorderBrush="#2D3A4F"
                     BorderThickness="1"
                     CornerRadius="8"
@@ -134,8 +134,8 @@
             </Border>
 
             <!-- 2. Detection & Security Status Card -->
-            <Border Background="#101520"
-                    BorderBrush="#1C2433"
+            <Border Background="#141418"
+                    BorderBrush="#23232A"
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="14"
@@ -288,8 +288,8 @@
             </Border>
 
             <!-- 3. Options Row -->
-            <Border Background="#101520"
-                    BorderBrush="#1C2433"
+            <Border Background="#141418"
+                    BorderBrush="#23232A"
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="14"
@@ -423,8 +423,8 @@
             </Border>
 
             <!-- 4. Action Bar -->
-            <Border Background="#101520"
-                    BorderBrush="#1C2433"
+            <Border Background="#141418"
+                    BorderBrush="#23232A"
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="14"
@@ -492,8 +492,8 @@
             </Border>
 
             <!-- 5. Progress & Live Log -->
-            <Border Background="#101520"
-                    BorderBrush="#1C2433"
+            <Border Background="#141418"
+                    BorderBrush="#23232A"
                     BorderThickness="1"
                     CornerRadius="8"
                     Padding="14">
@@ -529,25 +529,25 @@
 
                     <!-- Summary Counters -->
                     <UniformGrid Columns="4" Margin="0,0,0,10">
-                        <Border Background="#141B26" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
+                        <Border Background="#141B26" BorderBrush="#23232A" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="0,0,6,0">
                             <StackPanel>
                                 <TextBlock Text="Toplam" FontSize="11" Foreground="#8F9BB3"/>
                                 <TextBlock x:Name="TxtStatTotal" Text="0" FontSize="15" FontWeight="Bold" Foreground="#ECEFF4"/>
                             </StackPanel>
                         </Border>
-                        <Border Background="#141B26" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="3,0,3,0">
+                        <Border Background="#141B26" BorderBrush="#23232A" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="3,0,3,0">
                             <StackPanel>
                                 <TextBlock Text="Önbellek" FontSize="11" Foreground="#8F9BB3"/>
                                 <TextBlock x:Name="TxtStatCached" Text="0" FontSize="15" FontWeight="Bold" Foreground="#00E5FF"/>
                             </StackPanel>
                         </Border>
-                        <Border Background="#141B26" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="3,0,3,0">
+                        <Border Background="#141B26" BorderBrush="#23232A" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="3,0,3,0">
                             <StackPanel>
                                 <TextBlock Text="Çevrilen" FontSize="11" Foreground="#8F9BB3"/>
                                 <TextBlock x:Name="TxtStatTranslated" Text="0" FontSize="15" FontWeight="Bold" Foreground="#00E676"/>
                             </StackPanel>
                         </Border>
-                        <Border Background="#141B26" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="6,0,0,0">
+                        <Border Background="#141B26" BorderBrush="#23232A" BorderThickness="1" CornerRadius="6" Padding="8,6" Margin="6,0,0,0">
                             <StackPanel>
                                 <TextBlock Text="Korunan" FontSize="11" Foreground="#8F9BB3"/>
                                 <TextBlock x:Name="TxtStatFallback" Text="0" FontSize="15" FontWeight="Bold" Foreground="#FFD600"/>
