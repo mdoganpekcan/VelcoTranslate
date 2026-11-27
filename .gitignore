@@ -197,6 +197,7 @@ DocProject/Help/html
 
 # Click-Once directory
 publish/
+publish_backup_*/
 
 # Publish Web Output
 *.[Pp]ublish.xml
