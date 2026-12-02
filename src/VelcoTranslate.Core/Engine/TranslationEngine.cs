@@ -15,12 +15,14 @@ public class TranslationEngine : IDisposable
     private readonly ScreenCaptureService _captureService = new();
     private readonly CaptureDiagnosticMonitor _captureDiagnostics = new();
     private readonly FrameDiffDetector _diffDetector = new();
+    private readonly FrameDiffDetector _secondaryDiffDetector = new();
     private readonly TextStabilityDebouncer _debouncer = new();
     private IOcrEngine _ocrEngine;
     private readonly TranslationManager _translationManager;
     private readonly TextToSpeechService _ttsService = new();
 
     private byte[] _maskBuffer = Array.Empty<byte>();
+    private byte[] _secondaryMaskBuffer = Array.Empty<byte>();
     private CancellationTokenSource? _cts;
     private Task? _workerTask;          // Producer: OCR capture loop
     private Task? _translationWorkerTask; // Consumer: translation worker loop
@@ -97,6 +99,13 @@ public class TranslationEngine : IDisposable
     public event Action? SubtitleTimedOut; // Synchronized disappear trigger
     public event Action<SubtitleRegion>? EffectiveRegionChanged; // Live window-tracked ROI sync
     public event Action<CaptureDiagnosticNotice>? CaptureDiagnosticWarning;
+    public event Action<string, string, bool, SubtitleRegion>? SecondarySubtitleTranslated;
+    public event Action? SecondarySubtitleTimedOut;
+
+    private long _lastSecondaryCheckTimestamp;
+    private string _lastSecondaryText = string.Empty;
+    private int _secondaryEmptyCount;
+    private bool _hasActiveSecondaryTranslation;
 
     public bool IsRunning => _isRunning;
 
@@ -185,6 +194,11 @@ public class TranslationEngine : IDisposable
             _translationManager.DialogueContext.Clear();
             _translationManager.EnableDialogueContext = CurrentProfile.EnableDialogueContext;
             _captureDiagnostics.Reset();
+            _secondaryDiffDetector.Reset();
+            _lastSecondaryCheckTimestamp = 0;
+            _lastSecondaryText = string.Empty;
+            _secondaryEmptyCount = 0;
+            _hasActiveSecondaryTranslation = false;
 
             // Har Start'ta taze bir kanal ac: onceki Start/Stop dongusu closed kalmis olabilir,
             // bu sayede OCR yakalayan metinler kapida dusmez, çeviri iscisine ulasir.
@@ -249,6 +263,11 @@ public class TranslationEngine : IDisposable
                 _activeTranslationStartTimestamp = 0;
                 SubtitleTimedOut?.Invoke();
             }
+            if (_hasActiveSecondaryTranslation)
+            {
+                _hasActiveSecondaryTranslation = false;
+                SecondarySubtitleTimedOut?.Invoke();
+            }
             StateChanged?.Invoke(false);
         }
     }
@@ -295,6 +314,83 @@ public class TranslationEngine : IDisposable
     /// <summary>
     /// Tüm çeviri önbelleğini temizler (bellek + disk).
     /// </summary>
+    private async Task ProcessSecondaryRoiAsync(CancellationToken ct)
+    {
+        SubtitleRegion secRegion = CurrentProfile.SecondaryRegion;
+        if (TargetWindowHwnd != 0 && CurrentProfile.TrackWindowPosition)
+        {
+            var rect = WindowHelper.GetActualWindowRect(TargetWindowHwnd);
+            secRegion = VirtualScreenMapper.ToEffectiveAbsoluteRegion(
+                CurrentProfile.SecondaryRegion,
+                isWindowTracked: true,
+                rect.Left,
+                rect.Top,
+                rect.Width,
+                rect.Height);
+        }
+
+        if (!secRegion.IsValid)
+            return;
+
+        byte[]? secBgra = TargetWindowHwnd != 0
+            ? _captureService.CaptureWindowRegionBgra(TargetWindowHwnd, secRegion, out int sw, out int sh)
+            : _captureService.CaptureRegionBgra(secRegion, out sw, out sh);
+
+        if (secBgra == null || sw <= 0 || sh <= 0)
+            return;
+
+        int pixelCount = sw * sh;
+        if (_secondaryMaskBuffer.Length != pixelCount)
+            _secondaryMaskBuffer = new byte[pixelCount];
+
+        LuminanceFilter.ApplyThresholdBgra32(
+            secBgra,
+            _secondaryMaskBuffer,
+            CurrentProfile.LuminanceThreshold,
+            CurrentProfile.DetectYellowSubtitles);
+
+        if (!_secondaryDiffDetector.HasSignificantChange(_secondaryMaskBuffer))
+            return;
+
+        var ocrResult = await _ocrEngine.RecognizeWithBoundsFromBgra32Async(secBgra, sw, sh, ct);
+        string cleaned = TextStabilityDebouncer.CleanOcrText(OcrNoiseFilter.CleanDialogueLines(ocrResult.Text));
+        cleaned = PostOcrCorrectionDictionary.Apply(cleaned, CurrentProfile.OcrTypoCorrections);
+
+        if (string.IsNullOrWhiteSpace(cleaned) || cleaned.Length < 2)
+        {
+            _secondaryEmptyCount++;
+            if (_hasActiveSecondaryTranslation && _secondaryEmptyCount >= 3)
+            {
+                _hasActiveSecondaryTranslation = false;
+                _lastSecondaryText = string.Empty;
+                SecondarySubtitleTimedOut?.Invoke();
+            }
+            return;
+        }
+
+        _secondaryEmptyCount = 0;
+        if (string.Equals(cleaned, _lastSecondaryText, StringComparison.OrdinalIgnoreCase) || IsSelfOcrCandidate(cleaned))
+            return;
+
+        _lastSecondaryText = cleaned;
+        var result = await _translationManager.TranslateAsync(
+            cleaned,
+            CurrentProfile.SourceLanguage,
+            CurrentProfile.TargetLanguage,
+            ct);
+
+        if (result.IsSuccess && !ct.IsCancellationRequested)
+        {
+            string finalTranslated = string.Equals(CurrentProfile.TargetLanguage, "tr", StringComparison.OrdinalIgnoreCase)
+                ? TurkishPostEdit.Apply(cleaned, result.TranslatedText)
+                : result.TranslatedText;
+
+            _hasActiveSecondaryTranslation = true;
+            RecordRecentTranslation(finalTranslated);
+            SecondarySubtitleTranslated?.Invoke(cleaned, finalTranslated, result.IsFromCache, secRegion);
+        }
+    }
+
     public void ClearCache()
     {
         _translationManager.ClearCache();
@@ -450,6 +546,20 @@ public class TranslationEngine : IDisposable
 
                 // 4-6. Luminance filter, diff, Smart Hybrid Vision / OCR pipeline
                 await ProcessCapturedFrameAsync(bgra, width, height, effectiveRegion, now, ct);
+
+                // 7. Staggered Secondary ROI check (Multi-ROI Tracking, >= 450 ms interval)
+                if (CurrentProfile.EnableSecondaryRoi && CurrentProfile.SecondaryRegion.IsValid)
+                {
+                    double secondaryElapsedMs = _lastSecondaryCheckTimestamp == 0
+                        ? double.MaxValue
+                        : (double)(now - _lastSecondaryCheckTimestamp) / Stopwatch.Frequency * 1000.0;
+                    if (secondaryElapsedMs >= 450.0)
+                    {
+                        _lastSecondaryCheckTimestamp = now;
+                        await ProcessSecondaryRoiAsync(ct);
+                    }
+                }
+
                 await Task.Delay(LoopDelayMs, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

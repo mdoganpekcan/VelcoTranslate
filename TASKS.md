@@ -34,7 +34,7 @@
   - Create `src/VelcoTranslate.App/Views/SnipResultWindow.xaml` and `.xaml.cs` (`WDA_EXCLUDEFROMCAPTURE`, `Esc`/click-outside dismiss, copy button, 8s auto-hide) and wire single-shot capture + OCR/translation in `MainWindow` / `TranslationEngine`.
   - Acceptance Criteria: `F7` hotkey unit tests pass; snipping translates arbitrary screen text without modifying the main subtitle ROI.
 
-- [ ] **Task 1.5: Multi-ROI Tracking (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
+- [x] **Task 1.5: Multi-ROI Tracking (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
   - Add `EnableSecondaryRoi`, `SecondaryRegion`, normalized secondary ROI percents, and secondary overlay bounds to `GameProfile.cs`.
   - Extend `TranslationEngine.cs` with staggered low-CPU secondary capture using pooled `ArrayPool<byte>` buffers and `SecondarySubtitleTranslatedRich` / `SecondarySubtitleTimedOut` events.
   - Manage a second independent `SubtitleOverlayWindow` in `MainWindow.xaml.cs` + secondary ROI toggle & selector button in `MainWindow.xaml`.

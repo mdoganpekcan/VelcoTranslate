@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private bool _sidebarCollapsed;
     private GlobalHotkeyService? _hotkeyService;
     private SubtitleOverlayWindow? _overlay;
+    private SubtitleOverlayWindow? _secondaryOverlay;
     private readonly SubtitleHistoryBuffer _subtitleHistory = new(50);
     private SubtitleHistoryWindow? _historyWindow;
     private SnipResultWindow? _snipResultWindow;
@@ -601,6 +602,37 @@ public partial class MainWindow : Window
                 try
                 {
                     _overlay?.FadeOut();
+                }
+                catch { }
+            });
+        };
+
+        _engine.SecondarySubtitleTranslated += (orig, trans, fromCache, region) =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    if (_secondaryOverlay == null)
+                    {
+                        _secondaryOverlay = new SubtitleOverlayWindow();
+                        _secondaryOverlay.ApplyProfile(_engine.CurrentProfile);
+                    }
+                    _secondaryOverlay.UpdateMaskPosition(region);
+                    _secondaryOverlay.UpdateText(trans, fromCache, orig);
+                    _subtitleHistory.Add(orig, trans, isFromCache: fromCache);
+                }
+                catch { }
+            });
+        };
+
+        _engine.SecondarySubtitleTimedOut += () =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    _secondaryOverlay?.FadeOut();
                 }
                 catch { }
             });
@@ -3143,6 +3175,7 @@ public partial class MainWindow : Window
         _previewCaptureService.Dispose();
         _historyWindow?.Close();
         _snipResultWindow?.Close();
+        _secondaryOverlay?.Close();
         _overlay?.Close();
     }
 

@@ -112,6 +112,14 @@ public class GameProfile
     public int OverlayWidth { get; set; } = 1200;
     public int OverlayHeight { get; set; } = 160;
 
+    // Secondary ROI (Multi-ROI Tracking, e.g. Top Objectives / Hints)
+    public bool EnableSecondaryRoi { get; set; } = false;
+    public double SecondaryRoiTopPercent { get; set; } = 4.0;
+    public double SecondaryRoiBottomPercent { get; set; } = 18.0;
+    public double SecondaryRoiLeftPercent { get; set; } = 20.0;
+    public double SecondaryRoiRightPercent { get; set; } = 80.0;
+    public SubtitleRegion SecondaryRegion { get; set; } = new(384, 43, 1152, 151);
+
     // OCR & Vision Filters
     public byte LuminanceThreshold { get; set; } = 185;
     public bool DetectYellowSubtitles { get; set; } = true;
