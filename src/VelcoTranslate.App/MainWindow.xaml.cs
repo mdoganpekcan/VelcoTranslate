@@ -718,6 +718,7 @@ public partial class MainWindow : Window
 
         ScanPatches();
         UpdatePatchStats();
+        _ = CheckForUpdatesOnStartupAsync();
 
         // Gemini Dynamic Models init:
         var fallbackModels = GeminiTranslationProvider.GetDefaultFallbackModels();
@@ -1457,6 +1458,7 @@ public partial class MainWindow : Window
     {
         ScanPatches();
         UpdatePatchStats();
+        _ = CheckForUpdatesOnStartupAsync();
         MessageBox.Show($"Oyun yama paketleri tarandı!\nToplam {_engine.TranslationManager.PatchDatabase.TotalReplicas:N0} replik hazır ve 0 milisaniye tepki süresiyle aktif.", "VelcoTranslate Yamaları", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
@@ -3272,6 +3274,28 @@ public partial class MainWindow : Window
                 _engine.TranslationManager.DiskCache,
                 overwriteExisting: false);
             _overlay?.ShowTemporaryNotice($"📦 '{meta.GameName}' paketinden {imported} çeviri içe aktarıldı.", 3500);
+        }
+    }
+
+    private async Task CheckForUpdatesOnStartupAsync()
+    {
+        try
+        {
+            var service = new UpdateCheckService();
+            var result = await service.CheckForUpdatesAsync();
+            if (result.IsUpdateAvailable && StatusPill != null)
+            {
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    StatusPill.Text = $"⬆ Yeni Sürüm: {result.LatestVersion}";
+                    StatusPill.Foreground = new SolidColorBrush(Color.FromRgb(0, 229, 255));
+                    StatusPill.ToolTip = $"Güncelleme mevcut ({result.LatestVersion}): {result.ReleaseUrl}";
+                });
+            }
+        }
+        catch
+        {
+            // Non-blocking background check; fail silently
         }
     }
 

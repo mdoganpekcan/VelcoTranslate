@@ -80,7 +80,7 @@
 
 ## Phase 4 — Quality of Life & Distribution
 
-- [ ] **Task 4.1: In-App GitHub Releases Update Checker (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
+- [x] **Task 4.1: In-App GitHub Releases Update Checker (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
   - Create `src/VelcoTranslate.Core/Diagnostics/UpdateCheckService.cs` querying GitHub Releases (`mdoganpekcan/VelcoTranslate`) with `5s` timeout, semver comparison, and silent offline fallback.
   - Add non-blocking update notification banner and manual check button in `MainWindow`.
   - Acceptance Criteria: Offline mock-HTTP unit tests verify semver comparison (`v1.0.0` < `v1.1.0`, equal/older ignored) and offline/timeout safety.
