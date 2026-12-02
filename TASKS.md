@@ -59,7 +59,7 @@
 
 ## Phase 3 — Static Patcher & Community Ecosystem
 
-- [ ] **Task 3.1: Per-Profile Glossary Persistence, Patcher Integration & UI (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
+- [x] **Task 3.1: Per-Profile Glossary Persistence, Patcher Integration & UI (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
   - Add `Dictionary<string, string> GlossaryTerms` to `GameProfile.cs` and sync with `TranslationManager.Glossary` on load, save, and profile switch.
   - Integrate `GameGlossary` protection/restoration into `src/VelcoTranslate.Core/Patching/BatchTranslationService.cs`.
   - Create `src/VelcoTranslate.App/Views/GlossaryEditorDialog.xaml` and `.xaml.cs` (Obsidian theme) and link it from `MainWindow`.

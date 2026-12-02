@@ -3230,6 +3230,16 @@ public partial class MainWindow : Window
         }
     }
 
+    private void OpenGlossaryEditorDialog()
+    {
+        var dialog = new GlossaryEditorDialog(_engine.CurrentProfile, _engine.TranslationManager.Glossary)
+        {
+            Owner = this
+        };
+        dialog.ShowDialog();
+        RefreshGlossaryUi();
+    }
+
     // ==================== v5.5 Task 5 — Yeni UI Kontrol Handlerları ====================
 
     private void CmbPreprocessPreset_SelectionChanged(object sender, SelectionChangedEventArgs e)
