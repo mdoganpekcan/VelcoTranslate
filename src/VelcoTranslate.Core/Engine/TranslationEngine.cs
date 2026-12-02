@@ -90,6 +90,7 @@ public class TranslationEngine : IDisposable
 
     public event Action<string, string, bool>? SubtitleTranslated; // (original, translated, isFromCache)
     public event Action<string, string, bool, OcrBounds?>? SubtitleTranslatedWithBounds; // (original, translated, isFromCache, ocrBounds)
+    public event Action<string, string, bool, OcrBounds?, IReadOnlyList<OcrBounds>?, uint?>? SubtitleTranslatedRich;
     public event Action<long, long, bool>? LatencyUpdated; // (ocrMs, translateMs, isFromCache)
     public event Action<bool>? StateChanged;
     public event Action? SubtitleTimedOut; // Synchronized disappear trigger
@@ -100,7 +101,14 @@ public class TranslationEngine : IDisposable
     /// <summary>
     /// Payload carried from the OCR capture producer to the translation consumer.
     /// </summary>
-    private record OcrJobPayload(string Text, OcrBounds? Bounds, SubtitleRegion Region, string? Base64Image = null, ulong? VisualHash = null);
+    private record OcrJobPayload(
+        string Text,
+        OcrBounds? Bounds,
+        SubtitleRegion Region,
+        string? Base64Image = null,
+        ulong? VisualHash = null,
+        IReadOnlyList<OcrBounds>? LineBounds = null,
+        uint? AmbientMaskColorArgb = null);
 
     public TranslationEngine(IOcrEngine? ocrEngine = null, TranslationManager? translationManager = null)
     {
@@ -228,6 +236,12 @@ public class TranslationEngine : IDisposable
             _translationWorkerTask = null;
             Log.Info("ENGINE", "Translation engine stopped");
             _ttsService.Stop();
+            if (_hasActiveTranslation)
+            {
+                _hasActiveTranslation = false;
+                _activeTranslationStartTimestamp = 0;
+                SubtitleTimedOut?.Invoke();
+            }
             StateChanged?.Invoke(false);
         }
     }
@@ -323,14 +337,22 @@ public class TranslationEngine : IDisposable
                 }
 
                 // 2. Active Subtitle Dismissal Check:
-                // Hard ceiling 5.5s prevents subtitles from freezing on screen forever even during pauses or static frames
+                // When AutoSyncWithGameSubtitles is enabled and OCR confirms >=2 empty frames, dismiss promptly (fixes stuck PDA/dialogue).
+                // Otherwise fall back to minDisplayEndTimestamp / 5.5s hard ceiling so subtitles never freeze forever.
                 if (_hasActiveTranslation)
                 {
                     double totalActiveSec = _activeTranslationStartTimestamp > 0
                         ? (double)(now - _activeTranslationStartTimestamp) / Stopwatch.Frequency
                         : 0.0;
 
-                    if (totalActiveSec >= 5.5)
+                    if (CurrentProfile.AutoSyncWithGameSubtitles && _consecutiveEmptyOcr >= 2 && totalActiveSec >= 0.45)
+                    {
+                        _hasActiveTranslation = false;
+                        _activeTranslationStartTimestamp = 0;
+                        SubtitleTimedOut?.Invoke();
+                        Log.Info("TIMEOUT", "SubtitleTimedOut invoked — game subtitle disappeared (auto-sync)");
+                    }
+                    else if (totalActiveSec >= 5.5)
                     {
                         _hasActiveTranslation = false;
                         _activeTranslationStartTimestamp = 0;
@@ -649,6 +671,16 @@ public class TranslationEngine : IDisposable
         // Local OCR succeeded with clean text -> clear pending Vision escalation for this frame
         _hasPendingVisionChange = false;
 
+        // Keep static PDA/dialogue alive while text is genuinely still on screen
+        if (CurrentProfile.AutoSyncWithGameSubtitles && _hasActiveTranslation)
+        {
+            _activeTranslationStartTimestamp = now;
+        }
+
+        uint? ambientArgb = CurrentProfile.MaskModeEnabled && CurrentProfile.AdaptiveMaskColorEnabled
+            ? AmbientMaskColorSampler.SampleAmbientMaskColorArgb(bgra, width, height, ocrResult.Bounds)
+            : null;
+
         if (CurrentProfile.EnableTextStabilization)
         {
             // Piksel-sessiz debouncer akışı (v5.5 Dalga 2A):
@@ -659,7 +691,7 @@ public class TranslationEngine : IDisposable
             if (emitted != null)
             {
                 _lastEmittedText = emitted;
-                _translationChannel.Writer.TryWrite(new OcrJobPayload(emitted, ocrResult.Bounds, effectiveRegion));
+                _translationChannel.Writer.TryWrite(new OcrJobPayload(emitted, ocrResult.Bounds, effectiveRegion, LineBounds: ocrResult.LineBounds, AmbientMaskColorArgb: ambientArgb));
                 Log.Debug("CHANNEL", $"Job queued (debouncer emit): {emitted}");
                 return FrameProcessOutcome.OcrQueued;
             }
@@ -670,7 +702,7 @@ public class TranslationEngine : IDisposable
                 if (quietEmit != null)
                 {
                     _lastEmittedText = quietEmit;
-                    _translationChannel.Writer.TryWrite(new OcrJobPayload(quietEmit, ocrResult.Bounds, effectiveRegion));
+                    _translationChannel.Writer.TryWrite(new OcrJobPayload(quietEmit, ocrResult.Bounds, effectiveRegion, LineBounds: ocrResult.LineBounds, AmbientMaskColorArgb: ambientArgb));
                     Log.Debug("CHANNEL", $"Job queued (debouncer quiet/max-wait): {quietEmit}");
                     return FrameProcessOutcome.OcrQueued;
                 }
@@ -696,7 +728,7 @@ public class TranslationEngine : IDisposable
             _pendingCandidate = null;
             _pendingCandidateBounds = null;
             _lastEmittedText = cleaned;
-            _translationChannel.Writer.TryWrite(new OcrJobPayload(cleaned, ocrResult.Bounds, effectiveRegion));
+            _translationChannel.Writer.TryWrite(new OcrJobPayload(cleaned, ocrResult.Bounds, effectiveRegion, LineBounds: ocrResult.LineBounds, AmbientMaskColorArgb: ambientArgb));
             return FrameProcessOutcome.OcrQueued;
         }
         else
@@ -738,7 +770,7 @@ public class TranslationEngine : IDisposable
                 {
                     var swTrans = Stopwatch.StartNew();
                     using var transCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    int watchdogMs = !string.IsNullOrEmpty(job.Base64Image) ? 7000 : 2500;
+                    int watchdogMs = !string.IsNullOrEmpty(job.Base64Image) ? 7000 : 4800;
                     transCts.CancelAfter(TimeSpan.FromMilliseconds(watchdogMs)); // anti-lag watchdog
 
                     TranslationResult result;
@@ -784,6 +816,7 @@ public class TranslationEngine : IDisposable
 
                         SubtitleTranslated?.Invoke(origDisplay, finalTranslated, result.IsFromCache);
                         SubtitleTranslatedWithBounds?.Invoke(origDisplay, finalTranslated, result.IsFromCache, job.Bounds);
+                        SubtitleTranslatedRich?.Invoke(origDisplay, finalTranslated, result.IsFromCache, job.Bounds, job.LineBounds, job.AmbientMaskColorArgb);
                         LatencyUpdated?.Invoke(0, swTrans.ElapsedMilliseconds, result.IsFromCache);
 
                         if (CurrentProfile.TtsEnabled)
@@ -815,7 +848,7 @@ public class TranslationEngine : IDisposable
                     }
                     else
                     {
-                        Log.Warn("TIMEOUT", $"Translation watchdog expired (2500ms) for: '{job.Text}'");
+                        Log.Warn("TIMEOUT", $"Translation watchdog expired (4800ms) for: '{job.Text}'");
                     }
                 }
                 catch (Exception ex)

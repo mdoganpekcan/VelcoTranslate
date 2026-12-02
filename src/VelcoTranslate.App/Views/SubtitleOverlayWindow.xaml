@@ -14,15 +14,15 @@
     
     <Grid x:Name="RootGrid">
         <Border x:Name="OverlayBorder"
-                Background="#CC0B0E14"
-                CornerRadius="8"
-                Padding="20,10"
-                BorderBrush="#3300E5FF"
+                Background="#D9101218"
+                CornerRadius="10"
+                Padding="16,8"
+                BorderBrush="#387C6CFF"
                 BorderThickness="1"
                 HorizontalAlignment="Center"
                 VerticalAlignment="Center">
             <Border.Effect>
-                <DropShadowEffect x:Name="BorderShadow" BlurRadius="12" ShadowDepth="2" Direction="270" Color="#000000" Opacity="0.8"/>
+                <DropShadowEffect x:Name="BorderShadow" BlurRadius="16" ShadowDepth="2" Direction="270" Color="#000000" Opacity="0.82"/>
             </Border.Effect>
 
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">

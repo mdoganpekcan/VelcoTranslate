@@ -50,6 +50,14 @@ public enum SubtitlePlacement
     Fixed = 3
 }
 
+public enum SubtitleStylePreset
+{
+    ObsidianCinema = 0,
+    NetflixClean = 1,
+    SoftMask = 2,
+    Custom = 3
+}
+
 /// <summary>
 /// Controls how Gemini Multimodal Vision AI is executed in the capture pipeline.
 /// </summary>
@@ -191,6 +199,12 @@ public class GameProfile
     // Visual Customization & Styling
     public bool MaskModeEnabled { get; set; } = false;
     public SubtitlePlacement PlacementMode { get; set; } = SubtitlePlacement.Cover;
+    public SubtitleStylePreset StylePreset { get; set; } = SubtitleStylePreset.ObsidianCinema;
+    public bool AutoMatchGameFontSize { get; set; } = true;
+    public bool MaskMicroFitEnabled { get; set; } = true;
+    public bool AdaptiveMaskColorEnabled { get; set; } = true;
+    public bool SmoothTransitionsEnabled { get; set; } = true;
+    public bool ShowCacheIndicator { get; set; } = false;
     public double FixedBottomOffsetPercent { get; set; } = 7.0;
     public bool OverlayVisible { get; set; } = true;
     public bool ShowInScreenCapture { get; set; } = false;

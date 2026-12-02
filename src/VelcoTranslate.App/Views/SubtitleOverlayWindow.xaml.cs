@@ -21,8 +21,17 @@ public partial class SubtitleOverlayWindow : Window
     private string _lastOriginalText = string.Empty;
     private string _lastTranslatedText = string.Empty;
     private OcrBounds? _lastOcrBounds;
+    private IReadOnlyList<OcrBounds>? _lastLineBounds;
+    private uint? _lastAmbientMaskColorArgb;
+    private double? _smoothedGameFontSizeDip;
     private DispatcherTimer? _noticeTimer;
+    private DispatcherTimer? _autoHideTimer;
     private bool _showingNoticeOnly;
+
+    public void ResetFontSmoothing()
+    {
+        _smoothedGameFontSizeDip = null;
+    }
 
     public SubtitleOverlayWindow()
     {
@@ -149,15 +158,22 @@ public partial class SubtitleOverlayWindow : Window
     {
         if (!_isClickThrough) return; // Interactive mode keeps highlight border
 
-        if (_profile.ShowBorderFrame)
-        {
-            OverlayBorder.BorderThickness = new Thickness(1.5);
-            OverlayBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(112, 56, 117, 232));
-        }
-        else
+        if (!_profile.ShowBorderFrame || _profile.StylePreset == SubtitleStylePreset.NetflixClean || _profile.StylePreset == SubtitleStylePreset.SoftMask)
         {
             OverlayBorder.BorderThickness = new Thickness(0);
             OverlayBorder.BorderBrush = Brushes.Transparent;
+            return;
+        }
+
+        if (_profile.StylePreset == SubtitleStylePreset.ObsidianCinema)
+        {
+            OverlayBorder.BorderThickness = new Thickness(1.0);
+            OverlayBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 0x7C, 0x6C, 0xFF));
+        }
+        else
+        {
+            OverlayBorder.BorderThickness = new Thickness(1.5);
+            OverlayBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(112, 56, 117, 232));
         }
     }
 
@@ -204,12 +220,7 @@ public partial class SubtitleOverlayWindow : Window
             SubtitleText.FontFamily = fontFamily;
             SubtitleOutline.FontFamily = fontFamily;
 
-            bool useAdaptiveMaskSizing = profile.MaskModeEnabled || profile.PlacementMode == SubtitlePlacement.Cover;
-            double targetFontSize = SubtitleFontScaler.CalculateAdaptiveFontSize(
-                profile.FontSize,
-                _lastTranslatedText.Length,
-                useAdaptiveMaskSizing
-            );
+            double targetFontSize = ResolveTargetFontSize(profile, dpiY);
             SubtitleText.FontSize = targetFontSize;
             SubtitleOutline.FontSize = targetFontSize;
 
@@ -236,7 +247,12 @@ public partial class SubtitleOverlayWindow : Window
             double padH = Math.Clamp(profile.BarPaddingPx, 4, 60);
             double padV = Math.Clamp(padH * 0.5, 4, 30);
             OverlayBorder.Padding = new Thickness(padH, padV, padH, padV);
-            OverlayBorder.CornerRadius = new CornerRadius(profile.OverlayCornerRadius);
+            OverlayBorder.CornerRadius = profile.StylePreset switch
+            {
+                SubtitleStylePreset.ObsidianCinema => new CornerRadius(10),
+                SubtitleStylePreset.SoftMask => new CornerRadius(8),
+                _ => new CornerRadius(profile.OverlayCornerRadius)
+            };
             ApplyBorderFrameStyle();
 
             // Re-render current text in case speaker coloring or text color changed
@@ -258,13 +274,12 @@ public partial class SubtitleOverlayWindow : Window
         // Background & Opacity
         if (_profile.MaskModeEnabled)
         {
-            OverlayBorder.Background = new SolidColorBrush(Color.FromArgb(0xFA, 0x04, 0x06, 0x08));
+            OverlayBorder.Background = ResolveMaskBackgroundBrush();
             OverlayBorder.Opacity = 1.0;
         }
         else
         {
-            OverlayBorder.Background = ResolveBrush(_profile.BackgroundColor, new SolidColorBrush(Color.FromArgb(204, 11, 14, 20)));
-            OverlayBorder.Opacity = _profile.OverlayOpacity;
+            ApplyNonMaskPresetStyle();
         }
 
         if (isCoverMask)
@@ -375,9 +390,99 @@ public partial class SubtitleOverlayWindow : Window
         }
     }
 
+    private double ResolveTargetFontSize(GameProfile profile, double dpiY)
+    {
+        double baseSize = profile.FontSize > 0 ? profile.FontSize : 23.0;
+
+        if (profile.AutoMatchGameFontSize && ((_lastLineBounds != null && _lastLineBounds.Count > 0) || (_lastOcrBounds != null && _lastOcrBounds.IsValid)))
+        {
+            double estimated = SubtitleFontScaler.EstimateGameFontSizeDip(
+                _lastLineBounds,
+                _lastOcrBounds,
+                dpiY,
+                baseSize,
+                _smoothedGameFontSizeDip);
+            _smoothedGameFontSizeDip = estimated;
+            baseSize = estimated;
+        }
+
+        bool isMaskOrCover = profile.MaskModeEnabled || profile.PlacementMode == SubtitlePlacement.Cover;
+        if (isMaskOrCover && profile.MaskMicroFitEnabled && !string.IsNullOrWhiteSpace(_lastOriginalText))
+        {
+            return SubtitleFontScaler.CalculateMicroFitFontSize(
+                baseSize,
+                _lastOriginalText.Length,
+                _lastTranslatedText.Length,
+                true);
+        }
+
+        return SubtitleFontScaler.CalculateAdaptiveFontSize(
+            baseSize,
+            _lastTranslatedText.Length,
+            isMaskOrCover);
+    }
+
+    private Brush ResolveMaskBackgroundBrush()
+    {
+        if (_profile.AdaptiveMaskColorEnabled && _lastAmbientMaskColorArgb.HasValue)
+        {
+            uint argb = _lastAmbientMaskColorArgb.Value;
+            return new SolidColorBrush(Color.FromArgb(
+                (byte)(argb >> 24),
+                (byte)(argb >> 16),
+                (byte)(argb >> 8),
+                (byte)argb));
+        }
+
+        if (_profile.StylePreset == SubtitleStylePreset.SoftMask)
+        {
+            return new SolidColorBrush(Color.FromArgb(0xEB, 0x0A, 0x0C, 0x12));
+        }
+
+        return new SolidColorBrush(Color.FromArgb(0xEE, 0x0C, 0x0E, 0x14));
+    }
+
+    private void ApplyNonMaskPresetStyle()
+    {
+        switch (_profile.StylePreset)
+        {
+            case SubtitleStylePreset.NetflixClean:
+                OverlayBorder.Background = Brushes.Transparent;
+                OverlayBorder.Opacity = 1.0;
+                BorderShadow.Opacity = 0.0;
+                break;
+
+            case SubtitleStylePreset.SoftMask:
+                OverlayBorder.Background = new SolidColorBrush(Color.FromArgb(0xEB, 0x0A, 0x0C, 0x12));
+                OverlayBorder.Opacity = _profile.OverlayOpacity;
+                BorderShadow.BlurRadius = 18;
+                BorderShadow.ShadowDepth = 0;
+                BorderShadow.Opacity = 0.85;
+                break;
+
+            case SubtitleStylePreset.ObsidianCinema:
+                OverlayBorder.Background = new SolidColorBrush(Color.FromArgb(0xD9, 0x10, 0x12, 0x18));
+                OverlayBorder.Opacity = _profile.OverlayOpacity;
+                BorderShadow.BlurRadius = 16;
+                BorderShadow.ShadowDepth = 2;
+                BorderShadow.Opacity = 0.82;
+                break;
+
+            case SubtitleStylePreset.Custom:
+            default:
+                OverlayBorder.Background = ResolveBrush(_profile.BackgroundColor, new SolidColorBrush(Color.FromArgb(204, 11, 14, 20)));
+                OverlayBorder.Opacity = _profile.OverlayOpacity;
+                BorderShadow.BlurRadius = 12;
+                BorderShadow.ShadowDepth = 2;
+                BorderShadow.Opacity = 0.8;
+                break;
+        }
+    }
+
     private void ApplyTightMaskLayout(double fontSize, double dpiX, double dpiY, double roiWidthDip, double roiHeightDip, double manualBarWidthDip)
     {
-        var maskBounds = SubtitleMaskSizer.ComputeTightMaskBounds(
+        var maskBounds = SubtitleMaskSizer.ComputeLineAwareMaskBounds(
+            _lastLineBounds,
             _lastOcrBounds,
             _lastOriginalText,
             _lastTranslatedText,
@@ -388,23 +493,31 @@ public partial class SubtitleOverlayWindow : Window
             dpiY
         );
 
-        double targetMinW = manualBarWidthDip > 0
+        double targetW = manualBarWidthDip > 0
             ? Math.Min(roiWidthDip, Math.Max(maskBounds.Width, manualBarWidthDip))
             : maskBounds.Width;
 
-        double clampedX = Math.Clamp(maskBounds.X - ((targetMinW - maskBounds.Width) / 2.0), 0.0, Math.Max(0.0, roiWidthDip - targetMinW));
+        double clampedX = Math.Clamp(maskBounds.X - ((targetW - maskBounds.Width) / 2.0), 0.0, Math.Max(0.0, roiWidthDip - targetW));
 
+        double compactPadH = Math.Clamp(_profile.BarPaddingPx, 6, 12);
+        double compactPadV = Math.Clamp(compactPadH * 0.45, 3, 6);
+        OverlayBorder.Padding = new Thickness(compactPadH, compactPadV, compactPadH, compactPadV);
         OverlayBorder.HorizontalAlignment = HorizontalAlignment.Left;
         OverlayBorder.VerticalAlignment = VerticalAlignment.Top;
         OverlayBorder.Margin = new Thickness(clampedX, maskBounds.Y, 0, 0);
-        OverlayBorder.MinWidth = targetMinW;
+        OverlayBorder.MinWidth = targetW;
         OverlayBorder.MinHeight = maskBounds.Height;
-        OverlayBorder.MaxWidth = roiWidthDip;
+        // CRITICAL: Lock MaxWidth to targetW so WPF wraps text to the real original subtitle width instead of the full F9 ROI
+        OverlayBorder.MaxWidth = Math.Min(roiWidthDip, targetW);
         OverlayBorder.MaxHeight = roiHeightDip;
         OverlayBorder.Width = double.NaN;
         OverlayBorder.Height = double.NaN;
-        OverlayBorder.Background = new SolidColorBrush(Color.FromArgb(0xFA, 0x04, 0x06, 0x08));
+        OverlayBorder.Background = ResolveMaskBackgroundBrush();
         OverlayBorder.Opacity = 1.0;
+
+        BorderShadow.BlurRadius = 16;
+        BorderShadow.ShadowDepth = 0;
+        BorderShadow.Opacity = 0.85;
     }
 
     private void RenderFormattedText(string text, Brush textBrush)
@@ -446,41 +559,58 @@ public partial class SubtitleOverlayWindow : Window
         });
     }
 
-    public void UpdateText(string text, bool isFromCache, string? originalText = null, OcrBounds? ocrBounds = null)
+    public void UpdateText(
+        string text,
+        bool isFromCache,
+        string? originalText = null,
+        OcrBounds? ocrBounds = null,
+        IReadOnlyList<OcrBounds>? lineBounds = null,
+        uint? ambientMaskColorArgb = null,
+        int? autoHideMs = null)
     {
         Dispatcher.Invoke(() =>
         {
             if (!_profile.OverlayVisible) return;
 
+            _autoHideTimer?.Stop();
+
+            bool wasHiddenOrFaded = !IsVisible || Opacity < 0.85;
             _hasReceivedSubtitle = true;
             _showingNoticeOnly = false;
             OverlayBorder.Visibility = Visibility.Visible;
             _lastTranslatedText = text ?? string.Empty;
             _lastOriginalText = originalText ?? _lastTranslatedText;
             _lastOcrBounds = ocrBounds;
+            _lastLineBounds = lineBounds;
+            _lastAmbientMaskColorArgb = ambientMaskColorArgb;
 
-            bool useAdaptiveMaskSizing = _profile.MaskModeEnabled || _profile.PlacementMode == SubtitlePlacement.Cover;
-            double targetFontSize = SubtitleFontScaler.CalculateAdaptiveFontSize(
-                _profile.FontSize,
-                _lastTranslatedText.Length,
-                useAdaptiveMaskSizing
-            );
+            var (dpiX, dpiY) = GetDpiScales();
+            double targetFontSize = ResolveTargetFontSize(_profile, dpiY);
             SubtitleText.FontSize = targetFontSize;
             SubtitleOutline.FontSize = targetFontSize;
 
             var textBrush = ResolveBrush(_profile.TextColor, Brushes.White);
             RenderFormattedText(_lastTranslatedText, textBrush);
 
-            var (dpiX, dpiY) = GetDpiScales();
             ApplyPlacementLayout(targetFontSize, dpiX, dpiY);
-
-            // Always cancel any active FadeOut animation clock so new subtitle stays 100% visible
-            BeginAnimation(OpacityProperty, null);
-            Opacity = 1.0;
 
             if (_profile.OverlayVisible && !IsVisible)
             {
                 Show();
+            }
+
+            if (_profile.SmoothTransitionsEnabled && wasHiddenOrFaded)
+            {
+                var fadeIn = new DoubleAnimation(Opacity, 1.0, TimeSpan.FromMilliseconds(120))
+                {
+                    EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
+                };
+                BeginAnimation(OpacityProperty, fadeIn);
+            }
+            else
+            {
+                BeginAnimation(OpacityProperty, null);
+                Opacity = 1.0;
             }
 
             if (_profile.OverlayVisible)
@@ -488,7 +618,7 @@ public partial class SubtitleOverlayWindow : Window
                 AssertTopMost();
             }
 
-            if (isFromCache)
+            if (isFromCache && _profile.ShowCacheIndicator)
             {
                 CacheIndicator.Text = "⚡ 0 ms (Önbellek)";
                 CacheIndicator.Visibility = Visibility.Visible;
@@ -496,6 +626,21 @@ public partial class SubtitleOverlayWindow : Window
             else
             {
                 CacheIndicator.Visibility = Visibility.Collapsed;
+            }
+
+            if (autoHideMs.HasValue && autoHideMs.Value > 0)
+            {
+                if (_autoHideTimer == null)
+                {
+                    _autoHideTimer = new DispatcherTimer();
+                    _autoHideTimer.Tick += (_, _) =>
+                    {
+                        _autoHideTimer.Stop();
+                        FadeOut();
+                    };
+                }
+                _autoHideTimer.Interval = TimeSpan.FromMilliseconds(autoHideMs.Value);
+                _autoHideTimer.Start();
             }
         });
     }
@@ -505,7 +650,11 @@ public partial class SubtitleOverlayWindow : Window
         Dispatcher.Invoke(() =>
         {
             if (_showingNoticeOnly) return;
-            var anim = new DoubleAnimation(1.0, 0.0, TimeSpan.FromMilliseconds(400));
+            _autoHideTimer?.Stop();
+            var anim = new DoubleAnimation(Opacity, 0.0, TimeSpan.FromMilliseconds(260))
+            {
+                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
+            };
             BeginAnimation(OpacityProperty, anim);
         });
     }

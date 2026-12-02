@@ -543,13 +543,13 @@ public partial class MainWindow : Window
 
     private void WireEngineEvents()
     {
-        _engine.SubtitleTranslatedWithBounds += (orig, trans, fromCache, ocrBounds) =>
+        _engine.SubtitleTranslatedRich += (orig, trans, fromCache, ocrBounds, lineBounds, ambientArgb) =>
         {
             Dispatcher.BeginInvoke(() =>
             {
                 try
                 {
-                    _overlay?.UpdateText(trans, fromCache, orig, ocrBounds);
+                    _overlay?.UpdateText(trans, fromCache, orig, ocrBounds, lineBounds, ambientArgb);
 
                     if (TxtLastOriginal != null) TxtLastOriginal.Text = orig;
                     if (TxtLastTranslated != null) TxtLastTranslated.Text = trans;
@@ -871,6 +871,7 @@ public partial class MainWindow : Window
     {
         if (_overlay == null || _engine?.CurrentProfile == null) return;
         _overlay.ApplyProfile(_engine.CurrentProfile, ComputeEffectiveRegion(), GetTargetScreenBounds());
+        UpdateLiveSubtitlePreview();
     }
 
     private SubtitleRegion ComputeEffectiveRegion()
@@ -1969,6 +1970,11 @@ public partial class MainWindow : Window
         _engine.CurrentProfile.ShowBorderFrame = ChkShowBorderFrame?.IsChecked ?? true;
         _engine.CurrentProfile.BarWidthPercent = (int)(SliderBarWidth?.Value ?? 0);
         _engine.CurrentProfile.BarPaddingPx = (int)(SliderBarPadding?.Value ?? 12);
+        _engine.CurrentProfile.AutoMatchGameFontSize = ChkAutoMatchFontSize?.IsChecked ?? true;
+        _engine.CurrentProfile.MaskMicroFitEnabled = ChkMaskMicroFit?.IsChecked ?? true;
+        _engine.CurrentProfile.AdaptiveMaskColorEnabled = ChkAdaptiveMaskColor?.IsChecked ?? true;
+        _engine.CurrentProfile.SmoothTransitionsEnabled = ChkSmoothTransitions?.IsChecked ?? true;
+        _engine.CurrentProfile.ShowCacheIndicator = ChkShowCacheBadge?.IsChecked ?? false;
 
         _engine.CurrentProfile.TtsEnabled = ChkTtsEnabled.IsChecked ?? false;
         _engine.CurrentProfile.TtsVolume = SliderTtsVolume.Value / 100.0;
@@ -2102,6 +2108,13 @@ public partial class MainWindow : Window
                 if (SliderBarWidth != null) SliderBarWidth.Value = p.BarWidthPercent;
                 if (SliderBarPadding != null) SliderBarPadding.Value = p.BarPaddingPx;
                 if (ChkQuickTts != null) ChkQuickTts.IsChecked = p.TtsEnabled;
+                if (ChkAutoMatchFontSize != null) ChkAutoMatchFontSize.IsChecked = p.AutoMatchGameFontSize;
+                if (ChkMaskMicroFit != null) ChkMaskMicroFit.IsChecked = p.MaskMicroFitEnabled;
+                if (ChkAdaptiveMaskColor != null) ChkAdaptiveMaskColor.IsChecked = p.AdaptiveMaskColorEnabled;
+                if (ChkSmoothTransitions != null) ChkSmoothTransitions.IsChecked = p.SmoothTransitionsEnabled;
+                if (ChkShowCacheBadge != null) ChkShowCacheBadge.IsChecked = p.ShowCacheIndicator;
+                HighlightStylePresetButton(p.StylePreset);
+                _overlay?.ResetFontSmoothing();
 
                 if (SliderRoiTop != null) SliderRoiTop.Value = p.RoiTopPercent;
                 if (SliderRoiBottom != null) SliderRoiBottom.Value = p.RoiBottomPercent;
@@ -2669,6 +2682,221 @@ public partial class MainWindow : Window
         ApplyProfileToOverlay();
     }
 
+    private void OnSubtitleStylePresetClicked(object sender, RoutedEventArgs e)
+    {
+        if (_engine?.CurrentProfile == null || sender is not Button btn || btn.Tag is not string tag) return;
+        if (!Enum.TryParse<SubtitleStylePreset>(tag, out var preset)) return;
+
+        var p = _engine.CurrentProfile;
+        p.StylePreset = preset;
+
+        _isUpdatingUi = true;
+        try
+        {
+            switch (preset)
+            {
+                case SubtitleStylePreset.ObsidianCinema:
+                    p.ShowBorderFrame = true;
+                    p.OverlayOpacity = 0.92;
+                    p.OverlayCornerRadius = 10.0;
+                    p.TextStrokeThickness = 1.5;
+                    p.BackgroundColor = "#D9101218";
+                    break;
+
+                case SubtitleStylePreset.NetflixClean:
+                    p.ShowBorderFrame = false;
+                    p.OverlayOpacity = 0.0;
+                    p.OverlayCornerRadius = 0.0;
+                    p.TextStrokeThickness = 2.5;
+                    break;
+
+                case SubtitleStylePreset.SoftMask:
+                    p.ShowBorderFrame = false;
+                    p.OverlayOpacity = 0.95;
+                    p.OverlayCornerRadius = 8.0;
+                    p.TextStrokeThickness = 1.5;
+                    p.BackgroundColor = "#EB0A0C12";
+                    break;
+
+                case SubtitleStylePreset.Custom:
+                default:
+                    break;
+            }
+
+            if (ChkShowBorderFrame != null) ChkShowBorderFrame.IsChecked = p.ShowBorderFrame;
+            if (SliderOpacity != null) SliderOpacity.Value = p.OverlayOpacity;
+            if (SliderCornerRadius != null) SliderCornerRadius.Value = p.OverlayCornerRadius;
+            if (SliderStroke != null) SliderStroke.Value = p.TextStrokeThickness;
+        }
+        finally
+        {
+            _isUpdatingUi = false;
+        }
+
+        HighlightStylePresetButton(preset);
+        ApplyProfileToOverlay();
+    }
+
+    private void OnSmartSubtitleOptionChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+        var p = _engine.CurrentProfile;
+        if (ChkAutoMatchFontSize != null) p.AutoMatchGameFontSize = ChkAutoMatchFontSize.IsChecked ?? true;
+        if (ChkMaskMicroFit != null) p.MaskMicroFitEnabled = ChkMaskMicroFit.IsChecked ?? true;
+        if (ChkAdaptiveMaskColor != null) p.AdaptiveMaskColorEnabled = ChkAdaptiveMaskColor.IsChecked ?? true;
+        if (ChkSmoothTransitions != null) p.SmoothTransitionsEnabled = ChkSmoothTransitions.IsChecked ?? true;
+        if (ChkShowCacheBadge != null) p.ShowCacheIndicator = ChkShowCacheBadge.IsChecked ?? false;
+
+        ApplyProfileToOverlay();
+    }
+
+    private void HighlightStylePresetButton(SubtitleStylePreset preset)
+    {
+        var activeBg = new SolidColorBrush(Color.FromRgb(0x25, 0x22, 0x38));
+        var activeBorder = new SolidColorBrush(Color.FromRgb(0x7C, 0x6C, 0xFF));
+        var activeFg = new SolidColorBrush(Color.FromRgb(0xF4, 0xF4, 0xF6));
+        var idleBg = new SolidColorBrush(Color.FromRgb(0x18, 0x18, 0x1E));
+        var idleBorder = new SolidColorBrush(Color.FromRgb(0x26, 0x26, 0x30));
+        var idleFg = new SolidColorBrush(Color.FromRgb(0xCB, 0xD5, 0xE1));
+
+        void StyleBtn(Button? b, bool active)
+        {
+            if (b == null) return;
+            b.Background = active ? activeBg : idleBg;
+            b.BorderBrush = active ? activeBorder : idleBorder;
+            b.Foreground = active ? activeFg : idleFg;
+        }
+
+        StyleBtn(BtnStyleObsidian, preset == SubtitleStylePreset.ObsidianCinema);
+        StyleBtn(BtnStyleNetflix, preset == SubtitleStylePreset.NetflixClean);
+        StyleBtn(BtnStyleSoftMask, preset == SubtitleStylePreset.SoftMask);
+        StyleBtn(BtnStyleCustom, preset == SubtitleStylePreset.Custom);
+
+        if (TxtActiveStyleBadge != null)
+        {
+            TxtActiveStyleBadge.Text = preset switch
+            {
+                SubtitleStylePreset.ObsidianCinema => "Obsidian Sinema",
+                SubtitleStylePreset.NetflixClean => "Sinema / Netflix",
+                SubtitleStylePreset.SoftMask => "Yumuşak Maske",
+                _ => "Özel Stil"
+            };
+        }
+    }
+
+    private void UpdateLiveSubtitlePreview()
+    {
+        if (PreviewSubtitleBorder == null || PreviewSubtitleText == null || PreviewSubtitleOutline == null || _engine?.CurrentProfile == null)
+            return;
+
+        var p = _engine.CurrentProfile;
+        Brush textBrush = Brushes.White;
+        Brush strokeBrush = Brushes.Black;
+        try
+        {
+            if (new BrushConverter().ConvertFromString(p.TextColor) is Brush tb) textBrush = tb;
+            if (new BrushConverter().ConvertFromString(p.TextStrokeColor) is Brush sb) strokeBrush = sb;
+        }
+        catch { }
+
+        double previewSize = Math.Clamp(p.FontSize * 0.75, 13.0, 26.0);
+        var weight = p.IsBold || p.FontWeightName == "Bold"
+            ? FontWeights.Bold
+            : (p.FontWeightName == "Normal" ? FontWeights.Normal : FontWeights.SemiBold);
+
+        PreviewSubtitleText.FontSize = previewSize;
+        PreviewSubtitleOutline.FontSize = previewSize;
+        PreviewSubtitleText.FontWeight = weight;
+        PreviewSubtitleOutline.FontWeight = weight;
+        try
+        {
+            var ff = new FontFamily(p.FontFamilyName ?? "Segoe UI");
+            PreviewSubtitleText.FontFamily = ff;
+            PreviewSubtitleOutline.FontFamily = ff;
+        }
+        catch { }
+
+        PreviewSubtitleOutline.Foreground = strokeBrush;
+        if (strokeBrush is SolidColorBrush scb && PreviewStrokeGlow != null)
+        {
+            PreviewStrokeGlow.Color = scb.Color;
+        }
+        if (PreviewStrokeGlow != null) PreviewStrokeGlow.BlurRadius = p.TextStrokeThickness * 2.4;
+        PreviewSubtitleOutline.Visibility = p.TextStrokeThickness > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        PreviewSubtitleText.Inlines.Clear();
+        PreviewSubtitleOutline.Inlines.Clear();
+        const string speaker = "Commander";
+        const string body = "Sistemler çevrimiçi, sektöre iniş başlıyor.";
+        if (p.ColorizeSpeakerName)
+        {
+            var spBrush = new SolidColorBrush(Color.FromRgb(56, 189, 248));
+            PreviewSubtitleText.Inlines.Add(new System.Windows.Documents.Run($"{speaker}: ") { Foreground = spBrush, FontWeight = FontWeights.Bold });
+            PreviewSubtitleText.Inlines.Add(new System.Windows.Documents.Run(body) { Foreground = textBrush });
+            PreviewSubtitleOutline.Inlines.Add(new System.Windows.Documents.Run($"{speaker}: ") { FontWeight = FontWeights.Bold });
+            PreviewSubtitleOutline.Inlines.Add(new System.Windows.Documents.Run(body));
+        }
+        else
+        {
+            PreviewSubtitleText.Foreground = textBrush;
+            PreviewSubtitleText.Text = $"{speaker}: {body}";
+            PreviewSubtitleOutline.Text = $"{speaker}: {body}";
+        }
+
+        double padH = Math.Clamp(p.BarPaddingPx * 0.85, 6, 20);
+        double padV = Math.Clamp(padH * 0.45, 3, 10);
+        PreviewSubtitleBorder.Padding = new Thickness(padH, padV, padH, padV);
+        PreviewSubtitleBorder.CornerRadius = p.StylePreset switch
+        {
+            SubtitleStylePreset.ObsidianCinema => new CornerRadius(10),
+            SubtitleStylePreset.SoftMask => new CornerRadius(8),
+            _ => new CornerRadius(p.OverlayCornerRadius)
+        };
+
+        if (p.MaskModeEnabled)
+        {
+            PreviewSubtitleBorder.Background = p.AdaptiveMaskColorEnabled
+                ? new SolidColorBrush(Color.FromArgb(0xF2, 0x10, 0x16, 0x22)) // Simulated Chameleon tint from dark blue scene
+                : new SolidColorBrush(Color.FromArgb(0xEE, 0x0C, 0x0E, 0x14));
+            PreviewSubtitleBorder.Opacity = 1.0;
+            PreviewSubtitleBorder.BorderThickness = new Thickness(0);
+        }
+        else if (p.StylePreset == SubtitleStylePreset.NetflixClean)
+        {
+            PreviewSubtitleBorder.Background = Brushes.Transparent;
+            PreviewSubtitleBorder.Opacity = 1.0;
+            PreviewSubtitleBorder.BorderThickness = new Thickness(0);
+        }
+        else if (p.StylePreset == SubtitleStylePreset.SoftMask)
+        {
+            PreviewSubtitleBorder.Background = new SolidColorBrush(Color.FromArgb(0xEB, 0x0A, 0x0C, 0x12));
+            PreviewSubtitleBorder.Opacity = p.OverlayOpacity;
+            PreviewSubtitleBorder.BorderThickness = new Thickness(0);
+        }
+        else if (p.StylePreset == SubtitleStylePreset.ObsidianCinema)
+        {
+            PreviewSubtitleBorder.Background = new SolidColorBrush(Color.FromArgb(0xD9, 0x10, 0x12, 0x18));
+            PreviewSubtitleBorder.Opacity = p.OverlayOpacity;
+            PreviewSubtitleBorder.BorderThickness = new Thickness(p.ShowBorderFrame ? 1.0 : 0.0);
+            PreviewSubtitleBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(0x38, 0x7C, 0x6C, 0xFF));
+        }
+        else
+        {
+            try
+            {
+                PreviewSubtitleBorder.Background = new BrushConverter().ConvertFromString(p.BackgroundColor) as Brush
+                    ?? new SolidColorBrush(Color.FromArgb(204, 11, 14, 20));
+            }
+            catch
+            {
+                PreviewSubtitleBorder.Background = new SolidColorBrush(Color.FromArgb(204, 11, 14, 20));
+            }
+            PreviewSubtitleBorder.Opacity = p.OverlayOpacity;
+            PreviewSubtitleBorder.BorderThickness = new Thickness(p.ShowBorderFrame ? 1.5 : 0.0);
+            PreviewSubtitleBorder.BorderBrush = new SolidColorBrush(Color.FromArgb(112, 56, 117, 232));
+        }
+    }
+
     private void OnResetBarSettingsClicked(object sender, RoutedEventArgs e)
     {
         if (_engine?.CurrentProfile == null) return;
@@ -2677,6 +2905,12 @@ public partial class MainWindow : Window
         try
         {
             p.PlacementMode = SubtitlePlacement.Cover;
+            p.StylePreset = SubtitleStylePreset.ObsidianCinema;
+            p.AutoMatchGameFontSize = true;
+            p.MaskMicroFitEnabled = true;
+            p.AdaptiveMaskColorEnabled = true;
+            p.SmoothTransitionsEnabled = true;
+            p.ShowCacheIndicator = false;
             p.FixedBottomOffsetPercent = 7.0;
             p.OverlayVisible = true;
             p.ShowInScreenCapture = true;
@@ -2713,6 +2947,12 @@ public partial class MainWindow : Window
             if (TxtCornerRadiusVal != null) TxtCornerRadiusVal.Text = "8 px";
             if (TxtFontSizeVal != null) TxtFontSizeVal.Text = "23 pt";
             if (TxtFixedBottomVal != null) TxtFixedBottomVal.Text = "%7";
+            if (ChkAutoMatchFontSize != null) ChkAutoMatchFontSize.IsChecked = true;
+            if (ChkMaskMicroFit != null) ChkMaskMicroFit.IsChecked = true;
+            if (ChkAdaptiveMaskColor != null) ChkAdaptiveMaskColor.IsChecked = true;
+            if (ChkSmoothTransitions != null) ChkSmoothTransitions.IsChecked = true;
+            if (ChkShowCacheBadge != null) ChkShowCacheBadge.IsChecked = false;
+            HighlightStylePresetButton(SubtitleStylePreset.ObsidianCinema);
         }
         finally
         {
@@ -2732,7 +2972,7 @@ public partial class MainWindow : Window
         _overlay.Show();
         const string orig = "Jason: Hello, this is a test subtitle — the bar will look like this.";
         const string trans = "Jason: Merhaba, bu bir test altyazısı — çerçeve böyle görünecek.";
-        _overlay.UpdateText(trans, isFromCache: false, originalText: orig, ocrBounds: null);
+        _overlay.UpdateText(trans, isFromCache: false, originalText: orig, ocrBounds: null, autoHideMs: 4500);
 
         if (TxtLastOriginal != null) TxtLastOriginal.Text = orig;
         if (TxtLastTranslated != null) TxtLastTranslated.Text = trans;

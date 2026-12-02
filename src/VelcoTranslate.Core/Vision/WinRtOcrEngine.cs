@@ -159,6 +159,7 @@ public class WinRtOcrEngine : IOcrEngine
         double maxY = double.MinValue;
         bool hasWord = false;
         var keptLines = new List<string>(result.Lines.Count);
+        var lineBounds = new List<OcrBounds>(result.Lines.Count);
 
         foreach (var line in result.Lines)
         {
@@ -171,6 +172,12 @@ public class WinRtOcrEngine : IOcrEngine
 
             keptLines.Add(lineText);
 
+            double lMinX = double.MaxValue;
+            double lMinY = double.MaxValue;
+            double lMaxX = double.MinValue;
+            double lMaxY = double.MinValue;
+            bool lineHasWord = false;
+
             foreach (var word in line.Words)
             {
                 var r = word.BoundingRect;
@@ -181,6 +188,22 @@ public class WinRtOcrEngine : IOcrEngine
                 if (r.X + r.Width > maxX) maxX = r.X + r.Width;
                 if (r.Y + r.Height > maxY) maxY = r.Y + r.Height;
                 hasWord = true;
+
+                if (r.X < lMinX) lMinX = r.X;
+                if (r.Y < lMinY) lMinY = r.Y;
+                if (r.X + r.Width > lMaxX) lMaxX = r.X + r.Width;
+                if (r.Y + r.Height > lMaxY) lMaxY = r.Y + r.Height;
+                lineHasWord = true;
+            }
+
+            if (lineHasWord && lMaxX > lMinX && lMaxY > lMinY)
+            {
+                var rawLineBounds = new OcrBounds(lMinX, lMinY, lMaxX - lMinX, lMaxY - lMinY);
+                var mappedLine = OcrImagePreprocessor.MapBoundsBackToOriginalRoi(rawLineBounds, scaleX, scaleY, padPx, origW, origH);
+                if (mappedLine != null && mappedLine.IsValid)
+                {
+                    lineBounds.Add(mappedLine);
+                }
             }
         }
 
@@ -195,6 +218,6 @@ public class WinRtOcrEngine : IOcrEngine
 
         OcrBounds? mappedBounds = OcrImagePreprocessor.MapBoundsBackToOriginalRoi(rawBounds, scaleX, scaleY, padPx, origW, origH);
         string text = string.Join(" ", keptLines).Trim();
-        return new OcrRecognitionResult(text, mappedBounds);
+        return new OcrRecognitionResult(text, mappedBounds, lineBounds.Count > 0 ? lineBounds : null);
     }
 }

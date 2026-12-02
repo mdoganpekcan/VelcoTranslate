@@ -102,8 +102,8 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         "gemini-2.5-flash-lite",
         "gemini-2.0-flash",
         "gemini-2.0-flash-lite",
-        "gemini-flash-latest",
-        "gemini-flash-lite-latest"
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest"
     };
 
     private readonly object _quotaLock = new();
@@ -274,7 +274,8 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                 currentAttemptModel = candidateModel;
 
                 string url = $"https://generativelanguage.googleapis.com/v1beta/models/{candidateModel}:generateContent";
-                bool supportsThinking = Array.IndexOf(ThinkingBudgetRetryModels, candidateModel) >= 0
+                bool supportsThinking = (Array.IndexOf(ThinkingBudgetRetryModels, candidateModel) >= 0
+                    || candidateModel.Contains("flash", StringComparison.OrdinalIgnoreCase))
                     && !_modelsWithoutThinkingConfig.Contains(candidateModel);
 
                 var requestBody = new
@@ -311,26 +312,40 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                 };
                 request.Headers.Add("x-goog-api-key", ApiKey.Trim());
 
-                HttpResponseMessage response = await activeClient.SendAsync(request, ct);
-
-                // thinkingBudget 400 ile desteklenmeyen model: HTTP 400 -> alan cikarilmis olarak yeniden dene.
-                if (response.StatusCode == HttpStatusCode.BadRequest && supportsThinking)
+                HttpResponseMessage response;
+                try
                 {
-                    response.Dispose();
-                    var retryBody = new
+                    response = await activeClient.SendAsync(request, ct);
+
+                    // thinkingBudget 400 ile desteklenmeyen model: HTTP 400 -> alan cikarilmis olarak yeniden dene.
+                    if (response.StatusCode == HttpStatusCode.BadRequest && supportsThinking)
                     {
-                        system_instruction = requestBody.system_instruction,
-                        contents = requestBody.contents,
-                        generationConfig = new { temperature = 0.2, maxOutputTokens = maxTokens }
-                    };
-                    string retryPayload = JsonSerializer.Serialize(retryBody);
-                    using var retryRequest = new HttpRequestMessage(HttpMethod.Post, url)
+                        response.Dispose();
+                        var retryBody = new
+                        {
+                            system_instruction = requestBody.system_instruction,
+                            contents = requestBody.contents,
+                            generationConfig = new { temperature = 0.2, maxOutputTokens = maxTokens }
+                        };
+                        string retryPayload = JsonSerializer.Serialize(retryBody);
+                        using var retryRequest = new HttpRequestMessage(HttpMethod.Post, url)
+                        {
+                            Content = new StringContent(retryPayload, Encoding.UTF8, "application/json")
+                        };
+                        retryRequest.Headers.Add("x-goog-api-key", ApiKey.Trim());
+                        response = await activeClient.SendAsync(retryRequest, ct);
+                        _modelsWithoutThinkingConfig.Add(candidateModel);
+                    }
+                }
+                catch (TaskCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    MarkModelCooldown(candidateModel, TimeSpan.FromSeconds(30));
+                    Log.Warn("GEMINI", $"Model '{candidateModel}' timed out; rotating to next candidate.");
+                    if (i + 1 < candidates.Count)
                     {
-                        Content = new StringContent(retryPayload, Encoding.UTF8, "application/json")
-                    };
-                    retryRequest.Headers.Add("x-goog-api-key", ApiKey.Trim());
-                    response = await activeClient.SendAsync(retryRequest, ct);
-                    _modelsWithoutThinkingConfig.Add(candidateModel);
+                        continue;
+                    }
+                    throw;
                 }
 
                 if (response.StatusCode is HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable or HttpStatusCode.NotFound)
@@ -339,7 +354,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                     {
                         HttpStatusCode.TooManyRequests => TimeSpan.FromSeconds(60),
                         HttpStatusCode.ServiceUnavailable => TimeSpan.FromSeconds(30),
-                        _ => TimeSpan.FromMinutes(10)
+                        _ => TimeSpan.FromMinutes(60)
                     };
 
                     MarkModelCooldown(candidateModel, cooldown);

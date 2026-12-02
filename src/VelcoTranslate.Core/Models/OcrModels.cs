@@ -9,6 +9,11 @@ public record OcrBounds(double X, double Y, double Width, double Height)
 }
 
 /// <summary>
-/// Recognized OCR text paired with the union bounding box of all detected words inside the ROI.
+/// Recognized OCR text paired with the union bounding box of all detected words inside the ROI,
+/// optional per-line bounding boxes, and optional sampled ambient mask color (ARGB).
 /// </summary>
-public record OcrRecognitionResult(string Text, OcrBounds? Bounds);
+public record OcrRecognitionResult(
+    string Text,
+    OcrBounds? Bounds,
+    IReadOnlyList<OcrBounds>? LineBounds = null,
+    uint? AmbientMaskColorArgb = null);

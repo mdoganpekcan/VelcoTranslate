@@ -33,20 +33,44 @@ public class CachingAndTranslationTests
         Assert.False(cache.TryGet("k2", out _));
     }
 
+    private sealed class StubTranslationProvider(string resultText) : ITranslationProvider
+    {
+        public string Name => "Stub";
+        public Task<TranslationResult> TranslateAsync(string text, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
+            => Task.FromResult(new TranslationResult(text, resultText, Name, 12, false, true));
+    }
+
     [Fact]
     public async Task TranslationManager_ReturnsCachedItemInstantly()
     {
-        var manager = new TranslationManager();
+        string tempCachePath = Path.Combine(Path.GetTempPath(), $"vt_cache_test_{Guid.NewGuid():N}.json");
+        try
+        {
+            using var diskCache = new DiskCacheService(tempCachePath, TimeSpan.FromSeconds(10));
+            var manager = new TranslationManager(diskCache);
+            var stub = new StubTranslationProvider("Merhaba dünya");
+            manager.PrimaryProvider = stub;
+            manager.FallbackProvider = stub;
 
-        // Prime the cache
-        var r1 = await manager.TranslateAsync("Hello", "en", "tr");
+            // Prime the cache with a phrase not in LocalDictionary
+            var r1 = await manager.TranslateAsync("Hello world from test", "en", "tr");
 
-        // Second lookup must come from cache with 0 ms latency
-        var r2 = await manager.TranslateAsync("Hello", "en", "tr");
+            // Second lookup must come from cache with 0 ms latency
+            var r2 = await manager.TranslateAsync("Hello world from test", "en", "tr");
 
-        Assert.True(r2.IsFromCache);
-        Assert.Equal(0, r2.LatencyMs);
-        Assert.Equal(r1.TranslatedText, r2.TranslatedText);
+            Assert.True(r1.IsSuccess);
+            Assert.False(r1.IsFromCache);
+            Assert.True(r2.IsFromCache);
+            Assert.Equal(0, r2.LatencyMs);
+            Assert.Equal(r1.TranslatedText, r2.TranslatedText);
+        }
+        finally
+        {
+            if (File.Exists(tempCachePath))
+            {
+                try { File.Delete(tempCachePath); } catch { }
+            }
+        }
     }
 
     [Fact]

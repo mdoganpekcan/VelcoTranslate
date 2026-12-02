@@ -161,19 +161,42 @@ public class TranslationManager
         // 5. Apply Game Glossary (Protect character names and game terms)
         string textToTranslate = Glossary.ProtectTerms(cleaned, out var glossaryReplacements);
 
-        // 6. Query Primary Provider (e.g. Gemini, DeepL, Google, etc.)
-        TranslationResult result = await PrimaryProvider.TranslateAsync(textToTranslate, sourceLang, targetLang, ct);
-
-        // 7. Query Fallback if primary failed
-        if (!result.IsSuccess && FallbackProvider != null && FallbackProvider != PrimaryProvider)
+        // 6 & 7. Query Primary Provider with bounded budget when a FallbackProvider exists
+        TranslationResult result;
+        if (FallbackProvider != null && FallbackProvider != PrimaryProvider)
         {
-            result = await FallbackProvider.TranslateAsync(textToTranslate, sourceLang, targetLang, ct);
+            using var primaryCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            primaryCts.CancelAfter(TimeSpan.FromMilliseconds(2200));
+            result = await PrimaryProvider.TranslateAsync(textToTranslate, sourceLang, targetLang, primaryCts.Token);
+
+            if (!result.IsSuccess)
+            {
+                Log.Warn("TRANSLATE", $"Primary provider [{PrimaryProvider.Name}] failed ({result.ErrorMessage}); trying fallback [{FallbackProvider.Name}].");
+                if (!ct.IsCancellationRequested)
+                {
+                    using var fallbackCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    fallbackCts.CancelAfter(TimeSpan.FromMilliseconds(1800));
+                    result = await FallbackProvider.TranslateAsync(textToTranslate, sourceLang, targetLang, fallbackCts.Token);
+                }
+            }
+
+            // 7b. Secondary free fallback (MyMemory) if both primary and fallback failed
+            if (!result.IsSuccess && !ct.IsCancellationRequested && _myMemory != PrimaryProvider && _myMemory != FallbackProvider)
+            {
+                Log.Warn("TRANSLATE", $"Fallback provider [{FallbackProvider.Name}] failed ({result.ErrorMessage}); trying [{_myMemory.Name}].");
+                result = await _myMemory.TranslateAsync(textToTranslate, sourceLang, targetLang, ct);
+            }
         }
-
-        // 7b. Secondary free fallback (MyMemory) if both primary and Google fallback failed
-        if (!result.IsSuccess && _myMemory != PrimaryProvider && _myMemory != FallbackProvider)
+        else
         {
-            result = await _myMemory.TranslateAsync(textToTranslate, sourceLang, targetLang, ct);
+            result = await PrimaryProvider.TranslateAsync(textToTranslate, sourceLang, targetLang, ct);
+
+            // 7b. Secondary free fallback (MyMemory) if primary failed
+            if (!result.IsSuccess && !ct.IsCancellationRequested && _myMemory != PrimaryProvider)
+            {
+                Log.Warn("TRANSLATE", $"Primary provider [{PrimaryProvider.Name}] failed ({result.ErrorMessage}); trying [{_myMemory.Name}].");
+                result = await _myMemory.TranslateAsync(textToTranslate, sourceLang, targetLang, ct);
+            }
         }
 
         // 8. Restore Protected Terms

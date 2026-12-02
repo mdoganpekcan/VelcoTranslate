@@ -180,15 +180,37 @@ public class RapidOcrEngine : IOcrEngine, IDisposable
         double minY = double.MaxValue;
         double maxX = double.MinValue;
         double maxY = double.MinValue;
+        var lineBounds = new List<OcrBounds>(blocks.Count);
 
         foreach (var block in blocks)
         {
+            double bMinX = double.MaxValue;
+            double bMinY = double.MaxValue;
+            double bMaxX = double.MinValue;
+            double bMaxY = double.MinValue;
+
             foreach (var pt in block.BoxPoints)
             {
                 if (pt.X < minX) minX = pt.X;
                 if (pt.Y < minY) minY = pt.Y;
                 if (pt.X > maxX) maxX = pt.X;
                 if (pt.Y > maxY) maxY = pt.Y;
+
+                if (pt.X < bMinX) bMinX = pt.X;
+                if (pt.Y < bMinY) bMinY = pt.Y;
+                if (pt.X > bMaxX) bMaxX = pt.X;
+                if (pt.Y > bMaxY) bMaxY = pt.Y;
+            }
+
+            if (bMaxX > bMinX && bMaxY > bMinY)
+            {
+                var rawLine = new OcrBounds(bMinX, bMinY, bMaxX - bMinX, bMaxY - bMinY);
+                var mappedLine = OcrImagePreprocessor.MapBoundsBackToOriginalRoi(
+                    rawLine, scaleX, scaleY, padPx, origW, origH);
+                if (mappedLine != null && mappedLine.IsValid)
+                {
+                    lineBounds.Add(mappedLine);
+                }
             }
         }
 
@@ -199,7 +221,7 @@ public class RapidOcrEngine : IOcrEngine, IDisposable
         OcrBounds? mappedBounds = OcrImagePreprocessor.MapBoundsBackToOriginalRoi(
             rawBounds, scaleX, scaleY, padPx, origW, origH);
 
-        return new OcrRecognitionResult(text, mappedBounds);
+        return new OcrRecognitionResult(text, mappedBounds, lineBounds.Count > 0 ? lineBounds : null);
     }
 
     private static double MinX(SKPointI[] points) => points.Min(p => p.X);

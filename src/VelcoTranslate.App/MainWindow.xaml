@@ -1009,10 +1009,84 @@
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="0,12,0,15">
 
-                        <!-- Placement & Quick Toggles -->
-                        <Border Background="#101520" CornerRadius="8" Padding="14" BorderBrush="#1C2433" BorderThickness="1" Margin="0,0,0,12">
+                        <!-- Live Subtitle Preview & Style Presets -->
+                        <Border Background="#141418" CornerRadius="10" Padding="14" BorderBrush="#23232A" BorderThickness="1" Margin="0,0,0,12">
                             <StackPanel>
-                                <TextBlock Text="📍 Altyazı Konumu &amp; Hızlı Anahtarlar" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,10"/>
+                                <DockPanel Margin="0,0,0,10">
+                                    <TextBlock Text="✨ Canlı Altyazı Önizleme &amp; Hazır Stiller" FontSize="14" FontWeight="Bold" Foreground="#A78BFA" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="TxtActiveStyleBadge" Text="Obsidian Sinema" FontSize="11" FontWeight="SemiBold" Foreground="#10B981" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                </DockPanel>
+
+                                <!-- Atmospheric Mock Game Scene Strip -->
+                                <Border Height="96" CornerRadius="8" BorderBrush="#2A2A35" BorderThickness="1" ClipToBounds="True" Margin="0,0,0,12">
+                                    <Border.Background>
+                                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+                                            <GradientStop Color="#161D2E" Offset="0.0"/>
+                                            <GradientStop Color="#1E293B" Offset="0.45"/>
+                                            <GradientStop Color="#121822" Offset="1.0"/>
+                                        </LinearGradientBrush>
+                                    </Border.Background>
+                                    <Grid>
+                                        <TextBlock Text="OYUN SAHNESİ ÖNİZLEMESİ" FontSize="10" FontWeight="Bold" Foreground="#3394A3B8" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="10,7,0,0"/>
+                                        <Border x:Name="PreviewSubtitleBorder"
+                                                Background="#D9101218"
+                                                BorderBrush="#387C6CFF"
+                                                BorderThickness="1"
+                                                CornerRadius="10"
+                                                Padding="14,7"
+                                                HorizontalAlignment="Center"
+                                                VerticalAlignment="Center"
+                                                MaxWidth="520">
+                                            <Border.Effect>
+                                                <DropShadowEffect x:Name="PreviewBorderShadow" BlurRadius="14" ShadowDepth="2" Direction="270" Color="#000000" Opacity="0.8"/>
+                                            </Border.Effect>
+                                            <Grid HorizontalAlignment="Center">
+                                                <TextBlock x:Name="PreviewSubtitleOutline"
+                                                           Text="Commander: Sistemler çevrimiçi, sektöre iniş başlıyor."
+                                                           FontSize="17"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="#000000"
+                                                           TextWrapping="Wrap"
+                                                           TextAlignment="Center"
+                                                           HorizontalAlignment="Center">
+                                                    <TextBlock.Effect>
+                                                        <DropShadowEffect x:Name="PreviewStrokeGlow" BlurRadius="5" ShadowDepth="0" Color="#000000" Opacity="1.0"/>
+                                                    </TextBlock.Effect>
+                                                </TextBlock>
+                                                <TextBlock x:Name="PreviewSubtitleText"
+                                                           FontSize="17"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="#FFFFFF"
+                                                           TextWrapping="Wrap"
+                                                           TextAlignment="Center"
+                                                           HorizontalAlignment="Center"/>
+                                            </Grid>
+                                        </Border>
+                                    </Grid>
+                                </Border>
+
+                                <!-- 4 Modern Style Presets -->
+                                <UniformGrid Columns="4" Margin="0,0,0,4">
+                                    <Button x:Name="BtnStyleObsidian" Tag="ObsidianCinema" Content="🌑 Obsidian Sinema" Padding="8,7" Margin="0,0,6,0"
+                                            Background="#252238" Foreground="#F4F4F6" BorderBrush="#7C6CFF" BorderThickness="1" Cursor="Hand"
+                                            Click="OnSubtitleStylePresetClicked"/>
+                                    <Button x:Name="BtnStyleNetflix" Tag="NetflixClean" Content="🎬 Sinema / Netflix" Padding="8,7" Margin="3,0,3,0"
+                                            Background="#18181E" Foreground="#CBD5E1" BorderBrush="#262630" BorderThickness="1" Cursor="Hand"
+                                            Click="OnSubtitleStylePresetClicked"/>
+                                    <Button x:Name="BtnStyleSoftMask" Tag="SoftMask" Content="🎭 Yumuşak Maske" Padding="8,7" Margin="3,0,3,0"
+                                            Background="#18181E" Foreground="#CBD5E1" BorderBrush="#262630" BorderThickness="1" Cursor="Hand"
+                                            Click="OnSubtitleStylePresetClicked"/>
+                                    <Button x:Name="BtnStyleCustom" Tag="Custom" Content="🎛️ Özel" Padding="8,7" Margin="6,0,0,0"
+                                            Background="#18181E" Foreground="#CBD5E1" BorderBrush="#262630" BorderThickness="1" Cursor="Hand"
+                                            Click="OnSubtitleStylePresetClicked"/>
+                                </UniformGrid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Placement & Quick Toggles -->
+                        <Border Background="#141418" CornerRadius="10" Padding="14" BorderBrush="#23232A" BorderThickness="1" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="📍 Altyazı Konumu &amp; Akıllı Özellikler" FontSize="14" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,10"/>
 
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
@@ -1046,8 +1120,18 @@
                                               Checked="OnQuickStyleToggleChanged" Unchecked="OnQuickStyleToggleChanged"/>
                                     <CheckBox x:Name="ChkColorizeSpeaker" Content="Konuşmacı adı renkli" Foreground="#38BDF8" IsChecked="True" Margin="0,0,18,6"
                                               Checked="OnQuickStyleToggleChanged" Unchecked="OnQuickStyleToggleChanged"/>
-                                    <CheckBox x:Name="ChkQuickTts" Content="Türkçe Dublaj (TTS)" Foreground="#ECEFF4" IsChecked="False" Margin="0,0,0,6"
+                                    <CheckBox x:Name="ChkQuickTts" Content="Türkçe Dublaj (TTS)" Foreground="#ECEFF4" IsChecked="False" Margin="0,0,18,6"
                                               Checked="OnQuickTtsChanged" Unchecked="OnQuickTtsChanged"/>
+                                    <CheckBox x:Name="ChkAutoMatchFontSize" Content="Oyun Font Boyutunu Otomatik Eşitle" Foreground="#A78BFA" IsChecked="True" Margin="0,0,18,6"
+                                              Checked="OnSmartSubtitleOptionChanged" Unchecked="OnSmartSubtitleOptionChanged"/>
+                                    <CheckBox x:Name="ChkMaskMicroFit" Content="Maskede Metne Göre Mikro Boyut (±px)" Foreground="#ECEFF4" IsChecked="True" Margin="0,0,18,6"
+                                              Checked="OnSmartSubtitleOptionChanged" Unchecked="OnSmartSubtitleOptionChanged"/>
+                                    <CheckBox x:Name="ChkAdaptiveMaskColor" Content="Bukalemun Maske (Oyun Rengine Uyum)" Foreground="#10B981" IsChecked="True" Margin="0,0,18,6"
+                                              Checked="OnSmartSubtitleOptionChanged" Unchecked="OnSmartSubtitleOptionChanged"/>
+                                    <CheckBox x:Name="ChkSmoothTransitions" Content="Yumuşak Geçiş Animasyonu" Foreground="#ECEFF4" IsChecked="True" Margin="0,0,18,6"
+                                              Checked="OnSmartSubtitleOptionChanged" Unchecked="OnSmartSubtitleOptionChanged"/>
+                                    <CheckBox x:Name="ChkShowCacheBadge" Content="Önbellek Rozetini Göster" Foreground="#94A3B8" IsChecked="False" Margin="0,0,0,6"
+                                              Checked="OnSmartSubtitleOptionChanged" Unchecked="OnSmartSubtitleOptionChanged"/>
                                 </WrapPanel>
                             </StackPanel>
                         </Border>
