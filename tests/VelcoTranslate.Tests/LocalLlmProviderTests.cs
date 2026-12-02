@@ -52,4 +52,14 @@ public class LocalLlmProviderTests
         Assert.False(failOk);
         Assert.Contains("Connection refused", failMsg);
     }
+
+    [Fact]
+    public void LocalLlmCatalog_ProvidesHardwareTieredRecommendationsAndPullCommands()
+    {
+        Assert.Equal(3, LocalLlmCatalog.RecommendedModels.Count);
+        Assert.Contains(LocalLlmCatalog.RecommendedModels, m => m.ModelId == "qwen2.5:3b");
+        Assert.Contains(LocalLlmCatalog.RecommendedModels, m => m.ModelId == "qwen2.5:7b" && m.IsDefaultRecommended);
+        Assert.Contains(LocalLlmCatalog.RecommendedModels, m => m.ModelId == "gemma3:12b");
+        Assert.Equal("ollama pull qwen2.5:7b", LocalLlmCatalog.GetOllamaPullCommand("qwen2.5:7b"));
+    }
 }

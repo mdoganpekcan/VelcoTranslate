@@ -233,6 +233,12 @@
                             <TextBlock x:Name="TxtCacheHit" Text="Hazır" FontSize="11" FontWeight="SemiBold" Foreground="#4ADE80"/>
                         </StackPanel>
                     </Border>
+                    <Button x:Name="BtnToggleHistoryQuick" Content="📜" ToolTip="Diyalog Geçmişi (F11)"
+                            Width="28" Height="26" FontSize="11" BorderBrush="#23232A" BorderThickness="1"
+                            Background="#141418" Foreground="#00E5FF" Cursor="Hand" Margin="0,0,6,0" Click="OnToggleHistoryClicked"/>
+                    <Button x:Name="BtnSnipQuick" Content="🔍" ToolTip="Anlık Bölge Çevirisi (F7)"
+                            Width="28" Height="26" FontSize="11" BorderBrush="#23232A" BorderThickness="1"
+                            Background="#141418" Foreground="#FBBF24" Cursor="Hand" Margin="0,0,6,0" Click="OnSnipTranslateClicked"/>
                     <Button x:Name="BtnClearCache" Content="🗑️" ToolTip="Çeviri Önbelleğini Temizle"
                             Width="28" Height="26" FontSize="11" BorderBrush="#23232A" BorderThickness="1"
                             Background="#141418" Foreground="#FF5252" Cursor="Hand" Click="OnClearCacheClicked">
@@ -468,6 +474,15 @@
                                                         <TextBlock Text="OKUNAN ALAN" FontSize="22" FontWeight="Bold" Foreground="#FFFFFF"/>
                                                     </Border>
                                                 </Border>
+                                                <Border x:Name="PreviewSecondaryRoiBox"
+                                                        BorderBrush="#F59E0B" BorderThickness="4"
+                                                        Background="#33F59E0B" CornerRadius="6"
+                                                        Canvas.Left="320" Canvas.Top="36" Width="960" Height="126"
+                                                        Visibility="Collapsed">
+                                                    <Border Background="#CCF59E0B" HorizontalAlignment="Left" VerticalAlignment="Top" Padding="10,3" CornerRadius="4">
+                                                        <TextBlock Text="2. BÖLGE (HUD / GÖREV)" FontSize="20" FontWeight="Bold" Foreground="#0B0E14"/>
+                                                    </Border>
+                                                </Border>
                                             </Canvas>
                                         </Grid>
                                     </Viewbox>
@@ -516,6 +531,35 @@
                                         <Slider x:Name="SliderRoiRight" Minimum="5" Maximum="100" Value="84" ValueChanged="OnRoiPercentSliderChanged"/>
                                     </StackPanel>
                                 </Grid>
+
+                                <!-- Multi-ROI (2. Bölge) Bar -->
+                                <Border Background="#0A0F18" BorderBrush="#1C2738" BorderThickness="1" CornerRadius="6" Padding="10,7" Margin="0,0,0,8">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <CheckBox x:Name="ChkEnableSecondaryRoi"
+                                                  Content="2. Bölgeyi Aktif Et (Üst görev / ipucu / HUD)"
+                                                  Foreground="#FDE68A" FontSize="11.5" FontWeight="SemiBold"
+                                                  VerticalAlignment="Center"
+                                                  Checked="OnSecondaryRoiToggleChanged"
+                                                  Unchecked="OnSecondaryRoiToggleChanged"/>
+                                        <TextBlock x:Name="TxtSecondaryRoiCoords"
+                                                   Grid.Column="1"
+                                                   Text="384,43 (1152×151)"
+                                                   Foreground="#94A3B8" FontSize="11"
+                                                   VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <Button Grid.Column="2"
+                                                Content="🎯 2. Bölgeyi Çiz"
+                                                Padding="10,4"
+                                                Background="#2B2110" Foreground="#FBBF24"
+                                                BorderBrush="#F59E0B" BorderThickness="1"
+                                                FontSize="11" FontWeight="SemiBold" Cursor="Hand"
+                                                Click="OnSelectSecondaryRoiClicked"/>
+                                    </Grid>
+                                </Border>
 
                                 <!-- Live Last Read & Translated Mini Box -->
                                 <Border Background="#0A0F18" BorderBrush="#1C2738" BorderThickness="1" CornerRadius="6" Padding="10">
@@ -571,10 +615,14 @@
                                     <Border Background="#0A0F18" BorderBrush="#1C2738" BorderThickness="1" CornerRadius="4" Padding="8,3" HorizontalAlignment="Left" VerticalAlignment="Center">
                                         <TextBlock x:Name="TxtBoundProcessBadge" Text="Bağlı Süreç: Yok (Genel)" FontSize="11" Foreground="#8F9BB3"/>
                                     </Border>
-                                    <CheckBox Grid.Column="1" x:Name="ChkAutoSwitchProfile"
-                                              Content="Oyun odaklanınca profili otomatik seç"
-                                              Foreground="#CBD5E1" FontSize="11.5" IsChecked="True" VerticalAlignment="Center"
-                                              Checked="OnAutoSwitchProfileChanged" Unchecked="OnAutoSwitchProfileChanged"/>
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button Content="📦 Paket Dışa Aktar" Margin="0,0,6,0" Padding="8,4" Background="#162032" Foreground="#38BDF8" FontSize="11" BorderThickness="0" Cursor="Hand" ToolTip="Çeviri önbelleğini .velcopack olarak paylaş" Click="OnExportVelcoPackClicked"/>
+                                        <Button Content="📦 Paket İçe Aktar" Margin="0,0,12,0" Padding="8,4" Background="#162032" Foreground="#4ADE80" FontSize="11" BorderThickness="0" Cursor="Hand" ToolTip="Hazır .velcopack çeviri paketi yükle (0 ms)" Click="OnImportVelcoPackClicked"/>
+                                        <CheckBox x:Name="ChkAutoSwitchProfile"
+                                                  Content="Oyun odaklanınca profili otomatik seç"
+                                                  Foreground="#CBD5E1" FontSize="11.5" IsChecked="True" VerticalAlignment="Center"
+                                                  Checked="OnAutoSwitchProfileChanged" Unchecked="OnAutoSwitchProfileChanged"/>
+                                    </StackPanel>
                                 </Grid>
                             </StackPanel>
                         </Border>
@@ -892,17 +940,61 @@
                                         <TextBox x:Name="TxtOpenAiUrl" Text="http://127.0.0.1:20128/v1"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Margin="8,0,0,0">
-                                        <TextBlock Text="Model İsmi" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,3"/>
-                                        <TextBox x:Name="TxtOpenAiModel" Text="gemini-3.8-flash"/>
+                                        <TextBlock Text="Model İsmi (Otomatik Liste / Elle)" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,3"/>
+                                        <ComboBox x:Name="CmbOpenAiModel" IsEditable="True" Text="qwen2.5:7b" SelectionChanged="OnOpenAiModelSelectionChanged"/>
                                     </StackPanel>
                                 </Grid>
                                 <WrapPanel Margin="24,8,0,0">
-                                    <Button Content="🦙 Ollama" Click="OnOllamaPresetClicked" Padding="8,4" Margin="0,0,6,0" FontSize="11" Background="#1E2636" Foreground="#E2E8F0" BorderThickness="0"/>
-                                    <Button Content="⚡ LM Studio" Click="OnLmStudioPresetClicked" Padding="8,4" Margin="0,0,6,0" FontSize="11" Background="#1E2636" Foreground="#E2E8F0" BorderThickness="0"/>
-                                    <Button Content="🔍 Modelleri Tara" Click="OnScanLocalModelsClicked" Padding="8,4" Margin="0,0,6,0" FontSize="11" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0"/>
-                                    <Button Content="🩺 Test Et" Click="OnTestLocalLlmClicked" Padding="8,4" Margin="0,0,8,0" FontSize="11" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0"/>
+                                    <Button Content="🦙 Ollama" Click="OnOllamaPresetClicked" Padding="8,4" Margin="0,0,6,0" FontSize="11" Background="#1E2636" Foreground="#E2E8F0" BorderThickness="0" Cursor="Hand"/>
+                                    <Button Content="⚡ LM Studio" Click="OnLmStudioPresetClicked" Padding="8,4" Margin="0,0,6,0" FontSize="11" Background="#1E2636" Foreground="#E2E8F0" BorderThickness="0" Cursor="Hand"/>
+                                    <Button Content="🔍 Modelleri Tara" Click="OnScanLocalModelsClicked" Padding="8,4" Margin="0,0,6,0" FontSize="11" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand"/>
+                                    <Button Content="🩺 Test Et" Click="OnTestLocalLlmClicked" Padding="8,4" Margin="0,0,8,0" FontSize="11" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0" Cursor="Hand"/>
                                     <TextBlock x:Name="TxtLocalLlmStatus" Text="" FontSize="11" Foreground="#8F9BB3" VerticalAlignment="Center"/>
                                 </WrapPanel>
+                                <Border Margin="24,10,0,0" Background="#0A0F18" BorderBrush="#1C2433" BorderThickness="1" CornerRadius="6" Padding="10,8">
+                                    <StackPanel>
+                                        <TextBlock Text="💡 Önerilen Yerel Modeller (Donanıma Göre)" FontSize="11.5" FontWeight="Bold" Foreground="#00E5FF" Margin="0,0,0,6"/>
+                                        <Grid Margin="0,0,0,5">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="qwen2.5:3b  •  Hafif (Düşük / Orta PC • ~2.5 GB RAM / 4 GB VRAM)" FontSize="11" FontWeight="SemiBold" Foreground="#E2E8F0"/>
+                                                <TextBlock Text="Çok hızlı, düşük sistem dostu, temiz Türkçe" FontSize="10.5" Foreground="#8F9BB3"/>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="⬇ Kur" Tag="qwen2.5:3b" Click="OnPullLocalModelClicked" Padding="8,3" Margin="6,0,4,0" FontSize="10.5" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand"/>
+                                            <Button Grid.Column="2" Content="📋 Komut" Tag="qwen2.5:3b" Click="OnCopyPullCommandClicked" Padding="8,3" FontSize="10.5" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0" Cursor="Hand"/>
+                                        </Grid>
+                                        <Grid Margin="0,0,0,5">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="qwen2.5:7b  •  Dengeli / Önerilen (6–8 GB VRAM)" FontSize="11" FontWeight="SemiBold" Foreground="#4ADE80"/>
+                                                <TextBlock Text="Oyun diyaloglarında yüksek Türkçe kalitesi ve akıcılık" FontSize="10.5" Foreground="#8F9BB3"/>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="⬇ Kur" Tag="qwen2.5:7b" Click="OnPullLocalModelClicked" Padding="8,3" Margin="6,0,4,0" FontSize="10.5" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand"/>
+                                            <Button Grid.Column="2" Content="📋 Komut" Tag="qwen2.5:7b" Click="OnCopyPullCommandClicked" Padding="8,3" FontSize="10.5" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0" Cursor="Hand"/>
+                                        </Grid>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel>
+                                                <TextBlock Text="gemma3:12b  •  Yüksek Kalite (Güçlü PC • 10–12+ GB VRAM)" FontSize="11" FontWeight="SemiBold" Foreground="#FBBF24"/>
+                                                <TextBlock Text="En doğal ve edebi oyun çevirisi" FontSize="10.5" Foreground="#8F9BB3"/>
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Content="⬇ Kur" Tag="gemma3:12b" Click="OnPullLocalModelClicked" Padding="8,3" Margin="6,0,4,0" FontSize="10.5" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand"/>
+                                            <Button Grid.Column="2" Content="📋 Komut" Tag="gemma3:12b" Click="OnCopyPullCommandClicked" Padding="8,3" FontSize="10.5" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0" Cursor="Hand"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                         </Border>
 

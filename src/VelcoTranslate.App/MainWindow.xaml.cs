@@ -336,7 +336,7 @@ public partial class MainWindow : Window
                 _engine.CurrentProfile.DeepLApiKey = appSettings.DeepLApiKey;
             }
             if (!string.IsNullOrWhiteSpace(appSettings.OpenAiBaseUrl)) TxtOpenAiUrl.Text = appSettings.OpenAiBaseUrl;
-            if (!string.IsNullOrWhiteSpace(appSettings.OpenAiModel)) TxtOpenAiModel.Text = appSettings.OpenAiModel;
+            if (!string.IsNullOrWhiteSpace(appSettings.OpenAiModel)) CmbOpenAiModel.Text = appSettings.OpenAiModel;
             if (!string.IsNullOrWhiteSpace(appSettings.PreferredProvider))
             {
                 switch (appSettings.PreferredProvider)
@@ -719,6 +719,7 @@ public partial class MainWindow : Window
         ScanPatches();
         UpdatePatchStats();
         _ = CheckForUpdatesOnStartupAsync();
+        _ = ScanLocalLlmModelsAsync(silent: true);
 
         // Gemini Dynamic Models init:
         var fallbackModels = GeminiTranslationProvider.GetDefaultFallbackModels();
@@ -1078,6 +1079,27 @@ public partial class MainWindow : Window
         Canvas.SetTop(PreviewRoiBox, top);
         PreviewRoiBox.Width = Math.Max(20.0, right - left);
         PreviewRoiBox.Height = Math.Max(14.0, bottom - top);
+
+        if (PreviewSecondaryRoiBox != null)
+        {
+            if (p.EnableSecondaryRoi)
+            {
+                double sLeft = Math.Clamp(p.SecondaryRoiLeftPercent / 100.0, 0.0, 0.98) * cw;
+                double sRight = Math.Clamp(p.SecondaryRoiRightPercent / 100.0, 0.02, 1.0) * cw;
+                double sTop = Math.Clamp(p.SecondaryRoiTopPercent / 100.0, 0.0, 0.98) * ch;
+                double sBottom = Math.Clamp(p.SecondaryRoiBottomPercent / 100.0, 0.02, 1.0) * ch;
+
+                Canvas.SetLeft(PreviewSecondaryRoiBox, sLeft);
+                Canvas.SetTop(PreviewSecondaryRoiBox, sTop);
+                PreviewSecondaryRoiBox.Width = Math.Max(20.0, sRight - sLeft);
+                PreviewSecondaryRoiBox.Height = Math.Max(14.0, sBottom - sTop);
+                PreviewSecondaryRoiBox.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                PreviewSecondaryRoiBox.Visibility = Visibility.Collapsed;
+            }
+        }
     }
 
     private void ApplyNormalizedPercentToPixelRegion()
@@ -1459,6 +1481,7 @@ public partial class MainWindow : Window
         ScanPatches();
         UpdatePatchStats();
         _ = CheckForUpdatesOnStartupAsync();
+        _ = ScanLocalLlmModelsAsync(silent: true);
         MessageBox.Show($"Oyun yama paketleri tarandı!\nToplam {_engine.TranslationManager.PatchDatabase.TotalReplicas:N0} replik hazır ve 0 milisaniye tepki süresiyle aktif.", "VelcoTranslate Yamaları", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
@@ -2069,9 +2092,10 @@ public partial class MainWindow : Window
         _engine.TranslationManager.DeepLProvider.ApiKey = _engine.CurrentProfile.DeepLApiKey;
 
         _engine.CurrentProfile.OpenAiBaseUrl = TxtOpenAiUrl.Text.Trim();
-        _engine.CurrentProfile.OpenAiModel = TxtOpenAiModel.Text.Trim();
+        _engine.CurrentProfile.OpenAiModel = CmbOpenAiModel.Text.Trim();
         _engine.TranslationManager.OpenAiProvider.BaseUrl = _engine.CurrentProfile.OpenAiBaseUrl;
         _engine.TranslationManager.OpenAiProvider.Model = _engine.CurrentProfile.OpenAiModel;
+        _engine.CurrentProfile.EnableSecondaryRoi = ChkEnableSecondaryRoi?.IsChecked ?? false;
 
         _engine.CurrentProfile.FontSize = SliderFontSize.Value;
         _engine.CurrentProfile.TextColor = TxtTextColor.Text.Trim();
@@ -2181,7 +2205,7 @@ public partial class MainWindow : Window
             }
 
             TxtOpenAiUrl.Text = !string.IsNullOrWhiteSpace(_appSettings?.OpenAiBaseUrl) ? _appSettings.OpenAiBaseUrl : p.OpenAiBaseUrl;
-            TxtOpenAiModel.Text = !string.IsNullOrWhiteSpace(_appSettings?.OpenAiModel) ? _appSettings.OpenAiModel : p.OpenAiModel;
+            CmbOpenAiModel.Text = !string.IsNullOrWhiteSpace(_appSettings?.OpenAiModel) ? _appSettings.OpenAiModel : p.OpenAiModel;
             SyncOpenAiProvider(p);
             SyncGlossaryFromProfile(p);
 
@@ -2238,6 +2262,8 @@ public partial class MainWindow : Window
                 if (SliderRoiBottom != null) SliderRoiBottom.Value = p.RoiBottomPercent;
                 if (SliderRoiLeft != null) SliderRoiLeft.Value = p.RoiLeftPercent;
                 if (SliderRoiRight != null) SliderRoiRight.Value = p.RoiRightPercent;
+                if (ChkEnableSecondaryRoi != null) ChkEnableSecondaryRoi.IsChecked = p.EnableSecondaryRoi;
+                if (TxtSecondaryRoiCoords != null) TxtSecondaryRoiCoords.Text = $"{p.SecondaryRegion.X},{p.SecondaryRegion.Y} ({p.SecondaryRegion.Width}×{p.SecondaryRegion.Height})";
                 UpdateRoiPercentLabels();
                 HighlightPresetButton(p.ActivePreset);
 
@@ -3188,36 +3214,80 @@ public partial class MainWindow : Window
     private void OnOllamaPresetClicked(object sender, RoutedEventArgs e)
     {
         TxtOpenAiUrl.Text = OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.Ollama);
-        if (string.IsNullOrWhiteSpace(TxtOpenAiModel.Text) || TxtOpenAiModel.Text == "gemini-3.8-flash")
+        if (string.IsNullOrWhiteSpace(CmbOpenAiModel.Text) || CmbOpenAiModel.Text == "gemini-3.8-flash")
         {
-            TxtOpenAiModel.Text = "qwen2.5:7b";
+            CmbOpenAiModel.Text = "qwen2.5:7b";
         }
         _engine.TranslationManager.OpenAiProvider.BaseUrl = TxtOpenAiUrl.Text;
-        _engine.TranslationManager.OpenAiProvider.Model = TxtOpenAiModel.Text;
-        if (TxtLocalLlmStatus != null) TxtLocalLlmStatus.Text = "Ollama adresi uygulandı.";
+        _engine.TranslationManager.OpenAiProvider.Model = CmbOpenAiModel.Text.Trim();
+        _ = ScanLocalLlmModelsAsync(silent: false);
     }
 
     private void OnLmStudioPresetClicked(object sender, RoutedEventArgs e)
     {
         TxtOpenAiUrl.Text = OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.LmStudio);
         _engine.TranslationManager.OpenAiProvider.BaseUrl = TxtOpenAiUrl.Text;
-        if (TxtLocalLlmStatus != null) TxtLocalLlmStatus.Text = "LM Studio adresi uygulandı.";
+        _ = ScanLocalLlmModelsAsync(silent: false);
     }
 
-    private async void OnScanLocalModelsClicked(object sender, RoutedEventArgs e)
+    private void OnOpenAiModelSelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        _engine.TranslationManager.OpenAiProvider.BaseUrl = TxtOpenAiUrl.Text.Trim();
-        if (TxtLocalLlmStatus != null) TxtLocalLlmStatus.Text = "Modeller taranıyor...";
-        var models = await _engine.TranslationManager.OpenAiProvider.FetchAvailableModelsAsync();
-        if (models.Count > 0)
+        if (_isUpdatingUi || CmbOpenAiModel?.SelectedItem is not string selectedModel || string.IsNullOrWhiteSpace(selectedModel))
+            return;
+
+        _engine.CurrentProfile.OpenAiModel = selectedModel.Trim();
+        _engine.TranslationManager.OpenAiProvider.Model = selectedModel.Trim();
+    }
+
+    private void OnScanLocalModelsClicked(object sender, RoutedEventArgs e)
+    {
+        _ = ScanLocalLlmModelsAsync(silent: false);
+    }
+
+    private async Task ScanLocalLlmModelsAsync(bool silent)
+    {
+        try
         {
-            TxtOpenAiModel.Text = models[0];
-            _engine.TranslationManager.OpenAiProvider.Model = models[0];
-            if (TxtLocalLlmStatus != null) TxtLocalLlmStatus.Text = $"✓ {models.Count} model bulundu ({models[0]})";
+            _engine.TranslationManager.OpenAiProvider.BaseUrl = TxtOpenAiUrl.Text.Trim();
+            if (!silent && TxtLocalLlmStatus != null)
+                TxtLocalLlmStatus.Text = "Modeller taranıyor...";
+
+            var models = await _engine.TranslationManager.OpenAiProvider.FetchAvailableModelsAsync();
+            if (models.Count > 0)
+            {
+                string current = CmbOpenAiModel.Text.Trim();
+                _isUpdatingUi = true;
+                try
+                {
+                    CmbOpenAiModel.ItemsSource = models;
+                    if (!string.IsNullOrWhiteSpace(current) && models.Contains(current, StringComparer.OrdinalIgnoreCase))
+                    {
+                        CmbOpenAiModel.Text = current;
+                    }
+                    else
+                    {
+                        CmbOpenAiModel.SelectedIndex = 0;
+                        CmbOpenAiModel.Text = models[0];
+                    }
+                }
+                finally
+                {
+                    _isUpdatingUi = false;
+                }
+
+                _engine.TranslationManager.OpenAiProvider.Model = CmbOpenAiModel.Text.Trim();
+                if (TxtLocalLlmStatus != null)
+                    TxtLocalLlmStatus.Text = $"✓ {models.Count} model listelendi";
+            }
+            else if (!silent && TxtLocalLlmStatus != null)
+            {
+                TxtLocalLlmStatus.Text = "⚠ Model bulunamadı veya sunucu kapalı.";
+            }
         }
-        else
+        catch
         {
-            if (TxtLocalLlmStatus != null) TxtLocalLlmStatus.Text = "⚠ Model bulunamadı veya sunucu kapalı.";
+            if (!silent && TxtLocalLlmStatus != null)
+                TxtLocalLlmStatus.Text = "⚠ Sunucuya ulaşılamadı.";
         }
     }
 
@@ -3231,6 +3301,160 @@ public partial class MainWindow : Window
             TxtLocalLlmStatus.Text = success ? $"✓ {message}" : $"✕ {message}";
         }
     }
+
+    private void OnCopyPullCommandClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string modelId } && !string.IsNullOrWhiteSpace(modelId))
+        {
+            string cmd = LocalLlmCatalog.GetOllamaPullCommand(modelId);
+            try { Clipboard.SetText(cmd); } catch { }
+            if (TxtLocalLlmStatus != null)
+                TxtLocalLlmStatus.Text = $"✓ Komut kopyalandı: {cmd}";
+        }
+    }
+
+    private async void OnPullLocalModelClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string modelId } || string.IsNullOrWhiteSpace(modelId))
+            return;
+
+        string? ollamaExe = FindOllamaExecutable();
+        if (ollamaExe == null)
+        {
+            string cmd = LocalLlmCatalog.GetOllamaPullCommand(modelId);
+            try { Clipboard.SetText(cmd); } catch { }
+            if (TxtLocalLlmStatus != null)
+                TxtLocalLlmStatus.Text = $"⚠ Ollama kurulu değil — komut kopyalandı ({cmd}).";
+
+            var res = MessageBox.Show(
+                $"Sistemde Ollama bulunamadı.\n\n1. ollama.com/download üzerinden Ollama'yı kurun.\n2. Ardından şu komutu çalıştırın (panoya kopyalandı):\n\n{cmd}\n\nİndirme sayfasını açmak ister misiniz?",
+                "Ollama Kurulumu",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (res == MessageBoxResult.Yes)
+            {
+                try { Process.Start(new ProcessStartInfo("https://ollama.com/download") { UseShellExecute = true }); } catch { }
+            }
+            return;
+        }
+
+        try
+        {
+            if (TxtLocalLlmStatus != null)
+                TxtLocalLlmStatus.Text = $"⬇ '{modelId}' indiriliyor... (arka planda)";
+
+            var psi = new ProcessStartInfo(ollamaExe, $"pull {modelId}")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+
+            using var proc = Process.Start(psi);
+            if (proc != null)
+            {
+                await proc.WaitForExitAsync();
+                if (proc.ExitCode == 0)
+                {
+                    TxtOpenAiUrl.Text = OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.Ollama);
+                    CmbOpenAiModel.Text = modelId;
+                    _engine.CurrentProfile.OpenAiBaseUrl = TxtOpenAiUrl.Text;
+                    _engine.CurrentProfile.OpenAiModel = modelId;
+                    _engine.TranslationManager.OpenAiProvider.BaseUrl = TxtOpenAiUrl.Text;
+                    _engine.TranslationManager.OpenAiProvider.Model = modelId;
+                    await ScanLocalLlmModelsAsync(silent: false);
+                    if (TxtLocalLlmStatus != null)
+                        TxtLocalLlmStatus.Text = $"✓ '{modelId}' kuruldu ve seçildi!";
+                }
+                else if (TxtLocalLlmStatus != null)
+                {
+                    TxtLocalLlmStatus.Text = $"✕ Kurulum başarısız (kod {proc.ExitCode}).";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (TxtLocalLlmStatus != null)
+                TxtLocalLlmStatus.Text = $"✕ Kurulum hatası: {ex.Message}";
+        }
+    }
+
+    private static string? FindOllamaExecutable()
+    {
+        string localPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs", "Ollama", "ollama.exe");
+        if (File.Exists(localPath)) return localPath;
+
+        string? pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(pathEnv))
+        {
+            foreach (string dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string candidate = Path.Combine(dir.Trim(), "ollama.exe");
+                if (File.Exists(candidate)) return candidate;
+            }
+        }
+
+        return null;
+    }
+
+    private void OnSecondaryRoiToggleChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+        _engine.CurrentProfile.EnableSecondaryRoi = ChkEnableSecondaryRoi?.IsChecked ?? false;
+        UpdatePreviewRoiBox();
+    }
+
+    private void OnSelectSecondaryRoiClicked(object sender, RoutedEventArgs e)
+    {
+        var absoluteRegion = RoiSelectorWindow.ShowMultiMonitorSelector();
+        if (absoluteRegion == null) return;
+
+        bool isWindowTracked = _engine.TargetWindowHwnd != 0 && _engine.CurrentProfile.TrackWindowPosition;
+        var bounds = GetTargetScreenBounds();
+
+        var storedRegion = VirtualScreenMapper.ToStoredRegion(
+            absoluteRegion,
+            isWindowTracked,
+            bounds.X,
+            bounds.Y,
+            bounds.Width,
+            bounds.Height);
+
+        _engine.CurrentProfile.SecondaryRegion = storedRegion;
+        _engine.CurrentProfile.EnableSecondaryRoi = true;
+
+        if (bounds.Width > 0 && bounds.Height > 0)
+        {
+            _engine.CurrentProfile.SecondaryRoiLeftPercent = Math.Clamp((double)(absoluteRegion.X - bounds.X) / bounds.Width * 100.0, 0.0, 95.0);
+            _engine.CurrentProfile.SecondaryRoiTopPercent = Math.Clamp((double)(absoluteRegion.Y - bounds.Y) / bounds.Height * 100.0, 0.0, 95.0);
+            _engine.CurrentProfile.SecondaryRoiRightPercent = Math.Clamp((double)(absoluteRegion.X + absoluteRegion.Width - bounds.X) / bounds.Width * 100.0, 5.0, 100.0);
+            _engine.CurrentProfile.SecondaryRoiBottomPercent = Math.Clamp((double)(absoluteRegion.Y + absoluteRegion.Height - bounds.Y) / bounds.Height * 100.0, 5.0, 100.0);
+        }
+
+        _isUpdatingUi = true;
+        try
+        {
+            if (ChkEnableSecondaryRoi != null) ChkEnableSecondaryRoi.IsChecked = true;
+            if (TxtSecondaryRoiCoords != null) TxtSecondaryRoiCoords.Text = $"{storedRegion.X},{storedRegion.Y} ({storedRegion.Width}×{storedRegion.Height})";
+        }
+        finally
+        {
+            _isUpdatingUi = false;
+        }
+
+        UpdatePreviewRoiBox();
+    }
+
+    private void OnToggleHistoryClicked(object sender, RoutedEventArgs e) => ToggleSubtitleHistoryWindow();
+
+    private void OnSnipTranslateClicked(object sender, RoutedEventArgs e) => _ = RunSnipToTranslateAsync();
+
+    private void OnExportVelcoPackClicked(object sender, RoutedEventArgs e) => ExportVelcoPack();
+
+    private void OnImportVelcoPackClicked(object sender, RoutedEventArgs e) => ImportVelcoPack();
 
     private void OpenGlossaryEditorDialog()
     {
