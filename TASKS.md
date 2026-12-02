@@ -65,7 +65,7 @@
   - Create `src/VelcoTranslate.App/Views/GlossaryEditorDialog.xaml` and `.xaml.cs` (Obsidian theme) and link it from `MainWindow`.
   - Acceptance Criteria: Unit tests verify glossary round-trip persistence in profiles and term preservation in both live `TranslationManager` and `BatchTranslationService`.
 
-- [ ] **Task 3.2: RPG Maker (MV/MZ) & Ren'Py Patch Handlers (`VelcoTranslate.Core`)**
+- [x] **Task 3.2: RPG Maker (MV/MZ) & Ren'Py Patch Handlers (`VelcoTranslate.Core`)**
   - Create `src/VelcoTranslate.Core/Patching/Handlers/RpgMakerJsonHandler.cs` supporting `www/data/*.json` & `data/*.json` while preserving `\N[n]`, `\C[n]`, `\V[n]`, `\I[n]`, `\.`, `\|`, `\\`.
   - Create `src/VelcoTranslate.Core/Patching/Handlers/RenPyScriptHandler.cs` supporting `game/*.rpy` & `game/tl/*.rpy` while preserving `[var]`, `{tag}`, `%s`, and indentation.
   - Register both handlers in `src/VelcoTranslate.Core/Patching/GamePatchOrchestrator.cs`.

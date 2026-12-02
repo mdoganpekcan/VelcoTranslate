@@ -37,7 +37,7 @@ public sealed class GamePatchOrchestrator
 
     public GamePatchOrchestrator(IEnumerable<IGamePatchHandler>? handlers = null)
     {
-        IEnumerable<IGamePatchHandler> source = handlers ?? [new FrozenbyteHandler(), new CryEnginePakHandler(), new UnityAutoTranslatorHandler(), new UnrealEngine3IntHandler(), new UnrealLocresHandler(), new GenericTextHandler()];
+        IEnumerable<IGamePatchHandler> source = handlers ?? [new FrozenbyteHandler(), new RpgMakerJsonHandler(), new RenPyScriptHandler(), new CryEnginePakHandler(), new UnityAutoTranslatorHandler(), new UnrealEngine3IntHandler(), new UnrealLocresHandler(), new GenericTextHandler()];
         _handlers = source
             .Where(h => h is not null)
             .OrderByDescending(h => h.Priority)
