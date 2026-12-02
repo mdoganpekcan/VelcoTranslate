@@ -3240,6 +3240,41 @@ public partial class MainWindow : Window
         RefreshGlossaryUi();
     }
 
+    private void ExportVelcoPack()
+    {
+        var dlg = new SaveFileDialog
+        {
+            Filter = "VelcoTranslate Pack (*.velcopack)|*.velcopack",
+            FileName = $"{_engine.CurrentProfile.GameName}.velcopack"
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            var meta = VelcoPackService.ExportFromDiskCache(
+                dlg.FileName,
+                _engine.TranslationManager.DiskCache,
+                _engine.CurrentProfile.GameName,
+                _engine.CurrentProfile.SourceLanguage,
+                _engine.CurrentProfile.TargetLanguage);
+            _overlay?.ShowTemporaryNotice($"📦 {meta.EntryCount} çeviri .velcopack olarak dışa aktarıldı.", 3000);
+        }
+    }
+
+    private void ImportVelcoPack()
+    {
+        var dlg = new OpenFileDialog
+        {
+            Filter = "VelcoTranslate Pack (*.velcopack)|*.velcopack"
+        };
+        if (dlg.ShowDialog() == true)
+        {
+            var (meta, imported) = VelcoPackService.ImportIntoDiskCache(
+                dlg.FileName,
+                _engine.TranslationManager.DiskCache,
+                overwriteExisting: false);
+            _overlay?.ShowTemporaryNotice($"📦 '{meta.GameName}' paketinden {imported} çeviri içe aktarıldı.", 3500);
+        }
+    }
+
     // ==================== v5.5 Task 5 — Yeni UI Kontrol Handlerları ====================
 
     private void CmbPreprocessPreset_SelectionChanged(object sender, SelectionChangedEventArgs e)

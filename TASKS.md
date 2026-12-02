@@ -71,7 +71,7 @@
   - Register both handlers in `src/VelcoTranslate.Core/Patching/GamePatchOrchestrator.cs`.
   - Acceptance Criteria: Offline unit tests verify detection, extraction, control-code/tag preservation, and round-trip injection for both RPG Maker MV/MZ JSON and Ren'Py `.rpy` scripts.
 
-- [ ] **Task 3.3: Shareable `.velcopack` Translation Packs (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
+- [x] **Task 3.3: Shareable `.velcopack` Translation Packs (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
   - Create `src/VelcoTranslate.Core/Caching/VelcoPackService.cs` for GZip-compressed versioned `.velcopack` export/import with metadata and safe merge into `DiskCacheService` / `SqlitePatchCache`.
   - Wire export/import UI buttons in `MainWindow` and `PatcherView`.
   - Acceptance Criteria: Unit tests verify `.velcopack` round-trip compression, invalid/corrupt file rejection, metadata preservation, and 0 ms cache lookup after import.

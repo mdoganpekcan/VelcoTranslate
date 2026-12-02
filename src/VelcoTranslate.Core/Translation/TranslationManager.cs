@@ -26,6 +26,7 @@ public class TranslationManager
     public GameGlossary Glossary { get; } = new();
     public DialogueContextBuffer DialogueContext { get; } = new();
     public ProviderHealthTracker HealthTracker { get; } = new();
+    public DiskCacheService DiskCache => _diskCache;
     public bool EnableDialogueContext { get; set; } = true;
     public bool SmartAutoRoutingEnabled { get; set; } = true;
     public GamePatchDatabase PatchDatabase => _patchDatabase;

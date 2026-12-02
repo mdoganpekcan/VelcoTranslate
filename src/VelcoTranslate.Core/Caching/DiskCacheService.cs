@@ -79,6 +79,47 @@ public class DiskCacheService : IDisposable
         }
     }
 
+    public IReadOnlyDictionary<string, string> ExportAll()
+    {
+        lock (_lock)
+        {
+            return new Dictionary<string, string>(_diskCache, StringComparer.OrdinalIgnoreCase);
+        }
+    }
+
+    public int ImportRange(IReadOnlyDictionary<string, string> entries, bool overwriteExisting = false)
+    {
+        if (entries == null || entries.Count == 0)
+            return 0;
+
+        int imported = 0;
+        lock (_lock)
+        {
+            foreach (var kvp in entries)
+            {
+                if (string.IsNullOrWhiteSpace(kvp.Key) || string.IsNullOrWhiteSpace(kvp.Value))
+                    continue;
+
+                string key = kvp.Key.Trim();
+                string val = kvp.Value.Trim();
+
+                if (overwriteExisting || !_diskCache.ContainsKey(key))
+                {
+                    _diskCache[key] = val;
+                    _isDirty = true;
+                    imported++;
+                }
+            }
+        }
+
+        if (imported > 0)
+        {
+            FlushNow();
+        }
+
+        return imported;
+    }
+
     /// <summary>
     /// Schedules an asynchronous debounced flush to disk (coalesced over a 3-second window by default).
     /// </summary>
