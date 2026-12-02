@@ -53,6 +53,7 @@ public partial class MainWindow : Window
     private AppSettings? _appSettings;
     private IReadOnlyList<string> _availableLocalModels = Array.Empty<string>();
     private string _lastValidLocalLlmModel = "translategemma:4b";
+    private string? _latestUpdateReleaseUrl;
 
     public record TranslationItemViewModel(string OriginalText, string TranslatedText);
     public record GlossaryItem(string Key, string Value);
@@ -1482,8 +1483,6 @@ public partial class MainWindow : Window
     {
         ScanPatches();
         UpdatePatchStats();
-        _ = CheckForUpdatesOnStartupAsync();
-        _ = ScanLocalLlmModelsAsync(silent: true);
         MessageBox.Show($"Oyun yama paketleri tarandı!\nToplam {_engine.TranslationManager.PatchDatabase.TotalReplicas:N0} replik hazır ve 0 milisaniye tepki süresiyle aktif.", "VelcoTranslate Yamaları", MessageBoxButton.OK, MessageBoxImage.Information);
     }
 
@@ -2097,6 +2096,9 @@ public partial class MainWindow : Window
         CommitValidatedLocalLlmModel(showWarning: false);
         _engine.TranslationManager.OpenAiProvider.BaseUrl = _engine.CurrentProfile.OpenAiBaseUrl;
         _engine.CurrentProfile.EnableSecondaryRoi = ChkEnableSecondaryRoi?.IsChecked ?? false;
+        _engine.CurrentProfile.EnableDialogueContext = ChkEnableDialogueContext?.IsChecked ?? true;
+        _engine.TranslationManager.EnableDialogueContext = _engine.CurrentProfile.EnableDialogueContext;
+        _engine.TranslationManager.SmartAutoRoutingEnabled = ChkSmartAutoRouting?.IsChecked ?? true;
 
         _engine.CurrentProfile.FontSize = SliderFontSize.Value;
         _engine.CurrentProfile.TextColor = TxtTextColor.Text.Trim();
@@ -2264,6 +2266,8 @@ public partial class MainWindow : Window
                 if (SliderRoiLeft != null) SliderRoiLeft.Value = p.RoiLeftPercent;
                 if (SliderRoiRight != null) SliderRoiRight.Value = p.RoiRightPercent;
                 if (ChkEnableSecondaryRoi != null) ChkEnableSecondaryRoi.IsChecked = p.EnableSecondaryRoi;
+                if (ChkEnableDialogueContext != null) ChkEnableDialogueContext.IsChecked = p.EnableDialogueContext;
+                if (ChkSmartAutoRouting != null) ChkSmartAutoRouting.IsChecked = _engine.TranslationManager.SmartAutoRoutingEnabled;
                 if (TxtSecondaryRoiCoords != null) TxtSecondaryRoiCoords.Text = $"{p.SecondaryRegion.X},{p.SecondaryRegion.Y} ({p.SecondaryRegion.Width}×{p.SecondaryRegion.Height})";
                 UpdateRoiPercentLabels();
                 HighlightPresetButton(p.ActivePreset);
@@ -3464,6 +3468,9 @@ public partial class MainWindow : Window
     {
         if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
         _engine.CurrentProfile.EnableSecondaryRoi = ChkEnableSecondaryRoi?.IsChecked ?? false;
+        _engine.CurrentProfile.EnableDialogueContext = ChkEnableDialogueContext?.IsChecked ?? true;
+        _engine.TranslationManager.EnableDialogueContext = _engine.CurrentProfile.EnableDialogueContext;
+        _engine.TranslationManager.SmartAutoRoutingEnabled = ChkSmartAutoRouting?.IsChecked ?? true;
         UpdatePreviewRoiBox();
     }
 
@@ -3561,19 +3568,83 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task CheckForUpdatesOnStartupAsync()
+    private void OnOpenGlossaryDialogClicked(object sender, RoutedEventArgs e) => OpenGlossaryEditorDialog();
+
+    private void OnDialogueContextToggleChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi || _engine?.CurrentProfile == null) return;
+        bool enabled = ChkEnableDialogueContext?.IsChecked ?? true;
+        _engine.CurrentProfile.EnableDialogueContext = enabled;
+        _engine.TranslationManager.EnableDialogueContext = enabled;
+        if (!enabled) _engine.TranslationManager.DialogueContext.Clear();
+    }
+
+    private void OnSmartAutoRoutingToggleChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        _engine.TranslationManager.SmartAutoRoutingEnabled = ChkSmartAutoRouting?.IsChecked ?? true;
+    }
+
+    private void OnResetProviderHealthClicked(object sender, RoutedEventArgs e)
+    {
+        _engine.TranslationManager.HealthTracker.Reset();
+        if (TxtProviderHealthSummary != null)
+        {
+            TxtProviderHealthSummary.Text = "✓ Tüm sağlayıcı sağlık sayaçları sıfırlandı.";
+        }
+    }
+
+    private Task CheckForUpdatesOnStartupAsync() => CheckForUpdatesAsync(isManual: false);
+
+    private void OnCheckUpdatesClicked(object sender, RoutedEventArgs e) => _ = CheckForUpdatesAsync(isManual: true);
+
+    private void OnUpdateAvailableClicked(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(_latestUpdateReleaseUrl))
+        {
+            try { Process.Start(new ProcessStartInfo(_latestUpdateReleaseUrl) { UseShellExecute = true }); } catch { }
+        }
+    }
+
+    private async Task CheckForUpdatesAsync(bool isManual)
     {
         try
         {
             var service = new UpdateCheckService();
             var result = await service.CheckForUpdatesAsync();
-            if (result.IsUpdateAvailable && StatusPill != null)
+            if (result.IsUpdateAvailable)
+            {
+                _latestUpdateReleaseUrl = result.ReleaseUrl;
+                await Dispatcher.InvokeAsync(() =>
+                {
+                    if (BtnUpdateAvailable != null)
+                    {
+                        BtnUpdateAvailable.Content = $"⬆ {result.LatestVersion}";
+                        BtnUpdateAvailable.ToolTip = $"Yeni sürüm mevcut ({result.LatestVersion}) — açmak için tıklayın";
+                        BtnUpdateAvailable.Visibility = Visibility.Visible;
+                    }
+                    if (isManual)
+                    {
+                        var choice = MessageBox.Show(
+                            $"Yeni sürüm mevcut: {result.LatestVersion} (Mevcut: {result.CurrentVersion})\n\nİndirme sayfasını açmak ister misiniz?",
+                            "VelcoTranslate Güncelleme",
+                            MessageBoxButton.YesNo,
+                            MessageBoxImage.Information);
+                        if (choice == MessageBoxResult.Yes && !string.IsNullOrWhiteSpace(_latestUpdateReleaseUrl))
+                        {
+                            try { Process.Start(new ProcessStartInfo(_latestUpdateReleaseUrl) { UseShellExecute = true }); } catch { }
+                        }
+                    }
+                });
+            }
+            else if (isManual)
             {
                 await Dispatcher.InvokeAsync(() =>
                 {
-                    StatusPill.Text = $"⬆ Yeni Sürüm: {result.LatestVersion}";
-                    StatusPill.Foreground = new SolidColorBrush(Color.FromRgb(0, 229, 255));
-                    StatusPill.ToolTip = $"Güncelleme mevcut ({result.LatestVersion}): {result.ReleaseUrl}";
+                    string msg = string.IsNullOrWhiteSpace(result.ErrorMessage)
+                        ? $"En güncel sürümü kullanıyorsunuz ({result.CurrentVersion})."
+                        : $"Güncelleme kontrol edilemedi: {result.ErrorMessage}";
+                    MessageBox.Show(msg, "VelcoTranslate Güncelleme", MessageBoxButton.OK, MessageBoxImage.Information);
                 });
             }
         }
