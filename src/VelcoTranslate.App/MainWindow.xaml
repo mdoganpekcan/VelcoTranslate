@@ -941,7 +941,7 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Margin="8,0,0,0">
                                         <TextBlock Text="Model İsmi (Otomatik Liste / Elle)" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,3"/>
-                                        <ComboBox x:Name="CmbOpenAiModel" IsEditable="True" Text="qwen2.5:7b" SelectionChanged="OnOpenAiModelSelectionChanged"/>
+                                        <ComboBox x:Name="CmbOpenAiModel" IsEditable="True" Text="translategemma:4b" SelectionChanged="OnOpenAiModelSelectionChanged"/>
                                     </StackPanel>
                                 </Grid>
                                 <WrapPanel Margin="24,8,0,0">
@@ -961,11 +961,11 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel>
-                                                <TextBlock Text="qwen2.5:3b  •  Hafif (Düşük / Orta PC • ~2.5 GB RAM / 4 GB VRAM)" FontSize="11" FontWeight="SemiBold" Foreground="#E2E8F0"/>
-                                                <TextBlock Text="Çok hızlı, düşük sistem dostu, temiz Türkçe" FontSize="10.5" Foreground="#8F9BB3"/>
+                                                <TextBlock Text="translategemma:4b  •  Önerilen / Oyun İçi (4–8 GB VRAM • ~3.3 GB)" FontSize="11" FontWeight="SemiBold" Foreground="#4ADE80"/>
+                                                <TextBlock Text="Çeviriye özel eğitimli, oyun açıkken FPS düşürmeden akıcı Türkçe" FontSize="10.5" Foreground="#8F9BB3"/>
                                             </StackPanel>
-                                            <Button Grid.Column="1" Content="⬇ Kur" Tag="qwen2.5:3b" Click="OnPullLocalModelClicked" Padding="8,3" Margin="6,0,4,0" FontSize="10.5" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand"/>
-                                            <Button Grid.Column="2" Content="📋 Komut" Tag="qwen2.5:3b" Click="OnCopyPullCommandClicked" Padding="8,3" FontSize="10.5" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0" Cursor="Hand"/>
+                                            <Button Grid.Column="1" Content="⬇ Kur" Tag="translategemma:4b" Click="OnPullLocalModelClicked" Padding="8,3" Margin="6,0,4,0" FontSize="10.5" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand"/>
+                                            <Button Grid.Column="2" Content="📋 Komut" Tag="translategemma:4b" Click="OnCopyPullCommandClicked" Padding="8,3" FontSize="10.5" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0" Cursor="Hand"/>
                                         </Grid>
                                         <Grid Margin="0,0,0,5">
                                             <Grid.ColumnDefinitions>
@@ -974,11 +974,11 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel>
-                                                <TextBlock Text="qwen2.5:7b  •  Dengeli / Önerilen (6–8 GB VRAM)" FontSize="11" FontWeight="SemiBold" Foreground="#4ADE80"/>
-                                                <TextBlock Text="Oyun diyaloglarında yüksek Türkçe kalitesi ve akıcılık" FontSize="10.5" Foreground="#8F9BB3"/>
+                                                <TextBlock Text="gemma3:4b  •  Dengeli / Genel (6–8 GB VRAM • ~3.3 GB)" FontSize="11" FontWeight="SemiBold" Foreground="#E2E8F0"/>
+                                                <TextBlock Text="VRAM taşırmadan bağlam ve argo uyumu yüksek genel model" FontSize="10.5" Foreground="#8F9BB3"/>
                                             </StackPanel>
-                                            <Button Grid.Column="1" Content="⬇ Kur" Tag="qwen2.5:7b" Click="OnPullLocalModelClicked" Padding="8,3" Margin="6,0,4,0" FontSize="10.5" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand"/>
-                                            <Button Grid.Column="2" Content="📋 Komut" Tag="qwen2.5:7b" Click="OnCopyPullCommandClicked" Padding="8,3" FontSize="10.5" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0" Cursor="Hand"/>
+                                            <Button Grid.Column="1" Content="⬇ Kur" Tag="gemma3:4b" Click="OnPullLocalModelClicked" Padding="8,3" Margin="6,0,4,0" FontSize="10.5" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand"/>
+                                            <Button Grid.Column="2" Content="📋 Komut" Tag="gemma3:4b" Click="OnCopyPullCommandClicked" Padding="8,3" FontSize="10.5" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0" Cursor="Hand"/>
                                         </Grid>
                                         <Grid>
                                             <Grid.ColumnDefinitions>
@@ -987,11 +987,11 @@
                                                 <ColumnDefinition Width="Auto"/>
                                             </Grid.ColumnDefinitions>
                                             <StackPanel>
-                                                <TextBlock Text="gemma3:12b  •  Yüksek Kalite (Güçlü PC • 10–12+ GB VRAM)" FontSize="11" FontWeight="SemiBold" Foreground="#FBBF24"/>
-                                                <TextBlock Text="En doğal ve edebi oyun çevirisi" FontSize="10.5" Foreground="#8F9BB3"/>
+                                                <TextBlock Text="translategemma:12b  •  Yüksek Kalite / Toplu Yama (12+ GB VRAM • ~8.1 GB)" FontSize="11" FontWeight="SemiBold" Foreground="#FBBF24"/>
+                                                <TextBlock Text="Oyun kapalıyken toplu yama ve güçlü GPU'lar için en temiz çeviri" FontSize="10.5" Foreground="#8F9BB3"/>
                                             </StackPanel>
-                                            <Button Grid.Column="1" Content="⬇ Kur" Tag="gemma3:12b" Click="OnPullLocalModelClicked" Padding="8,3" Margin="6,0,4,0" FontSize="10.5" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand"/>
-                                            <Button Grid.Column="2" Content="📋 Komut" Tag="gemma3:12b" Click="OnCopyPullCommandClicked" Padding="8,3" FontSize="10.5" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0" Cursor="Hand"/>
+                                            <Button Grid.Column="1" Content="⬇ Kur" Tag="translategemma:12b" Click="OnPullLocalModelClicked" Padding="8,3" Margin="6,0,4,0" FontSize="10.5" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0" Cursor="Hand"/>
+                                            <Button Grid.Column="2" Content="📋 Komut" Tag="translategemma:12b" Click="OnCopyPullCommandClicked" Padding="8,3" FontSize="10.5" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0" Cursor="Hand"/>
                                         </Grid>
                                     </StackPanel>
                                 </Border>

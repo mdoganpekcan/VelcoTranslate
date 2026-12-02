@@ -57,9 +57,9 @@ public class LocalLlmProviderTests
     public void LocalLlmCatalog_ProvidesHardwareTieredRecommendationsAndPullCommands()
     {
         Assert.Equal(3, LocalLlmCatalog.RecommendedModels.Count);
-        Assert.Contains(LocalLlmCatalog.RecommendedModels, m => m.ModelId == "qwen2.5:3b");
-        Assert.Contains(LocalLlmCatalog.RecommendedModels, m => m.ModelId == "qwen2.5:7b" && m.IsDefaultRecommended);
-        Assert.Contains(LocalLlmCatalog.RecommendedModels, m => m.ModelId == "gemma3:12b");
-        Assert.Equal("ollama pull qwen2.5:7b", LocalLlmCatalog.GetOllamaPullCommand("qwen2.5:7b"));
+        Assert.Contains(LocalLlmCatalog.RecommendedModels, m => m.ModelId == "translategemma:4b" && m.IsDefaultRecommended);
+        Assert.Contains(LocalLlmCatalog.RecommendedModels, m => m.ModelId == "gemma3:4b");
+        Assert.Contains(LocalLlmCatalog.RecommendedModels, m => m.ModelId == "translategemma:12b");
+        Assert.Equal("ollama pull translategemma:4b", LocalLlmCatalog.GetOllamaPullCommand("translategemma:4b"));
     }
 }

@@ -3216,7 +3216,7 @@ public partial class MainWindow : Window
         TxtOpenAiUrl.Text = OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.Ollama);
         if (string.IsNullOrWhiteSpace(CmbOpenAiModel.Text) || CmbOpenAiModel.Text == "gemini-3.8-flash")
         {
-            CmbOpenAiModel.Text = "qwen2.5:7b";
+            CmbOpenAiModel.Text = "translategemma:4b";
         }
         _engine.TranslationManager.OpenAiProvider.BaseUrl = TxtOpenAiUrl.Text;
         _engine.TranslationManager.OpenAiProvider.Model = CmbOpenAiModel.Text.Trim();

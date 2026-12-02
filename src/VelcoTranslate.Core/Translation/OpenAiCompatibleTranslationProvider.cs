@@ -40,7 +40,7 @@ public class OpenAiCompatibleTranslationProvider : IContextAwareTranslationProvi
         BaseUrl = GetPresetBaseUrl(preset);
         if (preset == LocalLlmPreset.Ollama && string.IsNullOrWhiteSpace(Model))
         {
-            Model = "qwen2.5:7b";
+            Model = "translategemma:4b";
         }
     }
 
