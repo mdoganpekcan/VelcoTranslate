@@ -820,11 +820,11 @@
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Orientation="Vertical">
                                         <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
-                                            <TextBlock Text="☑ " FontSize="14" Foreground="#00E676" FontWeight="Bold"/>
-                                            <TextBlock Text="Desteklenen Oyunlar: Assassin's Creed, Call of Duty, Death Stranding 2, Elden Ring, GTA V, The Witcher 3, Cyberpunk 2077, Baldur's Gate 3 vb."
+                                            <TextBlock Text="⚡ " FontSize="14" Foreground="#00E676" FontWeight="Bold"/>
+                                            <TextBlock Text="Özel Replik &amp; Topluluk Altyazı Paketleri (0 ms Eşleşme)"
                                                        FontSize="13" FontWeight="SemiBold" Foreground="#ECEFF4" TextWrapping="Wrap"/>
                                         </StackPanel>
-                                        <TextBlock x:Name="TxtPatchStats" Text="(Toplam 1.250 replik hazır - 0ms)" FontSize="13" FontWeight="Bold" Foreground="#00E676" Margin="20,0,0,0"/>
+                                        <TextBlock x:Name="TxtPatchStats" Text="(Yüklü paketler taranıyor...)" FontSize="13" FontWeight="Bold" Foreground="#00E676" Margin="20,0,0,0"/>
                                     </StackPanel>
                                 </Grid>
 
@@ -843,7 +843,7 @@
                                             </Style>
                                         </Button.Resources>
                                     </Button>
-                                    <Button Grid.Column="1" x:Name="BtnLoadPatchFile" Content="📂 Yama Yükle (.json, .srt)"
+                                    <Button Grid.Column="1" x:Name="BtnLoadPatchFile" Content="📂 Paket Yükle (.json, .srt, .velcopack)"
                                             Background="#1C2738" Foreground="#00E5FF" FontWeight="Bold"
                                             Padding="18,8" BorderThickness="0" Cursor="Hand" Click="OnLoadPatchFileClicked">
                                         <Button.Resources>
@@ -854,7 +854,7 @@
                                     </Button>
                                 </Grid>
 
-                                <TextBlock Text="Yamada kayıtlı olan replikler oyun esnasında otomatik tanınır ve 0 milisaniyede ekranınıza yansıtılır. Yamada olmayan yan diyaloglar seçtiğiniz yapay zeka motoruyla tamamlanır."
+                                <TextBlock Text="Yüklediğiniz .json, .srt veya .velcopack dosyalarındaki replikler oyun esnasında 0 milisaniyede eşleşir. Listede olmayan tüm diyaloglar seçtiğiniz yapay zekâ motoruyla anlık çevrilir."
                                            FontSize="11" Foreground="#8F9BB3" TextWrapping="Wrap"/>
                             </StackPanel>
                         </Border>

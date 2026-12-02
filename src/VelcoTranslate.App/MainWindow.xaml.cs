@@ -1475,7 +1475,26 @@ public partial class MainWindow : Window
     {
         if (TxtPatchStats != null)
         {
-            TxtPatchStats.Text = $"(Toplam {_engine.TranslationManager.PatchDatabase.TotalReplicas:N0} replik hazır - 0ms)";
+            int patchFileCount = 0;
+            try
+            {
+                string baseDir = AppContext.BaseDirectory;
+                string patchesDir = Path.Combine(baseDir, "patches");
+                if (Directory.Exists(patchesDir))
+                {
+                    patchFileCount += Directory.GetFiles(patchesDir, "*.json").Length;
+                    patchFileCount += Directory.GetFiles(patchesDir, "*.srt").Length;
+                }
+                string curPatchesDir = Path.Combine(Directory.GetCurrentDirectory(), "patches");
+                if (Directory.Exists(curPatchesDir) && !string.Equals(curPatchesDir, patchesDir, StringComparison.OrdinalIgnoreCase))
+                {
+                    patchFileCount += Directory.GetFiles(curPatchesDir, "*.json").Length;
+                    patchFileCount += Directory.GetFiles(curPatchesDir, "*.srt").Length;
+                }
+            }
+            catch { }
+
+            TxtPatchStats.Text = $"({patchFileCount} yerel dosya • {_engine.TranslationManager.PatchDatabase.TotalReplicas:N0} hazır replik — 0 ms)";
         }
     }
 
@@ -1490,8 +1509,8 @@ public partial class MainWindow : Window
     {
         var ofd = new OpenFileDialog
         {
-            Title = "Oyun Yaması veya Altyazı Dosyası Seç (.json, .srt)",
-            Filter = "Oyun Yamaları (*.json;*.srt)|*.json;*.srt|Tüm Dosyalar (*.*)|*.*"
+            Title = "Çeviri Paketi veya Altyazı Dosyası Seç (.json, .srt, .velcopack)",
+            Filter = "Çeviri Paketleri (*.json;*.srt;*.velcopack)|*.json;*.srt;*.velcopack|Tüm Dosyalar (*.*)|*.*"
         };
 
         if (ofd.ShowDialog() == true)
@@ -1506,9 +1525,19 @@ public partial class MainWindow : Window
             {
                 count = _engine.TranslationManager.PatchDatabase.LoadSrtFile(ofd.FileName);
             }
+            else if (ext == ".velcopack")
+            {
+                var doc = VelcoPackService.ImportFromFile(ofd.FileName);
+                _engine.TranslationManager.DiskCache.ImportRange(doc.Entries, overwriteExisting: false);
+                foreach (var kvp in doc.Entries)
+                {
+                    _engine.TranslationManager.PatchDatabase.AddDialogue(kvp.Key, kvp.Value);
+                }
+                count = doc.Entries.Count;
+            }
 
             UpdatePatchStats();
-            MessageBox.Show($"'{Path.GetFileName(ofd.FileName)}' dosyasından {count:N0} replik başarıyla yüklendi!\nToplam Hazır Replik: {_engine.TranslationManager.PatchDatabase.TotalReplicas:N0}", "Yama Yüklendi", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show($"'{Path.GetFileName(ofd.FileName)}' dosyasından {count:N0} replik başarıyla yüklendi!\nToplam Hazır Replik: {_engine.TranslationManager.PatchDatabase.TotalReplicas:N0}", "Paket Yüklendi", MessageBoxButton.OK, MessageBoxImage.Information);
         }
     }
 
