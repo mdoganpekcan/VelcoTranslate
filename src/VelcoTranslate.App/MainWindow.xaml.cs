@@ -51,6 +51,8 @@ public partial class MainWindow : Window
     private bool _isUpdatingUi;
     private bool _isAutoSwitchingProfile;
     private AppSettings? _appSettings;
+    private IReadOnlyList<string> _availableLocalModels = Array.Empty<string>();
+    private string _lastValidLocalLlmModel = "translategemma:4b";
 
     public record TranslationItemViewModel(string OriginalText, string TranslatedText);
     public record GlossaryItem(string Key, string Value);
@@ -2092,9 +2094,8 @@ public partial class MainWindow : Window
         _engine.TranslationManager.DeepLProvider.ApiKey = _engine.CurrentProfile.DeepLApiKey;
 
         _engine.CurrentProfile.OpenAiBaseUrl = TxtOpenAiUrl.Text.Trim();
-        _engine.CurrentProfile.OpenAiModel = CmbOpenAiModel.Text.Trim();
+        CommitValidatedLocalLlmModel(showWarning: false);
         _engine.TranslationManager.OpenAiProvider.BaseUrl = _engine.CurrentProfile.OpenAiBaseUrl;
-        _engine.TranslationManager.OpenAiProvider.Model = _engine.CurrentProfile.OpenAiModel;
         _engine.CurrentProfile.EnableSecondaryRoi = ChkEnableSecondaryRoi?.IsChecked ?? false;
 
         _engine.CurrentProfile.FontSize = SliderFontSize.Value;
@@ -3235,8 +3236,67 @@ public partial class MainWindow : Window
         if (_isUpdatingUi || CmbOpenAiModel?.SelectedItem is not string selectedModel || string.IsNullOrWhiteSpace(selectedModel))
             return;
 
-        _engine.CurrentProfile.OpenAiModel = selectedModel.Trim();
-        _engine.TranslationManager.OpenAiProvider.Model = selectedModel.Trim();
+        _lastValidLocalLlmModel = selectedModel.Trim();
+        _engine.CurrentProfile.OpenAiModel = _lastValidLocalLlmModel;
+        _engine.TranslationManager.OpenAiProvider.Model = _lastValidLocalLlmModel;
+    }
+
+    private void OnOpenAiModelLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingUi) return;
+        CommitValidatedLocalLlmModel(showWarning: true);
+    }
+
+    private void OnOpenAiModelPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Enter)
+        {
+            CommitValidatedLocalLlmModel(showWarning: true);
+            CmbOpenAiModel.IsDropDownOpen = false;
+            e.Handled = true;
+        }
+        else if (e.Key == System.Windows.Input.Key.Escape)
+        {
+            _isUpdatingUi = true;
+            try
+            {
+                CmbOpenAiModel.Text = _lastValidLocalLlmModel;
+            }
+            finally
+            {
+                _isUpdatingUi = false;
+            }
+            CmbOpenAiModel.IsDropDownOpen = false;
+            e.Handled = true;
+        }
+    }
+
+    private void CommitValidatedLocalLlmModel(bool showWarning)
+    {
+        if (CmbOpenAiModel == null) return;
+        var (isValid, resolved, warning) = LocalLlmCatalog.ResolveValidatedModel(
+            CmbOpenAiModel.Text,
+            _availableLocalModels,
+            _lastValidLocalLlmModel);
+
+        _isUpdatingUi = true;
+        try
+        {
+            CmbOpenAiModel.Text = resolved;
+        }
+        finally
+        {
+            _isUpdatingUi = false;
+        }
+
+        _lastValidLocalLlmModel = resolved;
+        _engine.CurrentProfile.OpenAiModel = resolved;
+        _engine.TranslationManager.OpenAiProvider.Model = resolved;
+
+        if (!isValid && showWarning && !string.IsNullOrWhiteSpace(warning) && TxtLocalLlmStatus != null)
+        {
+            TxtLocalLlmStatus.Text = warning;
+        }
     }
 
     private void OnScanLocalModelsClicked(object sender, RoutedEventArgs e)
@@ -3255,27 +3315,27 @@ public partial class MainWindow : Window
             var models = await _engine.TranslationManager.OpenAiProvider.FetchAvailableModelsAsync();
             if (models.Count > 0)
             {
-                string current = CmbOpenAiModel.Text.Trim();
+                _availableLocalModels = models;
+                var (_, resolved, _) = LocalLlmCatalog.ResolveValidatedModel(
+                    CmbOpenAiModel.Text,
+                    _availableLocalModels,
+                    _lastValidLocalLlmModel);
+
                 _isUpdatingUi = true;
                 try
                 {
                     CmbOpenAiModel.ItemsSource = models;
-                    if (!string.IsNullOrWhiteSpace(current) && models.Contains(current, StringComparer.OrdinalIgnoreCase))
-                    {
-                        CmbOpenAiModel.Text = current;
-                    }
-                    else
-                    {
-                        CmbOpenAiModel.SelectedIndex = 0;
-                        CmbOpenAiModel.Text = models[0];
-                    }
+                    CmbOpenAiModel.SelectedItem = resolved;
+                    CmbOpenAiModel.Text = resolved;
                 }
                 finally
                 {
                     _isUpdatingUi = false;
                 }
 
-                _engine.TranslationManager.OpenAiProvider.Model = CmbOpenAiModel.Text.Trim();
+                _lastValidLocalLlmModel = resolved;
+                _engine.CurrentProfile.OpenAiModel = resolved;
+                _engine.TranslationManager.OpenAiProvider.Model = resolved;
                 if (TxtLocalLlmStatus != null)
                     TxtLocalLlmStatus.Text = $"✓ {models.Count} model listelendi";
             }

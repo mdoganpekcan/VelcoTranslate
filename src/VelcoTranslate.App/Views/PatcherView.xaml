@@ -399,8 +399,15 @@
                                     <TextBox x:Name="TxtPatchLlmUrl" Text="http://127.0.0.1:11434/v1"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Margin="8,0,0,0">
-                                    <TextBlock Text="Model İsmi (Otomatik Liste / Elle)" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,3"/>
-                                    <ComboBox x:Name="CmbPatchLlmModel" IsEditable="True" Text="translategemma:4b" SelectionChanged="OnPatchLlmModelSelectionChanged"/>
+                                    <TextBlock Text="Model Seçimi (Listede Ara)" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,3"/>
+                                    <ComboBox x:Name="CmbPatchLlmModel"
+                                              IsEditable="True"
+                                              IsTextSearchEnabled="True"
+                                              StaysOpenOnEdit="True"
+                                              Text="translategemma:4b"
+                                              SelectionChanged="OnPatchLlmModelSelectionChanged"
+                                              LostFocus="OnPatchLlmModelLostFocus"
+                                              PreviewKeyDown="OnPatchLlmModelPreviewKeyDown"/>
                                 </StackPanel>
                             </Grid>
                             <WrapPanel Margin="0,8,0,0">

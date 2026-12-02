@@ -34,6 +34,8 @@ public partial class PatcherView : UserControl
     private bool _isUpdatingProviderUi;
     private int _analysisVersion;
     private int _activePatchRunId;
+    private IReadOnlyList<string> _availablePatchLocalModels = Array.Empty<string>();
+    private string _lastValidPatchLocalModel = "translategemma:4b";
 
     public event Action? SwitchToLiveOverlayRequested;
     public event Action<string, string, bool>? GameAnalyzed;
@@ -1230,10 +1232,7 @@ public partial class PatcherView : UserControl
         {
             _translationManager.OpenAiProvider.BaseUrl = TxtPatchLlmUrl.Text.Trim();
         }
-        if (CmbPatchLlmModel is not null && !string.IsNullOrWhiteSpace(CmbPatchLlmModel.Text))
-        {
-            _translationManager.OpenAiProvider.Model = CmbPatchLlmModel.Text.Trim();
-        }
+        CommitValidatedPatchLocalModel(showWarning: true);
     }
 
     private void OnPatchProviderRadioChecked(object sender, RoutedEventArgs e)
@@ -1277,7 +1276,65 @@ public partial class PatcherView : UserControl
         if (_isUpdatingProviderUi || _translationManager is null) return;
         if (CmbPatchLlmModel?.SelectedItem is string model && !string.IsNullOrWhiteSpace(model))
         {
-            _translationManager.OpenAiProvider.Model = model.Trim();
+            _lastValidPatchLocalModel = model.Trim();
+            _translationManager.OpenAiProvider.Model = _lastValidPatchLocalModel;
+        }
+    }
+
+    private void OnPatchLlmModelLostFocus(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingProviderUi) return;
+        CommitValidatedPatchLocalModel(showWarning: true);
+    }
+
+    private void OnPatchLlmModelPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+    {
+        if (e.Key == System.Windows.Input.Key.Enter)
+        {
+            CommitValidatedPatchLocalModel(showWarning: true);
+            CmbPatchLlmModel.IsDropDownOpen = false;
+            e.Handled = true;
+        }
+        else if (e.Key == System.Windows.Input.Key.Escape)
+        {
+            _isUpdatingProviderUi = true;
+            try
+            {
+                CmbPatchLlmModel.Text = _lastValidPatchLocalModel;
+            }
+            finally
+            {
+                _isUpdatingProviderUi = false;
+            }
+            CmbPatchLlmModel.IsDropDownOpen = false;
+            e.Handled = true;
+        }
+    }
+
+    private void CommitValidatedPatchLocalModel(bool showWarning)
+    {
+        if (CmbPatchLlmModel is null || _translationManager is null) return;
+        var (isValid, resolved, warning) = LocalLlmCatalog.ResolveValidatedModel(
+            CmbPatchLlmModel.Text,
+            _availablePatchLocalModels,
+            _lastValidPatchLocalModel);
+
+        _isUpdatingProviderUi = true;
+        try
+        {
+            CmbPatchLlmModel.Text = resolved;
+        }
+        finally
+        {
+            _isUpdatingProviderUi = false;
+        }
+
+        _lastValidPatchLocalModel = resolved;
+        _translationManager.OpenAiProvider.Model = resolved;
+
+        if (!isValid && showWarning && !string.IsNullOrWhiteSpace(warning) && TxtPatchLlmStatus is not null)
+        {
+            TxtPatchLlmStatus.Text = warning;
         }
     }
 
@@ -1319,27 +1376,26 @@ public partial class PatcherView : UserControl
             var models = await _translationManager.OpenAiProvider.FetchAvailableModelsAsync();
             if (models.Count > 0)
             {
-                string current = CmbPatchLlmModel.Text.Trim();
+                _availablePatchLocalModels = models;
+                var (_, resolved, _) = LocalLlmCatalog.ResolveValidatedModel(
+                    CmbPatchLlmModel.Text,
+                    _availablePatchLocalModels,
+                    _lastValidPatchLocalModel);
+
                 _isUpdatingProviderUi = true;
                 try
                 {
                     CmbPatchLlmModel.ItemsSource = models;
-                    if (!string.IsNullOrWhiteSpace(current) && models.Contains(current, StringComparer.OrdinalIgnoreCase))
-                    {
-                        CmbPatchLlmModel.Text = current;
-                    }
-                    else
-                    {
-                        CmbPatchLlmModel.SelectedIndex = 0;
-                        CmbPatchLlmModel.Text = models[0];
-                    }
+                    CmbPatchLlmModel.SelectedItem = resolved;
+                    CmbPatchLlmModel.Text = resolved;
                 }
                 finally
                 {
                     _isUpdatingProviderUi = false;
                 }
 
-                _translationManager.OpenAiProvider.Model = CmbPatchLlmModel.Text.Trim();
+                _lastValidPatchLocalModel = resolved;
+                _translationManager.OpenAiProvider.Model = resolved;
                 if (TxtPatchLlmStatus is not null)
                     TxtPatchLlmStatus.Text = $"✓ {models.Count} model listelendi";
             }

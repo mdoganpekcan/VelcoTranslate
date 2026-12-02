@@ -960,8 +960,15 @@
                                         <TextBox x:Name="TxtOpenAiUrl" Text="http://127.0.0.1:20128/v1"/>
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Margin="8,0,0,0">
-                                        <TextBlock Text="Model İsmi (Otomatik Liste / Elle)" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,3"/>
-                                        <ComboBox x:Name="CmbOpenAiModel" IsEditable="True" Text="translategemma:4b" SelectionChanged="OnOpenAiModelSelectionChanged"/>
+                                        <TextBlock Text="Model Seçimi (Listede Ara)" FontSize="11" Foreground="#8F9BB3" Margin="0,0,0,3"/>
+                                        <ComboBox x:Name="CmbOpenAiModel"
+                                                  IsEditable="True"
+                                                  IsTextSearchEnabled="True"
+                                                  StaysOpenOnEdit="True"
+                                                  Text="translategemma:4b"
+                                                  SelectionChanged="OnOpenAiModelSelectionChanged"
+                                                  LostFocus="OnOpenAiModelLostFocus"
+                                                  PreviewKeyDown="OnOpenAiModelPreviewKeyDown"/>
                                     </StackPanel>
                                 </Grid>
                                 <WrapPanel Margin="24,8,0,0">

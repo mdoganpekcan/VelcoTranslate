@@ -151,6 +151,11 @@ public class OpenAiCompatibleTranslationProvider : IContextAwareTranslationProvi
             return TranslationResult.Failed(text, Name, "Empty text");
         }
 
+        if (string.IsNullOrWhiteSpace(Model))
+        {
+            return TranslationResult.Failed(text, Name, "Yerel LLM modeli seçilmedi. Lütfen listeden kurulu bir model seçin.");
+        }
+
         var sw = Stopwatch.StartNew();
 
         try
@@ -195,6 +200,15 @@ public class OpenAiCompatibleTranslationProvider : IContextAwareTranslationProvi
 
             HttpClient activeClient = _injectedHttpClient ?? (isBatchPayload ? _batchHttpClient : _httpClient);
             using var response = await activeClient.SendAsync(request, ct);
+            if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
+            {
+                sw.Stop();
+                return TranslationResult.Failed(
+                    text,
+                    Name,
+                    $"Seçili model ('{Model}') yerel sunucuda bulunamadı. 'Modelleri Tara' ile kurulu bir model seçin.",
+                    sw.ElapsedMilliseconds);
+            }
             response.EnsureSuccessStatusCode();
 
             string json = await response.Content.ReadAsStringAsync(ct);

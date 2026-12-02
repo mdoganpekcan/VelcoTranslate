@@ -36,4 +36,83 @@ public static class LocalLlmCatalog
 
     public static string GetOllamaPullCommand(string modelId)
         => string.IsNullOrWhiteSpace(modelId) ? string.Empty : $"ollama pull {modelId.Trim()}";
+
+    public static IReadOnlyList<string> FilterModels(IReadOnlyList<string>? availableModels, string? query)
+    {
+        if (availableModels == null || availableModels.Count == 0)
+            return Array.Empty<string>();
+
+        if (string.IsNullOrWhiteSpace(query))
+            return availableModels;
+
+        string needle = query.Trim();
+        var filtered = new List<string>(availableModels.Count);
+        for (int i = 0; i < availableModels.Count; i++)
+        {
+            string item = availableModels[i];
+            if (item.Contains(needle, StringComparison.OrdinalIgnoreCase))
+            {
+                filtered.Add(item);
+            }
+        }
+        return filtered;
+    }
+
+    public static (bool IsValid, string ResolvedModel, string? WarningMessage) ResolveValidatedModel(
+        string? inputText,
+        IReadOnlyList<string>? availableModels,
+        string? lastValidModel)
+    {
+        string trimmed = (inputText ?? string.Empty).Trim();
+
+        if (availableModels is { Count: > 0 })
+        {
+            for (int i = 0; i < availableModels.Count; i++)
+            {
+                if (string.Equals(availableModels[i], trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (true, availableModels[i], null);
+                }
+            }
+
+            string fallback = availableModels[0];
+            if (!string.IsNullOrWhiteSpace(lastValidModel))
+            {
+                for (int i = 0; i < availableModels.Count; i++)
+                {
+                    if (string.Equals(availableModels[i], lastValidModel.Trim(), StringComparison.OrdinalIgnoreCase))
+                    {
+                        fallback = availableModels[i];
+                        break;
+                    }
+                }
+            }
+
+            string warning = string.IsNullOrWhiteSpace(trimmed)
+                ? $"⚠ Model boş bırakılamaz. '{fallback}' seçildi."
+                : $"⚠ '{trimmed}' kurulu modeller arasında yok. '{fallback}' seçildi.";
+
+            return (false, fallback, warning);
+        }
+
+        bool hasWhitespace = false;
+        for (int i = 0; i < trimmed.Length; i++)
+        {
+            if (char.IsWhiteSpace(trimmed[i]))
+            {
+                hasWhitespace = true;
+                break;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(trimmed) || hasWhitespace)
+        {
+            string fallback = !string.IsNullOrWhiteSpace(lastValidModel)
+                ? lastValidModel.Trim()
+                : "translategemma:4b";
+            return (false, fallback, "⚠ Geçersiz model adı. Önceki geçerli model korundu.");
+        }
+
+        return (true, trimmed, null);
+    }
 }

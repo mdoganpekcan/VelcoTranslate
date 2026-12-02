@@ -86,4 +86,49 @@ public class LocalLlmProviderTests
         Assert.Contains("\"max_tokens\":2048", capturedBody);
         Assert.Contains("numbered line", capturedBody);
     }
+
+    [Fact]
+    public void LocalLlmCatalog_FiltersAndValidatesSearchInput()
+    {
+        var installed = new[] { "gemma3:4b", "translategemma:4b", "llama3.2:latest" };
+
+        var filtered = LocalLlmCatalog.FilterModels(installed, "gemma");
+        Assert.Equal(2, filtered.Count);
+
+        // Exact case-insensitive match resolves canonical name
+        var (ok1, model1, warn1) = LocalLlmCatalog.ResolveValidatedModel("GEMMA3:4B", installed, "translategemma:4b");
+        Assert.True(ok1);
+        Assert.Equal("gemma3:4b", model1);
+        Assert.Null(warn1);
+
+        // Unlisted typo reverts to last valid installed model with warning
+        var (ok2, model2, warn2) = LocalLlmCatalog.ResolveValidatedModel("nonexistent-model", installed, "translategemma:4b");
+        Assert.False(ok2);
+        Assert.Equal("translategemma:4b", model2);
+        Assert.NotNull(warn2);
+
+        // Whitespace / invalid input when server not scanned reverts safely
+        var (ok3, model3, warn3) = LocalLlmCatalog.ResolveValidatedModel("bad model name", Array.Empty<string>(), "gemma3:4b");
+        Assert.False(ok3);
+        Assert.Equal("gemma3:4b", model3);
+        Assert.NotNull(warn3);
+    }
+
+    [Fact]
+    public async Task OpenAiProvider_HandlesEmptyModelAnd404Gracefully()
+    {
+        var notFoundHandler = new MockHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+        using var client = new HttpClient(notFoundHandler);
+        var provider = new OpenAiCompatibleTranslationProvider(client) { Model = "" };
+
+        var emptyRes = await provider.TranslateAsync("Hello", "en", "tr");
+        Assert.False(emptyRes.IsSuccess);
+        Assert.Contains("seçilmedi", emptyRes.ErrorMessage);
+
+        provider.Model = "missing-model:7b";
+        var notFoundRes = await provider.TranslateAsync("Hello", "en", "tr");
+        Assert.False(notFoundRes.IsSuccess);
+        Assert.Contains("missing-model:7b", notFoundRes.ErrorMessage);
+        Assert.Contains("bulunamadı", notFoundRes.ErrorMessage);
+    }
 }
