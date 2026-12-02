@@ -62,4 +62,28 @@ public class LocalLlmProviderTests
         Assert.Contains(LocalLlmCatalog.RecommendedModels, m => m.ModelId == "translategemma:12b");
         Assert.Equal("ollama pull translategemma:4b", LocalLlmCatalog.GetOllamaPullCommand("translategemma:4b"));
     }
+
+    [Fact]
+    public async Task TranslateAsync_UsesBatchTokenLimitAndPrompt_ForNumberedBatchPayload()
+    {
+        string? capturedBody = null;
+        var handler = new MockHandler(req =>
+        {
+            capturedBody = req.Content!.ReadAsStringAsync().GetAwaiter().GetResult();
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"choices":[{"message":{"content":"[0] Merhaba\n[1] Hoşça kal"}}]}""", Encoding.UTF8, "application/json")
+            };
+        });
+
+        using var client = new HttpClient(handler);
+        var provider = new OpenAiCompatibleTranslationProvider(client) { Model = "translategemma:12b" };
+
+        var res = await provider.TranslateAsync("[0] Hello\n[1] Goodbye", "en", "tr");
+
+        Assert.True(res.IsSuccess);
+        Assert.NotNull(capturedBody);
+        Assert.Contains("\"max_tokens\":2048", capturedBody);
+        Assert.Contains("numbered line", capturedBody);
+    }
 }

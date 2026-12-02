@@ -16,6 +16,7 @@ public enum LocalLlmPreset
 public class OpenAiCompatibleTranslationProvider : IContextAwareTranslationProvider
 {
     private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private static readonly HttpClient _batchHttpClient = new() { Timeout = TimeSpan.FromSeconds(60) };
     private readonly HttpClient? _injectedHttpClient;
 
     public string Name => "OpenAI / OmniRoute AI";
@@ -156,12 +157,16 @@ public class OpenAiCompatibleTranslationProvider : IContextAwareTranslationProvi
         {
             string url = $"{BaseUrl.TrimEnd('/')}/chat/completions";
             bool hasContext = context is { Count: > 0 };
+            bool isBatchPayload = text.Length > 250 || text.Contains("[0] ", StringComparison.Ordinal);
+            int maxTokens = isBatchPayload ? 2048 : 150;
 
-            string systemPrompt = hasContext
-                ? $"You are a professional game subtitle translator. Translate English game dialogue into natural Turkish ({targetLanguage}). Use the recent dialogue context strictly to keep pronouns, speaker tone, and formality ('sen'/'siz') consistent. Output ONLY the translated current line without explanations, quotes, or notes."
-                : $"You are a professional game subtitle translator. Translate English game dialogue into natural Turkish ({targetLanguage}). Output ONLY the translated text without explanations, quotes, or notes.";
+            string systemPrompt = isBatchPayload
+                ? $"You are a professional game localization translator. Translate every numbered line ([0], [1], ...) into natural Turkish ({targetLanguage}). Preserve every [n] prefix, line break, and token placeholder ([[VT_n]], {{0}}, %s, \\N[n]) exactly. Output ONLY the translated numbered lines without explanations or notes."
+                : hasContext
+                    ? $"You are a professional game subtitle translator. Translate English game dialogue into natural Turkish ({targetLanguage}). Use the recent dialogue context strictly to keep pronouns, speaker tone, and formality ('sen'/'siz') consistent. Output ONLY the translated current line without explanations, quotes, or notes."
+                    : $"You are a professional game subtitle translator. Translate English game dialogue into natural Turkish ({targetLanguage}). Output ONLY the translated text without explanations, quotes, or notes.";
 
-            string userPrompt = hasContext
+            string userPrompt = !isBatchPayload && hasContext
                 ? BuildContextPrompt(text.Trim(), context!)
                 : text.Trim();
 
@@ -174,7 +179,7 @@ public class OpenAiCompatibleTranslationProvider : IContextAwareTranslationProvi
                     new { role = "user", content = userPrompt }
                 },
                 temperature = 0.2,
-                max_tokens = 150
+                max_tokens = maxTokens
             };
 
             string jsonPayload = JsonSerializer.Serialize(payload);
@@ -188,7 +193,7 @@ public class OpenAiCompatibleTranslationProvider : IContextAwareTranslationProvi
                 request.Headers.Add("Authorization", $"Bearer {ApiKey}");
             }
 
-            HttpClient activeClient = _injectedHttpClient ?? _httpClient;
+            HttpClient activeClient = _injectedHttpClient ?? (isBatchPayload ? _batchHttpClient : _httpClient);
             using var response = await activeClient.SendAsync(request, ct);
             response.EnsureSuccessStatusCode();
 

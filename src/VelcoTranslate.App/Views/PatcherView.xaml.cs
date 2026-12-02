@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -30,6 +31,7 @@ public partial class PatcherView : UserControl
     private CancellationTokenSource? _patchCts;
     private bool _isBusy;
     private bool _isAnalyzing;
+    private bool _isUpdatingProviderUi;
     private int _analysisVersion;
     private int _activePatchRunId;
 
@@ -65,12 +67,34 @@ public partial class PatcherView : UserControl
         _translationManager = translationManager;
         _translationManager.GeminiProvider.QuotaUpdated += OnGeminiQuotaUpdated;
 
-        CmbProvider.ItemsSource = _translationManager.AvailableProviders;
-        CmbProvider.SelectedItem = _translationManager.PrimaryProvider
-            ?? _translationManager.AvailableProviders.FirstOrDefault();
+        _isUpdatingProviderUi = true;
+        try
+        {
+            CmbPatchGeminiModel.ItemsSource = GeminiTranslationProvider.GetDefaultFallbackModels();
+            var geminiModels = CmbPatchGeminiModel.ItemsSource as IEnumerable<GeminiModelItem>;
+            CmbPatchGeminiModel.SelectedItem = geminiModels?.FirstOrDefault(m =>
+                string.Equals(m.ModelId, _translationManager.GeminiProvider.ModelName, StringComparison.OrdinalIgnoreCase))
+                ?? geminiModels?.FirstOrDefault();
+
+            PwdPatchGeminiKey.Password = _translationManager.GeminiProvider.ApiKey ?? string.Empty;
+            PwdPatchDeepLKey.Password = _translationManager.DeepLProvider.ApiKey ?? string.Empty;
+            TxtPatchLlmUrl.Text = string.IsNullOrWhiteSpace(_translationManager.OpenAiProvider.BaseUrl)
+                ? OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.Ollama)
+                : _translationManager.OpenAiProvider.BaseUrl;
+            CmbPatchLlmModel.Text = string.IsNullOrWhiteSpace(_translationManager.OpenAiProvider.Model)
+                ? "translategemma:4b"
+                : _translationManager.OpenAiProvider.Model;
+
+            SelectProviderInUi(_translationManager.PrimaryProvider);
+        }
+        finally
+        {
+            _isUpdatingProviderUi = false;
+        }
 
         CmbOfflineModel.ItemsSource = OfflineModelCatalog.All;
         CmbOfflineModel.SelectedItem = OfflineModelCatalog.DefaultModel;
+        RefreshProviderPanelsVisibility();
         RefreshOfflineEngineUi();
         RefreshGeminiQuotaUi();
 
@@ -447,7 +471,8 @@ public partial class PatcherView : UserControl
             return;
         }
 
-        ITranslationProvider? provider = CmbProvider.SelectedItem as ITranslationProvider
+        SyncProviderSubPanelInputs();
+        ITranslationProvider? provider = GetSelectedProvider()
             ?? _translationManager?.PrimaryProvider;
         if (provider is null)
         {
@@ -1091,7 +1116,11 @@ public partial class PatcherView : UserControl
         BtnSelectFolder.IsEnabled = !_isBusy;
         BtnSelectManualFiles.IsEnabled = !_isBusy;
         BtnClearManualFiles.IsEnabled = !_isBusy;
-        CmbProvider.IsEnabled = !_isBusy;
+        if (RbPatchGemini is not null) RbPatchGemini.IsEnabled = !_isBusy;
+        if (RbPatchLocalLlm is not null) RbPatchLocalLlm.IsEnabled = !_isBusy;
+        if (RbPatchOfflineSidecar is not null) RbPatchOfflineSidecar.IsEnabled = !_isBusy;
+        if (RbPatchDeepL is not null) RbPatchDeepL.IsEnabled = !_isBusy;
+        if (RbPatchGoogleWeb is not null) RbPatchGoogleWeb.IsEnabled = !_isBusy;
         ChkTurkishPostEdit.IsEnabled = !_isBusy;
         ChkAsciiFallback.IsEnabled = !_isBusy;
         ChkPatchMissingFonts.IsEnabled = !_isBusy && !_isAnalyzing && canPatchMissingFonts;
@@ -1128,10 +1157,310 @@ public partial class PatcherView : UserControl
         }
     }
 
-    private void OnProviderSelectionChanged(object sender, SelectionChangedEventArgs e)
+    private ITranslationProvider? GetSelectedProvider()
     {
+        if (_translationManager is null) return null;
+
+        if (RbPatchLocalLlm?.IsChecked == true) return _translationManager.OpenAiProvider;
+        if (RbPatchOfflineSidecar?.IsChecked == true) return _translationManager.SidecarProvider;
+        if (RbPatchDeepL?.IsChecked == true) return _translationManager.DeepLProvider;
+        if (RbPatchGoogleWeb?.IsChecked == true)
+        {
+            return _translationManager.AvailableProviders
+                .FirstOrDefault(p => p is GoogleWebTranslationProvider)
+                ?? _translationManager.FallbackProvider;
+        }
+
+        return _translationManager.GeminiProvider;
+    }
+
+    private void SelectProviderInUi(ITranslationProvider? provider)
+    {
+        if (provider is OpenAiCompatibleTranslationProvider)
+        {
+            if (RbPatchLocalLlm is not null) RbPatchLocalLlm.IsChecked = true;
+        }
+        else if (provider is LocalSidecarTranslationProvider)
+        {
+            if (RbPatchOfflineSidecar is not null) RbPatchOfflineSidecar.IsChecked = true;
+        }
+        else if (provider is DeepLTranslationProvider)
+        {
+            if (RbPatchDeepL is not null) RbPatchDeepL.IsChecked = true;
+        }
+        else if (provider is GoogleWebTranslationProvider)
+        {
+            if (RbPatchGoogleWeb is not null) RbPatchGoogleWeb.IsChecked = true;
+        }
+        else
+        {
+            if (RbPatchGemini is not null) RbPatchGemini.IsChecked = true;
+        }
+    }
+
+    private void RefreshProviderPanelsVisibility()
+    {
+        if (GeminiQuotaPanel is not null)
+            GeminiQuotaPanel.Visibility = RbPatchGemini?.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (PatchLocalLlmPanel is not null)
+            PatchLocalLlmPanel.Visibility = RbPatchLocalLlm?.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (OfflineEnginePanel is not null)
+            OfflineEnginePanel.Visibility = RbPatchOfflineSidecar?.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        if (PatchDeepLPanel is not null)
+            PatchDeepLPanel.Visibility = RbPatchDeepL?.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SyncProviderSubPanelInputs()
+    {
+        if (_translationManager is null) return;
+
+        if (PwdPatchGeminiKey is not null && !string.IsNullOrWhiteSpace(PwdPatchGeminiKey.Password))
+        {
+            _translationManager.GeminiProvider.ApiKey = PwdPatchGeminiKey.Password.Trim();
+        }
+        if (CmbPatchGeminiModel?.SelectedItem is GeminiModelItem geminiItem)
+        {
+            _translationManager.GeminiProvider.ModelName = geminiItem.ModelId;
+        }
+        if (PwdPatchDeepLKey is not null && !string.IsNullOrWhiteSpace(PwdPatchDeepLKey.Password))
+        {
+            _translationManager.DeepLProvider.ApiKey = PwdPatchDeepLKey.Password.Trim();
+        }
+        if (TxtPatchLlmUrl is not null && !string.IsNullOrWhiteSpace(TxtPatchLlmUrl.Text))
+        {
+            _translationManager.OpenAiProvider.BaseUrl = TxtPatchLlmUrl.Text.Trim();
+        }
+        if (CmbPatchLlmModel is not null && !string.IsNullOrWhiteSpace(CmbPatchLlmModel.Text))
+        {
+            _translationManager.OpenAiProvider.Model = CmbPatchLlmModel.Text.Trim();
+        }
+    }
+
+    private void OnPatchProviderRadioChecked(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingProviderUi) return;
+
+        RefreshProviderPanelsVisibility();
         RefreshOfflineEngineUi();
         RefreshGeminiQuotaUi();
+
+        if (RbPatchLocalLlm?.IsChecked == true)
+        {
+            _ = ScanPatchLocalLlmModelsAsync(silent: true);
+        }
+    }
+
+    private void OnPatchGeminiKeyChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingProviderUi || _translationManager is null) return;
+        _translationManager.GeminiProvider.ApiKey = PwdPatchGeminiKey.Password.Trim();
+    }
+
+    private void OnPatchGeminiModelChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingProviderUi || _translationManager is null) return;
+        if (CmbPatchGeminiModel.SelectedItem is GeminiModelItem item)
+        {
+            _translationManager.GeminiProvider.ModelName = item.ModelId;
+            RefreshGeminiQuotaUi();
+        }
+    }
+
+    private void OnPatchDeepLKeyChanged(object sender, RoutedEventArgs e)
+    {
+        if (_isUpdatingProviderUi || _translationManager is null) return;
+        _translationManager.DeepLProvider.ApiKey = PwdPatchDeepLKey.Password.Trim();
+    }
+
+    private void OnPatchLlmModelSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isUpdatingProviderUi || _translationManager is null) return;
+        if (CmbPatchLlmModel?.SelectedItem is string model && !string.IsNullOrWhiteSpace(model))
+        {
+            _translationManager.OpenAiProvider.Model = model.Trim();
+        }
+    }
+
+    private void OnPatchOllamaPresetClicked(object sender, RoutedEventArgs e)
+    {
+        if (_translationManager is null) return;
+        TxtPatchLlmUrl.Text = OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.Ollama);
+        if (string.IsNullOrWhiteSpace(CmbPatchLlmModel.Text) || CmbPatchLlmModel.Text == "gemini-3.8-flash")
+        {
+            CmbPatchLlmModel.Text = "translategemma:4b";
+        }
+        _translationManager.OpenAiProvider.BaseUrl = TxtPatchLlmUrl.Text.Trim();
+        _translationManager.OpenAiProvider.Model = CmbPatchLlmModel.Text.Trim();
+        _ = ScanPatchLocalLlmModelsAsync(silent: false);
+    }
+
+    private void OnPatchLmStudioPresetClicked(object sender, RoutedEventArgs e)
+    {
+        if (_translationManager is null) return;
+        TxtPatchLlmUrl.Text = OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.LmStudio);
+        _translationManager.OpenAiProvider.BaseUrl = TxtPatchLlmUrl.Text.Trim();
+        _ = ScanPatchLocalLlmModelsAsync(silent: false);
+    }
+
+    private void OnPatchScanLocalModelsClicked(object sender, RoutedEventArgs e)
+    {
+        _ = ScanPatchLocalLlmModelsAsync(silent: false);
+    }
+
+    private async Task ScanPatchLocalLlmModelsAsync(bool silent)
+    {
+        if (_translationManager is null) return;
+        try
+        {
+            _translationManager.OpenAiProvider.BaseUrl = TxtPatchLlmUrl.Text.Trim();
+            if (!silent && TxtPatchLlmStatus is not null)
+                TxtPatchLlmStatus.Text = "Modeller taranıyor...";
+
+            var models = await _translationManager.OpenAiProvider.FetchAvailableModelsAsync();
+            if (models.Count > 0)
+            {
+                string current = CmbPatchLlmModel.Text.Trim();
+                _isUpdatingProviderUi = true;
+                try
+                {
+                    CmbPatchLlmModel.ItemsSource = models;
+                    if (!string.IsNullOrWhiteSpace(current) && models.Contains(current, StringComparer.OrdinalIgnoreCase))
+                    {
+                        CmbPatchLlmModel.Text = current;
+                    }
+                    else
+                    {
+                        CmbPatchLlmModel.SelectedIndex = 0;
+                        CmbPatchLlmModel.Text = models[0];
+                    }
+                }
+                finally
+                {
+                    _isUpdatingProviderUi = false;
+                }
+
+                _translationManager.OpenAiProvider.Model = CmbPatchLlmModel.Text.Trim();
+                if (TxtPatchLlmStatus is not null)
+                    TxtPatchLlmStatus.Text = $"✓ {models.Count} model listelendi";
+            }
+            else if (!silent && TxtPatchLlmStatus is not null)
+            {
+                TxtPatchLlmStatus.Text = "⚠ Model bulunamadı veya sunucu kapalı.";
+            }
+        }
+        catch
+        {
+            if (!silent && TxtPatchLlmStatus is not null)
+                TxtPatchLlmStatus.Text = "⚠ Sunucuya ulaşılamadı.";
+        }
+    }
+
+    private async void OnPatchTestLocalLlmClicked(object sender, RoutedEventArgs e)
+    {
+        if (_translationManager is null) return;
+        _translationManager.OpenAiProvider.BaseUrl = TxtPatchLlmUrl.Text.Trim();
+        if (TxtPatchLlmStatus is not null) TxtPatchLlmStatus.Text = "Test ediliyor...";
+        var (success, _, message) = await _translationManager.OpenAiProvider.TestConnectionAsync();
+        if (TxtPatchLlmStatus is not null)
+        {
+            TxtPatchLlmStatus.Text = success ? $"✓ {message}" : $"✕ {message}";
+        }
+    }
+
+    private void OnPatchCopyPullCommandClicked(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string modelId } && !string.IsNullOrWhiteSpace(modelId))
+        {
+            string cmd = LocalLlmCatalog.GetOllamaPullCommand(modelId);
+            try { Clipboard.SetText(cmd); } catch { }
+            if (TxtPatchLlmStatus is not null)
+                TxtPatchLlmStatus.Text = $"✓ Komut kopyalandı: {cmd}";
+        }
+    }
+
+    private async void OnPatchPullLocalModelClicked(object sender, RoutedEventArgs e)
+    {
+        if (_translationManager is null || sender is not Button { Tag: string modelId } || string.IsNullOrWhiteSpace(modelId))
+            return;
+
+        string? ollamaExe = FindOllamaExecutable();
+        if (ollamaExe is null)
+        {
+            string cmd = LocalLlmCatalog.GetOllamaPullCommand(modelId);
+            try { Clipboard.SetText(cmd); } catch { }
+            if (TxtPatchLlmStatus is not null)
+                TxtPatchLlmStatus.Text = $"⚠ Ollama kurulu değil — komut kopyalandı ({cmd}).";
+
+            var res = MessageBox.Show(
+                $"Sistemde Ollama bulunamadı.\n\n1. ollama.com/download üzerinden Ollama'yı kurun.\n2. Ardından şu komutu çalıştırın (panoya kopyalandı):\n\n{cmd}\n\nİndirme sayfasını açmak ister misiniz?",
+                "Ollama Kurulumu",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Information);
+            if (res == MessageBoxResult.Yes)
+            {
+                try { Process.Start(new ProcessStartInfo("https://ollama.com/download") { UseShellExecute = true }); } catch { }
+            }
+            return;
+        }
+
+        try
+        {
+            if (TxtPatchLlmStatus is not null)
+                TxtPatchLlmStatus.Text = $"⬇ '{modelId}' indiriliyor... (arka planda)";
+
+            var psi = new ProcessStartInfo(ollamaExe, $"pull {modelId}")
+            {
+                CreateNoWindow = true,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+
+            using var proc = Process.Start(psi);
+            if (proc is not null)
+            {
+                await proc.WaitForExitAsync();
+                if (proc.ExitCode == 0)
+                {
+                    TxtPatchLlmUrl.Text = OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.Ollama);
+                    CmbPatchLlmModel.Text = modelId;
+                    _translationManager.OpenAiProvider.BaseUrl = TxtPatchLlmUrl.Text.Trim();
+                    _translationManager.OpenAiProvider.Model = modelId;
+                    await ScanPatchLocalLlmModelsAsync(silent: false);
+                    if (TxtPatchLlmStatus is not null)
+                        TxtPatchLlmStatus.Text = $"✓ '{modelId}' kuruldu ve seçildi!";
+                }
+                else if (TxtPatchLlmStatus is not null)
+                {
+                    TxtPatchLlmStatus.Text = $"✕ Kurulum başarısız (kod {proc.ExitCode}).";
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            if (TxtPatchLlmStatus is not null)
+                TxtPatchLlmStatus.Text = $"✕ Kurulum hatası: {ex.Message}";
+        }
+    }
+
+    private static string? FindOllamaExecutable()
+    {
+        string localPath = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Programs", "Ollama", "ollama.exe");
+        if (File.Exists(localPath)) return localPath;
+
+        string? pathEnv = Environment.GetEnvironmentVariable("PATH");
+        if (!string.IsNullOrWhiteSpace(pathEnv))
+        {
+            foreach (string dir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string candidate = Path.Combine(dir.Trim(), "ollama.exe");
+                if (File.Exists(candidate)) return candidate;
+            }
+        }
+
+        return null;
     }
 
     private void OnGeminiQuotaUpdated(GeminiQuotaSnapshot snapshot)
@@ -1146,12 +1475,12 @@ public partial class PatcherView : UserControl
 
     private void RefreshGeminiQuotaUi(GeminiQuotaSnapshot? snapshot = null)
     {
-        if (GeminiQuotaPanel is null || TxtGeminiQuotaInfo is null || CmbProvider is null)
+        if (GeminiQuotaPanel is null || TxtGeminiQuotaInfo is null)
         {
             return;
         }
 
-        if (CmbProvider.SelectedItem is not GeminiTranslationProvider geminiProvider)
+        if (GetSelectedProvider() is not GeminiTranslationProvider geminiProvider)
         {
             GeminiQuotaPanel.Visibility = Visibility.Collapsed;
             return;
@@ -1176,12 +1505,12 @@ public partial class PatcherView : UserControl
 
     private void RefreshOfflineEngineUi()
     {
-        if (OfflineEnginePanel is null || TxtOfflineEngineStatus is null || CmbProvider is null)
+        if (OfflineEnginePanel is null || TxtOfflineEngineStatus is null)
         {
             return;
         }
 
-        if (CmbProvider.SelectedItem is not LocalSidecarTranslationProvider)
+        if (GetSelectedProvider() is not LocalSidecarTranslationProvider)
         {
             OfflineEnginePanel.Visibility = Visibility.Collapsed;
             return;
