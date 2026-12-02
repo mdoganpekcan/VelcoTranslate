@@ -177,6 +177,7 @@ public class GameProfile
     public string OcrEngine { get; set; } = "WinRt"; // "WinRt" veya "RapidOcr"
     public string HardwareDevice { get; set; } = "Cpu"; // "Cpu" veya "DirectML_Gpu"
     public bool EnableTextStabilization { get; set; } = true;
+    public bool EnableDialogueContext { get; set; } = true;
     public bool ForceWinRtOcr { get; set; } = false;
     
     // API Keys & Endpoints

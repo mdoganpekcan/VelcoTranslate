@@ -180,6 +180,8 @@ public class TranslationEngine : IDisposable
             _lastOcrBounds = null;
             _lastEmittedText = string.Empty;
             _pendingCandidate = null;
+            _translationManager.DialogueContext.Clear();
+            _translationManager.EnableDialogueContext = CurrentProfile.EnableDialogueContext;
 
             // Har Start'ta taze bir kanal ac: onceki Start/Stop dongusu closed kalmis olabilir,
             // bu sayede OCR yakalayan metinler kapida dusmez, çeviri iscisine ulasir.
@@ -235,6 +237,7 @@ public class TranslationEngine : IDisposable
             _workerTask = null;
             _translationWorkerTask = null;
             Log.Info("ENGINE", "Translation engine stopped");
+            _translationManager.DialogueContext.Clear();
             _ttsService.Stop();
             if (_hasActiveTranslation)
             {
@@ -785,6 +788,7 @@ public class TranslationEngine : IDisposable
                     }
                     else
                     {
+                        _translationManager.EnableDialogueContext = CurrentProfile.EnableDialogueContext;
                         result = await _translationManager.TranslateAsync(
                             job.Text,
                             CurrentProfile.SourceLanguage,

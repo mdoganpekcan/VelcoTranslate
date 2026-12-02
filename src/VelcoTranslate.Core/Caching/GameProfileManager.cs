@@ -490,6 +490,7 @@ public static class GameProfileManager
             OcrEngine = src.OcrEngine,
             HardwareDevice = src.HardwareDevice,
             EnableTextStabilization = src.EnableTextStabilization,
+            EnableDialogueContext = src.EnableDialogueContext,
             ForceWinRtOcr = src.ForceWinRtOcr,
             GeminiApiKey = string.Empty,
             GeminiModel = src.GeminiModel,

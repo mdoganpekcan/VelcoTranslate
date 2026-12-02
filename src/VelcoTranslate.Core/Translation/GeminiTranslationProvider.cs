@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using VelcoTranslate.Core.Caching;
 using VelcoTranslate.Core.Diagnostics;
 using VelcoTranslate.Core.Models;
+using VelcoTranslate.Core.Text;
 
 namespace VelcoTranslate.Core.Translation;
 
@@ -26,7 +27,7 @@ public sealed record GeminiQuotaSnapshot(
 /// Official Google AI Studio (Gemini Flash) Translation Provider.
 /// Delivers human-grade colloquial game localization (< 250-350 ms).
 /// </summary>
-public partial class GeminiTranslationProvider : ITranslationProvider
+public partial class GeminiTranslationProvider : IContextAwareTranslationProvider
 {
     [GeneratedRegex(@"<think>[\s\S]*?</think>", RegexOptions.IgnoreCase)]
     private static partial Regex ThinkTagRegex();
@@ -243,7 +244,23 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         QuotaUpdated?.Invoke(snapshot);
     }
 
-    public async Task<TranslationResult> TranslateAsync(string text, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
+    public Task<TranslationResult> TranslateAsync(string text, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
+        => TranslateCoreAsync(text, null, sourceLanguage, targetLanguage, ct);
+
+    public Task<TranslationResult> TranslateWithContextAsync(
+        string text,
+        IReadOnlyList<DialogueContextEntry> context,
+        string sourceLanguage,
+        string targetLanguage,
+        CancellationToken ct = default)
+        => TranslateCoreAsync(text, context, sourceLanguage, targetLanguage, ct);
+
+    private async Task<TranslationResult> TranslateCoreAsync(
+        string text,
+        IReadOnlyList<DialogueContextEntry>? context,
+        string sourceLanguage,
+        string targetLanguage,
+        CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -258,6 +275,13 @@ public partial class GeminiTranslationProvider : ITranslationProvider
         var sw = Stopwatch.StartNew();
         List<string> candidates = BuildRotationCandidates();
         string currentAttemptModel = candidates[0];
+        bool hasContext = context is { Count: > 0 };
+        string systemPrompt = hasContext
+            ? "You translate English video game subtitles into natural, spoken Turkish, the way people really talk. Characters address each other informally (use 'sen', not 'siz') unless the line is clearly formal. Keep character names, place names and speaker labels such as 'ATREUS:' or 'Jason:' exactly as they are. Keep line breaks. Keep the meaning and tone; do not add or leave out anything. Use the recent dialogue context strictly to keep pronouns, speaker tone, and formality ('sen'/'siz') consistent. Translate ONLY the current subtitle line; reply with only the translation, no explanations, notes or quotes."
+            : "You translate English video game subtitles into natural, spoken Turkish, the way people really talk. Characters address each other informally (use 'sen', not 'siz') unless the line is clearly formal. Keep character names, place names and speaker labels such as 'ATREUS:' or 'Jason:' exactly as they are. Keep line breaks. Keep the meaning and tone; do not add or leave out anything. Reply with only the translation, no explanations, notes or quotes. CONSERVATIVE CONTEXT: translate each subtitle line as a standalone unit; do not carry over unresolved pronouns, names or context from previous lines, and do not invent context that is not present in the current line.";
+        string userPrompt = hasContext
+            ? OpenAiCompatibleTranslationProvider.BuildContextPrompt(text.Trim(), context!)
+            : text.Trim();
 
         try
         {
@@ -284,7 +308,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                     {
                         parts = new[]
                         {
-                            new { text = "You translate English video game subtitles into natural, spoken Turkish, the way people really talk. Characters address each other informally (use 'sen', not 'siz') unless the line is clearly formal. Keep character names, place names and speaker labels such as 'ATREUS:' or 'Jason:' exactly as they are. Keep line breaks. Keep the meaning and tone; do not add or leave out anything. Reply with only the translation, no explanations, notes or quotes. CONSERVATIVE CONTEXT: translate each subtitle line as a standalone unit; do not carry over unresolved pronouns, names or context from previous lines, and do not invent context that is not present in the current line." }
+                            new { text = systemPrompt }
                         }
                     },
                     contents = new[]
@@ -293,7 +317,7 @@ public partial class GeminiTranslationProvider : ITranslationProvider
                         {
                             parts = new[]
                             {
-                                new { text = text.Trim() }
+                                new { text = userPrompt }
                             }
                         }
                     },

@@ -24,6 +24,8 @@ public class TranslationManager
     private readonly List<ITranslationProvider> _providers = new();
 
     public GameGlossary Glossary { get; } = new();
+    public DialogueContextBuffer DialogueContext { get; } = new();
+    public bool EnableDialogueContext { get; set; } = true;
     public GamePatchDatabase PatchDatabase => _patchDatabase;
 
     /// <summary>
@@ -111,6 +113,7 @@ public class TranslationManager
         {
             var res = TranslationResult.Cached(cleaned, patchTranslation, "Oyun Yaması / Replik Veritabanı (0 ms)");
             _memoryCache.Set(cacheKey, patchTranslation);
+            RecordContextIfEnabled(cleaned, patchTranslation);
             TranslationCompleted?.Invoke(res);
             Log.Debug("CACHE", $"Cache HIT [Oyun Yaması]: '{cleaned}'");
             return res;
@@ -120,6 +123,7 @@ public class TranslationManager
         if (_memoryCache.TryGet(cacheKey, out var memCached) && !string.IsNullOrEmpty(memCached))
         {
             var res = TranslationResult.Cached(cleaned, memCached, "Bellek Önbelleği (0 ms)");
+            RecordContextIfEnabled(cleaned, memCached);
             TranslationCompleted?.Invoke(res);
             Log.Debug("CACHE", $"Cache HIT [Bellek]: '{cleaned}'");
             return res;
@@ -130,6 +134,7 @@ public class TranslationManager
         if (dictResult.IsSuccess && !string.IsNullOrEmpty(dictResult.TranslatedText))
         {
             _memoryCache.Set(cacheKey, dictResult.TranslatedText);
+            RecordContextIfEnabled(cleaned, dictResult.TranslatedText);
             TranslationCompleted?.Invoke(dictResult);
             Log.Debug("CACHE", $"Cache HIT [Sözlük]: '{cleaned}'");
             return dictResult;
@@ -140,6 +145,7 @@ public class TranslationManager
         {
             _memoryCache.Set(cacheKey, diskCached);
             var res = TranslationResult.Cached(cleaned, diskCached, "Disk Önbelleği (0 ms)");
+            RecordContextIfEnabled(cleaned, diskCached);
             TranslationCompleted?.Invoke(res);
             Log.Debug("CACHE", $"Cache HIT [Disk]: '{cleaned}'");
             return res;
@@ -152,6 +158,7 @@ public class TranslationManager
             if (secondary != null)
             {
                 var res = TranslationResult.Cached(cleaned, secondary, "Önbellek [İkincil OOV]");
+                RecordContextIfEnabled(cleaned, secondary);
                 TranslationCompleted?.Invoke(res);
                 Log.Debug("CACHE", $"Cache HIT [İkincil OOV]: '{cleaned}'");
                 return res;
@@ -160,6 +167,7 @@ public class TranslationManager
 
         // 5. Apply Game Glossary (Protect character names and game terms)
         string textToTranslate = Glossary.ProtectTerms(cleaned, out var glossaryReplacements);
+        IReadOnlyList<DialogueContextEntry>? recentContext = EnableDialogueContext ? DialogueContext.GetRecentContext() : null;
 
         // 6 & 7. Query Primary Provider with bounded budget when a FallbackProvider exists
         TranslationResult result;
@@ -167,7 +175,7 @@ public class TranslationManager
         {
             using var primaryCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
             primaryCts.CancelAfter(TimeSpan.FromMilliseconds(2200));
-            result = await PrimaryProvider.TranslateAsync(textToTranslate, sourceLang, targetLang, primaryCts.Token);
+            result = await TranslateWithProviderAsync(PrimaryProvider, textToTranslate, recentContext, sourceLang, targetLang, primaryCts.Token);
 
             if (!result.IsSuccess)
             {
@@ -176,7 +184,7 @@ public class TranslationManager
                 {
                     using var fallbackCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
                     fallbackCts.CancelAfter(TimeSpan.FromMilliseconds(1800));
-                    result = await FallbackProvider.TranslateAsync(textToTranslate, sourceLang, targetLang, fallbackCts.Token);
+                    result = await TranslateWithProviderAsync(FallbackProvider, textToTranslate, recentContext, sourceLang, targetLang, fallbackCts.Token);
                 }
             }
 
@@ -184,18 +192,18 @@ public class TranslationManager
             if (!result.IsSuccess && !ct.IsCancellationRequested && _myMemory != PrimaryProvider && _myMemory != FallbackProvider)
             {
                 Log.Warn("TRANSLATE", $"Fallback provider [{FallbackProvider.Name}] failed ({result.ErrorMessage}); trying [{_myMemory.Name}].");
-                result = await _myMemory.TranslateAsync(textToTranslate, sourceLang, targetLang, ct);
+                result = await TranslateWithProviderAsync(_myMemory, textToTranslate, recentContext, sourceLang, targetLang, ct);
             }
         }
         else
         {
-            result = await PrimaryProvider.TranslateAsync(textToTranslate, sourceLang, targetLang, ct);
+            result = await TranslateWithProviderAsync(PrimaryProvider, textToTranslate, recentContext, sourceLang, targetLang, ct);
 
             // 7b. Secondary free fallback (MyMemory) if primary failed
             if (!result.IsSuccess && !ct.IsCancellationRequested && _myMemory != PrimaryProvider)
             {
                 Log.Warn("TRANSLATE", $"Primary provider [{PrimaryProvider.Name}] failed ({result.ErrorMessage}); trying [{_myMemory.Name}].");
-                result = await _myMemory.TranslateAsync(textToTranslate, sourceLang, targetLang, ct);
+                result = await TranslateWithProviderAsync(_myMemory, textToTranslate, recentContext, sourceLang, targetLang, ct);
             }
         }
 
@@ -214,6 +222,7 @@ public class TranslationManager
             _diskCache.Flush();
 
             TrackRecentOcrInput(cleaned);
+            RecordContextIfEnabled(cleaned, result.TranslatedText);
         }
 
         TranslationCompleted?.Invoke(result);
@@ -439,10 +448,35 @@ public class TranslationManager
     /// <summary>
     /// Tüm çeviri önbelleğini temizler: bellek (LRU) ve disk önbelleği.
     /// </summary>
+    private static Task<TranslationResult> TranslateWithProviderAsync(
+        ITranslationProvider provider,
+        string text,
+        IReadOnlyList<DialogueContextEntry>? context,
+        string sourceLang,
+        string targetLang,
+        CancellationToken ct)
+    {
+        if (context is { Count: > 0 } && provider is IContextAwareTranslationProvider contextProvider)
+        {
+            return contextProvider.TranslateWithContextAsync(text, context, sourceLang, targetLang, ct);
+        }
+
+        return provider.TranslateAsync(text, sourceLang, targetLang, ct);
+    }
+
+    private void RecordContextIfEnabled(string sourceText, string translatedText)
+    {
+        if (EnableDialogueContext)
+        {
+            DialogueContext.Record(sourceText, translatedText);
+        }
+    }
+
     public void ClearCache()
     {
         _memoryCache.Clear();
         _diskCache.Clear();
+        DialogueContext.Clear();
         lock (_lock)
         {
             _recentOcrInputs.Clear();

@@ -11,7 +11,7 @@
 
 ## Phase 1 — In-Game Experience & Overlay Core
 
-- [ ] **Task 1.1: Context-Aware Sliding Window Translation (`VelcoTranslate.Core`)**
+- [x] **Task 1.1: Context-Aware Sliding Window Translation (`VelcoTranslate.Core`)**
   - Create `src/VelcoTranslate.Core/Text/DialogueContextBuffer.cs` (thread-safe ring buffer, default capacity `4`, `45s` TTL).
   - Add `IContextAwareTranslationProvider` in `src/VelcoTranslate.Core/Translation/ITranslationProvider.cs` and implement it in `GeminiTranslationProvider.cs` and `OpenAiCompatibleTranslationProvider.cs`.
   - Add `bool EnableDialogueContext { get; set; } = true;` to `GameProfile.cs` and wire `DialogueContextBuffer` into `TranslationEngine.cs` (auto-clear on profile switch / stop).
