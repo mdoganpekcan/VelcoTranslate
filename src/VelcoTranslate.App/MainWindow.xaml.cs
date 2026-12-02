@@ -17,6 +17,7 @@ using VelcoTranslate.Core.Engine;
 using VelcoTranslate.Core.Interop;
 using VelcoTranslate.Core.Models;
 using VelcoTranslate.Core.Patching;
+using VelcoTranslate.Core.Text;
 using VelcoTranslate.Core.Translation;
 using VelcoTranslate.Core.Vision;
 
@@ -36,6 +37,8 @@ public partial class MainWindow : Window
     private bool _sidebarCollapsed;
     private GlobalHotkeyService? _hotkeyService;
     private SubtitleOverlayWindow? _overlay;
+    private readonly SubtitleHistoryBuffer _subtitleHistory = new(50);
+    private SubtitleHistoryWindow? _historyWindow;
     private HwndSource? _hwndSource;
     private readonly ObservableCollection<TranslationItemViewModel> _logItems = new();
     private readonly ObservableCollection<TranslationItemViewModel> _filteredLogItems = new();
@@ -550,6 +553,7 @@ public partial class MainWindow : Window
                 try
                 {
                     _overlay?.UpdateText(trans, fromCache, orig, ocrBounds, lineBounds, ambientArgb);
+                    _subtitleHistory.Add(orig, trans, isFromCache: fromCache);
 
                     if (TxtLastOriginal != null) TxtLastOriginal.Text = orig;
                     if (TxtLastTranslated != null) TxtLastTranslated.Text = trans;
@@ -831,6 +835,32 @@ public partial class MainWindow : Window
                     else _overlay.Show();
                 }
                 break;
+
+            case GlobalHotkeyAction.ToggleHistory:
+                ToggleSubtitleHistoryWindow();
+                break;
+        }
+    }
+
+    private void ToggleSubtitleHistoryWindow()
+    {
+        if (_historyWindow == null)
+        {
+            _historyWindow = new SubtitleHistoryWindow(_subtitleHistory);
+            var workArea = SystemParameters.WorkArea;
+            _historyWindow.Left = Math.Max(workArea.Left + 16, workArea.Right - _historyWindow.Width - 24);
+            _historyWindow.Top = Math.Max(workArea.Top + 16, workArea.Top + (workArea.Height - _historyWindow.Height) / 2);
+        }
+
+        if (_historyWindow.IsVisible)
+        {
+            _historyWindow.Hide();
+        }
+        else
+        {
+            _historyWindow.RefreshList();
+            _historyWindow.Show();
+            _historyWindow.Activate();
         }
     }
 
@@ -3061,6 +3091,7 @@ public partial class MainWindow : Window
 
         _engine.Dispose();
         _previewCaptureService.Dispose();
+        _historyWindow?.Close();
         _overlay?.Close();
     }
 

@@ -8,7 +8,8 @@ public enum GlobalHotkeyAction
 {
     ToggleEngine = 0, // F8
     SelectRoi = 1,    // F9
-    ToggleOverlay = 2 // F10
+    ToggleOverlay = 2, // F10
+    ToggleHistory = 3  // F11
 }
 
 /// <summary>
@@ -23,6 +24,7 @@ public sealed class GlobalHotkeyService : IDisposable
     public const int HotkeyIdF8 = 9001;
     public const int HotkeyIdF9 = 9002;
     public const int HotkeyIdF10 = 9003;
+    public const int HotkeyIdF11 = 9004;
     public const int HotkeyIdProfileBase = 9100;
 
     public const int DefaultDebounceMs = 250;
@@ -43,21 +45,24 @@ public sealed class GlobalHotkeyService : IDisposable
     {
         (int)NativeMethods.VK_F8,
         (int)NativeMethods.VK_F9,
-        (int)NativeMethods.VK_F10
+        (int)NativeMethods.VK_F10,
+        (int)NativeMethods.VK_F11
     };
 
     private static readonly int[] HotkeyIds =
     {
         HotkeyIdF8,
         HotkeyIdF9,
-        HotkeyIdF10
+        HotkeyIdF10,
+        HotkeyIdF11
     };
 
     private static readonly string[] KeyNames =
     {
         "F8",
         "F9",
-        "F10"
+        "F10",
+        "F11"
     };
 
     private readonly Func<int, short> _keyStateReader;
@@ -66,10 +71,10 @@ public sealed class GlobalHotkeyService : IDisposable
     private readonly object _gateLock = new();
 
     // Fixed-size per-key state arrays (allocated once; zero-allocation in PollKeyStates)
-    private readonly bool[] _wasKeyDown = new bool[3];
-    private readonly long[] _lastTriggeredTimestamp = new long[3];
-    private readonly bool[] _hasTriggeredOnce = new bool[3];
-    private readonly bool[] _registeredHotkeys = new bool[3];
+    private readonly bool[] _wasKeyDown = new bool[VirtualKeys.Length];
+    private readonly long[] _lastTriggeredTimestamp = new long[VirtualKeys.Length];
+    private readonly bool[] _hasTriggeredOnce = new bool[VirtualKeys.Length];
+    private readonly bool[] _registeredHotkeys = new bool[VirtualKeys.Length];
 
     // Per-profile hotkeys (swapped atomically on SetProfileHotkeys; zero-allocation in PollKeyStates)
     private ProfileHotkeyEntry[] _profileHotkeys = Array.Empty<ProfileHotkeyEntry>();
@@ -260,6 +265,10 @@ public sealed class GlobalHotkeyService : IDisposable
                 action = GlobalHotkeyAction.ToggleOverlay;
                 TryTriggerAction(action, "WM_HOTKEY");
                 return true;
+            case HotkeyIdF11:
+                action = GlobalHotkeyAction.ToggleHistory;
+                TryTriggerAction(action, "WM_HOTKEY");
+                return true;
         }
 
         if (hotkeyId >= HotkeyIdProfileBase)
@@ -326,6 +335,9 @@ public sealed class GlobalHotkeyService : IDisposable
                 break;
             case NativeMethods.VK_F10:
                 action = GlobalHotkeyAction.ToggleOverlay;
+                break;
+            case NativeMethods.VK_F11:
+                action = GlobalHotkeyAction.ToggleHistory;
                 break;
             default:
                 return false;
@@ -428,7 +440,7 @@ public sealed class GlobalHotkeyService : IDisposable
     private bool TryTriggerAction(GlobalHotkeyAction action, string source)
     {
         int idx = (int)action;
-        if ((uint)idx >= 3) return false;
+        if ((uint)idx >= (uint)VirtualKeys.Length) return false;
 
         long now = _timestampProvider();
         lock (_gateLock)

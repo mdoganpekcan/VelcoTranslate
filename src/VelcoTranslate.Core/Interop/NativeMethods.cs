@@ -32,6 +32,7 @@ public static class NativeMethods
     public const uint VK_F8 = 0x77;
     public const uint VK_F9 = 0x78;
     public const uint VK_F10 = 0x79;
+    public const uint VK_F11 = 0x7A;
 
     public delegate nint LowLevelKeyboardProc(int nCode, nint wParam, nint lParam);
 

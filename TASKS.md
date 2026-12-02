@@ -17,7 +17,7 @@
   - Add `bool EnableDialogueContext { get; set; } = true;` to `GameProfile.cs` and wire `DialogueContextBuffer` into `TranslationEngine.cs` (auto-clear on profile switch / stop).
   - Acceptance Criteria: Offline unit tests verify ring capacity, 45s TTL pruning, context prompt inclusion in Gemini/OpenAI providers, and zero regression for non-context providers.
 
-- [ ] **Task 1.2: Subtitle History Drawer & `F11` Hotkey (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
+- [x] **Task 1.2: Subtitle History Drawer & `F11` Hotkey (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
   - Create `src/VelcoTranslate.Core/Text/SubtitleHistoryBuffer.cs` (capacity `50`, thread-safe).
   - Add `GlobalHotkeyAction.ToggleHistory` (`VK_F11`) to `src/VelcoTranslate.Core/Interop/GlobalHotkeyService.cs` preserving zero-allocation polling.
   - Create `src/VelcoTranslate.App/Views/SubtitleHistoryWindow.xaml` and `.xaml.cs` (Obsidian theme, `WDA_EXCLUDEFROMCAPTURE`, search filter, click-to-copy, clear) and wire `F11` + UI button in `MainWindow`.
