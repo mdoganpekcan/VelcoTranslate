@@ -85,7 +85,7 @@
   - Add non-blocking update notification banner and manual check button in `MainWindow`.
   - Acceptance Criteria: Offline mock-HTTP unit tests verify semver comparison (`v1.0.0` < `v1.1.0`, equal/older ignored) and offline/timeout safety.
 
-- [ ] **Task 4.2: Full v2.0 Verification, Clean Release Publish & Checkpoint (`AGENTS.md`)**
+- [x] **Task 4.2: Full v2.0 Verification, Clean Release Publish & Checkpoint (`AGENTS.md`)**
   - Run full offline test suite: `dotnet test VelcoTranslate.slnx --filter "Category!=Benchmark&Category!=Integration"`.
   - Execute `AGENTS.md` clean publish protocol to `publish\VelcoTranslate.App.exe` (0 test assemblies in `publish/`, clean `src/` & `tests/` `bin`/`obj`).
   - Update `README.md` if needed and create final Git commit(s).
