@@ -617,6 +617,23 @@ public partial class MainWindow : Window
             });
         };
 
+        _engine.CaptureDiagnosticWarning += notice =>
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    _overlay?.ShowTemporaryNotice($"⚠️ {notice.Title}: {notice.Message}", 5000);
+                    if (StatusPill != null)
+                    {
+                        StatusPill.Text = $"⚠️ {notice.Title}";
+                        StatusPill.Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36));
+                    }
+                }
+                catch { }
+            });
+        };
+
         _engine.StateChanged += running =>
         {
             Dispatcher.BeginInvoke(() =>

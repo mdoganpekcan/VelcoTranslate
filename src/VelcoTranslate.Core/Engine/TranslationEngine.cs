@@ -13,6 +13,7 @@ namespace VelcoTranslate.Core.Engine;
 public class TranslationEngine : IDisposable
 {
     private readonly ScreenCaptureService _captureService = new();
+    private readonly CaptureDiagnosticMonitor _captureDiagnostics = new();
     private readonly FrameDiffDetector _diffDetector = new();
     private readonly TextStabilityDebouncer _debouncer = new();
     private IOcrEngine _ocrEngine;
@@ -95,6 +96,7 @@ public class TranslationEngine : IDisposable
     public event Action<bool>? StateChanged;
     public event Action? SubtitleTimedOut; // Synchronized disappear trigger
     public event Action<SubtitleRegion>? EffectiveRegionChanged; // Live window-tracked ROI sync
+    public event Action<CaptureDiagnosticNotice>? CaptureDiagnosticWarning;
 
     public bool IsRunning => _isRunning;
 
@@ -182,6 +184,7 @@ public class TranslationEngine : IDisposable
             _pendingCandidate = null;
             _translationManager.DialogueContext.Clear();
             _translationManager.EnableDialogueContext = CurrentProfile.EnableDialogueContext;
+            _captureDiagnostics.Reset();
 
             // Har Start'ta taze bir kanal ac: onceki Start/Stop dongusu closed kalmis olabilir,
             // bu sayede OCR yakalayan metinler kapida dusmez, çeviri iscisine ulasir.
@@ -238,6 +241,7 @@ public class TranslationEngine : IDisposable
             _translationWorkerTask = null;
             Log.Info("ENGINE", "Translation engine stopped");
             _translationManager.DialogueContext.Clear();
+            _captureDiagnostics.Reset();
             _ttsService.Stop();
             if (_hasActiveTranslation)
             {
@@ -393,8 +397,22 @@ public class TranslationEngine : IDisposable
                 }
                 if (bgra == null || width <= 0 || height <= 0)
                 {
+                    var diagNotice = _captureDiagnostics.RecordCaptureFailure(TargetWindowHwnd != 0);
+                    if (diagNotice != null)
+                    {
+                        Log.Warn("CAPTURE", $"{diagNotice.Title}: {diagNotice.Message}");
+                        CaptureDiagnosticWarning?.Invoke(diagNotice);
+                    }
                     await Task.Delay(40, ct);
                     continue;
+                }
+
+                int byteLen = Math.Min(bgra.Length, width * height * 4);
+                var frameNotice = _captureDiagnostics.RecordFrameSample(bgra.AsSpan(0, byteLen), width, height, TargetWindowHwnd != 0);
+                if (frameNotice != null)
+                {
+                    Log.Warn("CAPTURE", $"{frameNotice.Title}: {frameNotice.Message}");
+                    CaptureDiagnosticWarning?.Invoke(frameNotice);
                 }
 
                 // 4-6. Luminance filter, diff, Smart Hybrid Vision / OCR pipeline

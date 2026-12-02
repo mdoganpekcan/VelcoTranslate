@@ -23,7 +23,7 @@
   - Create `src/VelcoTranslate.App/Views/SubtitleHistoryWindow.xaml` and `.xaml.cs` (Obsidian theme, `WDA_EXCLUDEFROMCAPTURE`, search filter, click-to-copy, clear) and wire `F11` + UI button in `MainWindow`.
   - Acceptance Criteria: Unit tests verify history buffer cap/FIFO ordering and `F11` hotkey debounce; window builds cleanly and excludes itself from screen capture.
 
-- [ ] **Task 1.3: Smart Capture Diagnostics & Exclusive Fullscreen Warning (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
+- [x] **Task 1.3: Smart Capture Diagnostics & Exclusive Fullscreen Warning (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
   - Add consecutive black-frame / WGC failure / GDI fallback tracking and debounced `CaptureDiagnosticWarning` event (`30s` cooldown) to `src/VelcoTranslate.Core/Engine/TranslationEngine.cs`.
   - Display a non-blocking, dismissible Borderless Fullscreen advice banner in `SubtitleOverlayWindow` and `MainWindow` status area.
   - Acceptance Criteria: Unit tests verify cooldown debouncing and threshold triggering without false positives during normal idle frames.
