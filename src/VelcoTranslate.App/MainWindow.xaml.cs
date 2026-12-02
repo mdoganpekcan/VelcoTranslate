@@ -39,6 +39,7 @@ public partial class MainWindow : Window
     private SubtitleOverlayWindow? _overlay;
     private readonly SubtitleHistoryBuffer _subtitleHistory = new(50);
     private SubtitleHistoryWindow? _historyWindow;
+    private SnipResultWindow? _snipResultWindow;
     private HwndSource? _hwndSource;
     private readonly ObservableCollection<TranslationItemViewModel> _logItems = new();
     private readonly ObservableCollection<TranslationItemViewModel> _filteredLogItems = new();
@@ -856,6 +857,38 @@ public partial class MainWindow : Window
             case GlobalHotkeyAction.ToggleHistory:
                 ToggleSubtitleHistoryWindow();
                 break;
+
+            case GlobalHotkeyAction.SnipTranslate:
+                _ = RunSnipToTranslateAsync();
+                break;
+        }
+    }
+
+    private async Task RunSnipToTranslateAsync()
+    {
+        try
+        {
+            SubtitleRegion? selected = RoiSelectorWindow.ShowMultiMonitorSelector();
+            if (selected is not { IsValid: true } region)
+                return;
+
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            var (sourceText, translatedText, isSuccess, error) = await _engine.TranslateRegionOnceAsync(region, cts.Token);
+
+            _snipResultWindow ??= new SnipResultWindow();
+            if (isSuccess)
+            {
+                _subtitleHistory.Add(sourceText, translatedText);
+                _snipResultWindow.ShowResult(sourceText, translatedText, region);
+            }
+            else
+            {
+                _snipResultWindow.ShowResult(sourceText, error ?? "Metin algılanamadı.", region);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("SNIP", $"Snip-to-Translate failed: {ex.Message}");
         }
     }
 
@@ -3109,6 +3142,7 @@ public partial class MainWindow : Window
         _engine.Dispose();
         _previewCaptureService.Dispose();
         _historyWindow?.Close();
+        _snipResultWindow?.Close();
         _overlay?.Close();
     }
 

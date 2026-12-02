@@ -28,7 +28,7 @@
   - Display a non-blocking, dismissible Borderless Fullscreen advice banner in `SubtitleOverlayWindow` and `MainWindow` status area.
   - Acceptance Criteria: Unit tests verify cooldown debouncing and threshold triggering without false positives during normal idle frames.
 
-- [ ] **Task 1.4: Snip-to-Translate (`F7`) Instant Region Translation (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
+- [x] **Task 1.4: Snip-to-Translate (`F7`) Instant Region Translation (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
   - Add `GlobalHotkeyAction.SnipTranslate` (`VK_F7`) to `GlobalHotkeyService.cs`.
   - Add one-shot `SnipOnly` mode to `RoiSelectorWindow` (returns bounds without altering active `GameProfile` ROI).
   - Create `src/VelcoTranslate.App/Views/SnipResultWindow.xaml` and `.xaml.cs` (`WDA_EXCLUDEFROMCAPTURE`, `Esc`/click-outside dismiss, copy button, 8s auto-hide) and wire single-shot capture + OCR/translation in `MainWindow` / `TranslationEngine`.

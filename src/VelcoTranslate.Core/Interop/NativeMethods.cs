@@ -29,6 +29,7 @@ public static class NativeMethods
     public const uint VK_SHIFT = 0x10;
     public const uint VK_CONTROL = 0x11;
     public const uint VK_MENU = 0x12;
+    public const uint VK_F7 = 0x76;
     public const uint VK_F8 = 0x77;
     public const uint VK_F9 = 0x78;
     public const uint VK_F10 = 0x79;

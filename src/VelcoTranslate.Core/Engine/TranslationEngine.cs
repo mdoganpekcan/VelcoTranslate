@@ -259,6 +259,39 @@ public class TranslationEngine : IDisposable
         else Start();
     }
 
+    public async Task<(string SourceText, string TranslatedText, bool IsSuccess, string? Error)> TranslateRegionOnceAsync(
+        SubtitleRegion region,
+        CancellationToken ct = default)
+    {
+        if (!region.IsValid)
+            return (string.Empty, string.Empty, false, "Geçersiz bölge seçildi.");
+
+        byte[]? bgra = _captureService.CaptureRegionBgra(region, out int width, out int height);
+        if (bgra == null || width <= 0 || height <= 0)
+            return (string.Empty, string.Empty, false, "Bölge görüntüsü yakalanamadı.");
+
+        var ocrResult = await _ocrEngine.RecognizeWithBoundsFromBgra32Async(bgra, width, height, ct);
+        string ocrText = ocrResult.Text?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(ocrText))
+            return (string.Empty, string.Empty, false, "Seçilen bölgede metin algılanamadı.");
+
+        _translationManager.EnableDialogueContext = CurrentProfile.EnableDialogueContext;
+        var result = await _translationManager.TranslateAsync(
+            ocrText,
+            CurrentProfile.SourceLanguage,
+            CurrentProfile.TargetLanguage,
+            ct);
+
+        if (!result.IsSuccess)
+            return (ocrText, string.Empty, false, result.ErrorMessage ?? "Çeviri başarısız oldu.");
+
+        string finalTranslated = string.Equals(CurrentProfile.TargetLanguage, "tr", StringComparison.OrdinalIgnoreCase)
+            ? TurkishPostEdit.Apply(ocrText, result.TranslatedText)
+            : result.TranslatedText;
+
+        return (ocrText, finalTranslated, true, null);
+    }
+
     /// <summary>
     /// Tüm çeviri önbelleğini temizler (bellek + disk).
     /// </summary>

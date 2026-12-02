@@ -6,10 +6,11 @@ namespace VelcoTranslate.Core.Interop;
 
 public enum GlobalHotkeyAction
 {
-    ToggleEngine = 0, // F8
-    SelectRoi = 1,    // F9
+    ToggleEngine = 0,  // F8
+    SelectRoi = 1,     // F9
     ToggleOverlay = 2, // F10
-    ToggleHistory = 3  // F11
+    ToggleHistory = 3, // F11
+    SnipTranslate = 4  // F7
 }
 
 /// <summary>
@@ -25,6 +26,7 @@ public sealed class GlobalHotkeyService : IDisposable
     public const int HotkeyIdF9 = 9002;
     public const int HotkeyIdF10 = 9003;
     public const int HotkeyIdF11 = 9004;
+    public const int HotkeyIdF7 = 9005;
     public const int HotkeyIdProfileBase = 9100;
 
     public const int DefaultDebounceMs = 250;
@@ -46,7 +48,8 @@ public sealed class GlobalHotkeyService : IDisposable
         (int)NativeMethods.VK_F8,
         (int)NativeMethods.VK_F9,
         (int)NativeMethods.VK_F10,
-        (int)NativeMethods.VK_F11
+        (int)NativeMethods.VK_F11,
+        (int)NativeMethods.VK_F7
     };
 
     private static readonly int[] HotkeyIds =
@@ -54,7 +57,8 @@ public sealed class GlobalHotkeyService : IDisposable
         HotkeyIdF8,
         HotkeyIdF9,
         HotkeyIdF10,
-        HotkeyIdF11
+        HotkeyIdF11,
+        HotkeyIdF7
     };
 
     private static readonly string[] KeyNames =
@@ -62,7 +66,8 @@ public sealed class GlobalHotkeyService : IDisposable
         "F8",
         "F9",
         "F10",
-        "F11"
+        "F11",
+        "F7"
     };
 
     private readonly Func<int, short> _keyStateReader;
@@ -269,6 +274,10 @@ public sealed class GlobalHotkeyService : IDisposable
                 action = GlobalHotkeyAction.ToggleHistory;
                 TryTriggerAction(action, "WM_HOTKEY");
                 return true;
+            case HotkeyIdF7:
+                action = GlobalHotkeyAction.SnipTranslate;
+                TryTriggerAction(action, "WM_HOTKEY");
+                return true;
         }
 
         if (hotkeyId >= HotkeyIdProfileBase)
@@ -338,6 +347,9 @@ public sealed class GlobalHotkeyService : IDisposable
                 break;
             case NativeMethods.VK_F11:
                 action = GlobalHotkeyAction.ToggleHistory;
+                break;
+            case NativeMethods.VK_F7:
+                action = GlobalHotkeyAction.SnipTranslate;
                 break;
             default:
                 return false;
