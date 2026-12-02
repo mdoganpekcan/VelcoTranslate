@@ -587,7 +587,11 @@ public partial class MainWindow : Window
                 try
                 {
                     TxtOcrLatency.Text = $"{ocrMs} ms";
-                    TxtTransLatency.Text = $"{transMs} ms";
+                    var primaryHealth = _engine.TranslationManager.HealthTracker.GetSnapshot(_engine.TranslationManager.PrimaryProvider.Name);
+                    string healthBadge = primaryHealth.SampleCount > 0
+                        ? $" ({primaryHealth.Status switch { ProviderHealthStatus.Healthy => "Sağlıklı", ProviderHealthStatus.Degraded => "Yavaş", ProviderHealthStatus.Cooldown => "Yedekte", _ => "Kapalı" }})"
+                        : string.Empty;
+                    TxtTransLatency.Text = $"{transMs} ms{healthBadge}";
                     TxtCacheHit.Text = fromCache ? "⚡ 0 ms (Önbellek)" : "Miss";
                     TxtCacheHit.Foreground = fromCache ? new SolidColorBrush(Color.FromRgb(0, 230, 118)) : new SolidColorBrush(Color.FromRgb(143, 155, 179));
                 }

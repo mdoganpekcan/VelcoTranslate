@@ -49,7 +49,7 @@
   - Update `MainWindow.xaml` and `.xaml.cs` with Local LLM preset selector, model scan button, and connection test indicator.
   - Acceptance Criteria: Offline mock-HTTP unit tests verify preset URLs, `/v1/models` parsing, context-aware payload, and error handling when local server is offline.
 
-- [ ] **Task 2.2: Live Provider Health Monitor & Smart Auto-Routing (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
+- [x] **Task 2.2: Live Provider Health Monitor & Smart Auto-Routing (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
   - Create `src/VelcoTranslate.Core/Translation/ProviderHealthTracker.cs` (rolling 10-call window, avg latency, success rate, `Healthy`/`Degraded`/`Cooldown`/`Unavailable` status).
   - Wire health tracking and optional `SmartAutoRoutingEnabled` routing into `TranslationManager.cs`.
   - Add live provider health pills in `MainWindow.xaml` / `.xaml.cs`.

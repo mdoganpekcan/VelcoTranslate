@@ -25,7 +25,9 @@ public class TranslationManager
 
     public GameGlossary Glossary { get; } = new();
     public DialogueContextBuffer DialogueContext { get; } = new();
+    public ProviderHealthTracker HealthTracker { get; } = new();
     public bool EnableDialogueContext { get; set; } = true;
+    public bool SmartAutoRoutingEnabled { get; set; } = true;
     public GamePatchDatabase PatchDatabase => _patchDatabase;
 
     /// <summary>
@@ -169,22 +171,32 @@ public class TranslationManager
         string textToTranslate = Glossary.ProtectTerms(cleaned, out var glossaryReplacements);
         IReadOnlyList<DialogueContextEntry>? recentContext = EnableDialogueContext ? DialogueContext.GetRecentContext() : null;
 
-        // 6 & 7. Query Primary Provider with bounded budget when a FallbackProvider exists
+        // 6 & 7. Query Primary Provider with bounded budget and smart health-based routing when a FallbackProvider exists
         TranslationResult result;
         if (FallbackProvider != null && FallbackProvider != PrimaryProvider)
         {
-            using var primaryCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            primaryCts.CancelAfter(TimeSpan.FromMilliseconds(2200));
-            result = await TranslateWithProviderAsync(PrimaryProvider, textToTranslate, recentContext, sourceLang, targetLang, primaryCts.Token);
-
-            if (!result.IsSuccess)
+            if (SmartAutoRoutingEnabled && HealthTracker.ShouldSkipProvider(PrimaryProvider.Name))
             {
-                Log.Warn("TRANSLATE", $"Primary provider [{PrimaryProvider.Name}] failed ({result.ErrorMessage}); trying fallback [{FallbackProvider.Name}].");
-                if (!ct.IsCancellationRequested)
+                Log.Warn("TRANSLATE", $"Smart-routing around cooling-down primary [{PrimaryProvider.Name}] -> [{FallbackProvider.Name}].");
+                using var fallbackCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                fallbackCts.CancelAfter(TimeSpan.FromMilliseconds(1800));
+                result = await TranslateWithTrackedHealthAsync(FallbackProvider, textToTranslate, recentContext, sourceLang, targetLang, fallbackCts.Token);
+            }
+            else
+            {
+                using var primaryCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                primaryCts.CancelAfter(TimeSpan.FromMilliseconds(2200));
+                result = await TranslateWithTrackedHealthAsync(PrimaryProvider, textToTranslate, recentContext, sourceLang, targetLang, primaryCts.Token);
+
+                if (!result.IsSuccess)
                 {
-                    using var fallbackCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                    fallbackCts.CancelAfter(TimeSpan.FromMilliseconds(1800));
-                    result = await TranslateWithProviderAsync(FallbackProvider, textToTranslate, recentContext, sourceLang, targetLang, fallbackCts.Token);
+                    Log.Warn("TRANSLATE", $"Primary provider [{PrimaryProvider.Name}] failed ({result.ErrorMessage}); trying fallback [{FallbackProvider.Name}].");
+                    if (!ct.IsCancellationRequested)
+                    {
+                        using var fallbackCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                        fallbackCts.CancelAfter(TimeSpan.FromMilliseconds(1800));
+                        result = await TranslateWithTrackedHealthAsync(FallbackProvider, textToTranslate, recentContext, sourceLang, targetLang, fallbackCts.Token);
+                    }
                 }
             }
 
@@ -192,18 +204,18 @@ public class TranslationManager
             if (!result.IsSuccess && !ct.IsCancellationRequested && _myMemory != PrimaryProvider && _myMemory != FallbackProvider)
             {
                 Log.Warn("TRANSLATE", $"Fallback provider [{FallbackProvider.Name}] failed ({result.ErrorMessage}); trying [{_myMemory.Name}].");
-                result = await TranslateWithProviderAsync(_myMemory, textToTranslate, recentContext, sourceLang, targetLang, ct);
+                result = await TranslateWithTrackedHealthAsync(_myMemory, textToTranslate, recentContext, sourceLang, targetLang, ct);
             }
         }
         else
         {
-            result = await TranslateWithProviderAsync(PrimaryProvider, textToTranslate, recentContext, sourceLang, targetLang, ct);
+            result = await TranslateWithTrackedHealthAsync(PrimaryProvider, textToTranslate, recentContext, sourceLang, targetLang, ct);
 
             // 7b. Secondary free fallback (MyMemory) if primary failed
             if (!result.IsSuccess && !ct.IsCancellationRequested && _myMemory != PrimaryProvider)
             {
                 Log.Warn("TRANSLATE", $"Primary provider [{PrimaryProvider.Name}] failed ({result.ErrorMessage}); trying [{_myMemory.Name}].");
-                result = await TranslateWithProviderAsync(_myMemory, textToTranslate, recentContext, sourceLang, targetLang, ct);
+                result = await TranslateWithTrackedHealthAsync(_myMemory, textToTranslate, recentContext, sourceLang, targetLang, ct);
             }
         }
 
@@ -448,6 +460,26 @@ public class TranslationManager
     /// <summary>
     /// Tüm çeviri önbelleğini temizler: bellek (LRU) ve disk önbelleği.
     /// </summary>
+    private async Task<TranslationResult> TranslateWithTrackedHealthAsync(
+        ITranslationProvider provider,
+        string text,
+        IReadOnlyList<DialogueContextEntry>? context,
+        string sourceLang,
+        string targetLang,
+        CancellationToken ct)
+    {
+        TranslationResult res = await TranslateWithProviderAsync(provider, text, context, sourceLang, targetLang, ct);
+        if (res.IsSuccess)
+        {
+            HealthTracker.RecordSuccess(provider.Name, res.LatencyMs);
+        }
+        else
+        {
+            HealthTracker.RecordFailure(provider.Name, res.LatencyMs);
+        }
+        return res;
+    }
+
     private static Task<TranslationResult> TranslateWithProviderAsync(
         ITranslationProvider provider,
         string text,
