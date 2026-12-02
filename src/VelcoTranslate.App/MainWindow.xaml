@@ -896,6 +896,13 @@
                                         <TextBox x:Name="TxtOpenAiModel" Text="gemini-3.8-flash"/>
                                     </StackPanel>
                                 </Grid>
+                                <WrapPanel Margin="24,8,0,0">
+                                    <Button Content="🦙 Ollama" Click="OnOllamaPresetClicked" Padding="8,4" Margin="0,0,6,0" FontSize="11" Background="#1E2636" Foreground="#E2E8F0" BorderThickness="0"/>
+                                    <Button Content="⚡ LM Studio" Click="OnLmStudioPresetClicked" Padding="8,4" Margin="0,0,6,0" FontSize="11" Background="#1E2636" Foreground="#E2E8F0" BorderThickness="0"/>
+                                    <Button Content="🔍 Modelleri Tara" Click="OnScanLocalModelsClicked" Padding="8,4" Margin="0,0,6,0" FontSize="11" Background="#1B2A38" Foreground="#00E5FF" BorderThickness="0"/>
+                                    <Button Content="🩺 Test Et" Click="OnTestLocalLlmClicked" Padding="8,4" Margin="0,0,8,0" FontSize="11" Background="#1E2636" Foreground="#CBD5E1" BorderThickness="0"/>
+                                    <TextBlock x:Name="TxtLocalLlmStatus" Text="" FontSize="11" Foreground="#8F9BB3" VerticalAlignment="Center"/>
+                                </WrapPanel>
                             </StackPanel>
                         </Border>
 

@@ -1,0 +1,55 @@
+using System.Net;
+using System.Net.Http;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using VelcoTranslate.Core.Translation;
+using Xunit;
+
+namespace VelcoTranslate.Tests;
+
+public class LocalLlmProviderTests
+{
+    private sealed class MockHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => Task.FromResult(responder(request));
+    }
+
+    [Fact]
+    public void GetPresetBaseUrl_ReturnsExpectedLocalEndpoints()
+    {
+        Assert.Equal("http://127.0.0.1:11434/v1", OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.Ollama));
+        Assert.Equal("http://127.0.0.1:1234/v1", OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.LmStudio));
+        Assert.Equal("http://127.0.0.1:20128/v1", OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.Custom));
+    }
+
+    [Fact]
+    public async Task FetchAvailableModelsAsync_ParsesModelsAndHandlesOfflineGracefully()
+    {
+        var okHandler = new MockHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            Content = new StringContent("""{"data":[{"id":"qwen2.5:7b"},{"id":"gemma2:9b"},{"id":"qwen2.5:7b"}]}""", Encoding.UTF8, "application/json")
+        });
+        using var okClient = new HttpClient(okHandler);
+        var provider = new OpenAiCompatibleTranslationProvider(okClient);
+        provider.ApplyPreset(LocalLlmPreset.Ollama);
+
+        var models = await provider.FetchAvailableModelsAsync();
+        Assert.Equal(2, models.Count);
+        Assert.Equal("gemma2:9b", models[0]);
+        Assert.Equal("qwen2.5:7b", models[1]);
+
+        var (ok, _, msg) = await provider.TestConnectionAsync();
+        Assert.True(ok);
+        Assert.Contains("3 model", msg);
+
+        var failHandler = new MockHandler(_ => throw new HttpRequestException("Connection refused"));
+        using var failClient = new HttpClient(failHandler);
+        var offlineProvider = new OpenAiCompatibleTranslationProvider(failClient);
+        Assert.Empty(await offlineProvider.FetchAvailableModelsAsync());
+        var (failOk, _, failMsg) = await offlineProvider.TestConnectionAsync();
+        Assert.False(failOk);
+        Assert.Contains("Connection refused", failMsg);
+    }
+}

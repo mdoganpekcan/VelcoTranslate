@@ -44,7 +44,7 @@
 
 ## Phase 2 — Translation Intelligence & Offline Power
 
-- [ ] **Task 2.1: Local LLM (Ollama / LM Studio) Presets & Model Discovery (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
+- [x] **Task 2.1: Local LLM (Ollama / LM Studio) Presets & Model Discovery (`VelcoTranslate.Core` + `VelcoTranslate.App`)**
   - Extend `src/VelcoTranslate.Core/Translation/OpenAiCompatibleTranslationProvider.cs` with `LocalLlmPreset` (`Custom`, `Ollama`, `LmStudio`), `FetchAvailableModelsAsync` (`GET /v1/models`), `TestConnectionAsync`, and `IContextAwareTranslationProvider`.
   - Update `MainWindow.xaml` and `.xaml.cs` with Local LLM preset selector, model scan button, and connection test indicator.
   - Acceptance Criteria: Offline mock-HTTP unit tests verify preset URLs, `/v1/models` parsing, context-aware payload, and error handling when local server is offline.

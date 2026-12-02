@@ -3179,6 +3179,53 @@ public partial class MainWindow : Window
         _overlay?.Close();
     }
 
+    private void OnOllamaPresetClicked(object sender, RoutedEventArgs e)
+    {
+        TxtOpenAiUrl.Text = OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.Ollama);
+        if (string.IsNullOrWhiteSpace(TxtOpenAiModel.Text) || TxtOpenAiModel.Text == "gemini-3.8-flash")
+        {
+            TxtOpenAiModel.Text = "qwen2.5:7b";
+        }
+        _engine.TranslationManager.OpenAiProvider.BaseUrl = TxtOpenAiUrl.Text;
+        _engine.TranslationManager.OpenAiProvider.Model = TxtOpenAiModel.Text;
+        if (TxtLocalLlmStatus != null) TxtLocalLlmStatus.Text = "Ollama adresi uygulandı.";
+    }
+
+    private void OnLmStudioPresetClicked(object sender, RoutedEventArgs e)
+    {
+        TxtOpenAiUrl.Text = OpenAiCompatibleTranslationProvider.GetPresetBaseUrl(LocalLlmPreset.LmStudio);
+        _engine.TranslationManager.OpenAiProvider.BaseUrl = TxtOpenAiUrl.Text;
+        if (TxtLocalLlmStatus != null) TxtLocalLlmStatus.Text = "LM Studio adresi uygulandı.";
+    }
+
+    private async void OnScanLocalModelsClicked(object sender, RoutedEventArgs e)
+    {
+        _engine.TranslationManager.OpenAiProvider.BaseUrl = TxtOpenAiUrl.Text.Trim();
+        if (TxtLocalLlmStatus != null) TxtLocalLlmStatus.Text = "Modeller taranıyor...";
+        var models = await _engine.TranslationManager.OpenAiProvider.FetchAvailableModelsAsync();
+        if (models.Count > 0)
+        {
+            TxtOpenAiModel.Text = models[0];
+            _engine.TranslationManager.OpenAiProvider.Model = models[0];
+            if (TxtLocalLlmStatus != null) TxtLocalLlmStatus.Text = $"✓ {models.Count} model bulundu ({models[0]})";
+        }
+        else
+        {
+            if (TxtLocalLlmStatus != null) TxtLocalLlmStatus.Text = "⚠ Model bulunamadı veya sunucu kapalı.";
+        }
+    }
+
+    private async void OnTestLocalLlmClicked(object sender, RoutedEventArgs e)
+    {
+        _engine.TranslationManager.OpenAiProvider.BaseUrl = TxtOpenAiUrl.Text.Trim();
+        if (TxtLocalLlmStatus != null) TxtLocalLlmStatus.Text = "Test ediliyor...";
+        var (success, _, message) = await _engine.TranslationManager.OpenAiProvider.TestConnectionAsync();
+        if (TxtLocalLlmStatus != null)
+        {
+            TxtLocalLlmStatus.Text = success ? $"✓ {message}" : $"✕ {message}";
+        }
+    }
+
     // ==================== v5.5 Task 5 — Yeni UI Kontrol Handlerları ====================
 
     private void CmbPreprocessPreset_SelectionChanged(object sender, SelectionChangedEventArgs e)

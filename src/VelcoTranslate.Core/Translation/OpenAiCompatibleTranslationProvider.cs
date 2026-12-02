@@ -6,6 +6,13 @@ using VelcoTranslate.Core.Text;
 
 namespace VelcoTranslate.Core.Translation;
 
+public enum LocalLlmPreset
+{
+    Custom = 0,
+    Ollama = 1,
+    LmStudio = 2
+}
+
 public class OpenAiCompatibleTranslationProvider : IContextAwareTranslationProvider
 {
     private static readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(5) };
@@ -19,6 +26,105 @@ public class OpenAiCompatibleTranslationProvider : IContextAwareTranslationProvi
     public OpenAiCompatibleTranslationProvider(HttpClient? httpClient = null)
     {
         _injectedHttpClient = httpClient;
+    }
+
+    public static string GetPresetBaseUrl(LocalLlmPreset preset) => preset switch
+    {
+        LocalLlmPreset.Ollama => "http://127.0.0.1:11434/v1",
+        LocalLlmPreset.LmStudio => "http://127.0.0.1:1234/v1",
+        _ => "http://127.0.0.1:20128/v1"
+    };
+
+    public void ApplyPreset(LocalLlmPreset preset)
+    {
+        BaseUrl = GetPresetBaseUrl(preset);
+        if (preset == LocalLlmPreset.Ollama && string.IsNullOrWhiteSpace(Model))
+        {
+            Model = "qwen2.5:7b";
+        }
+    }
+
+    public async Task<IReadOnlyList<string>> FetchAvailableModelsAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            string url = $"{BaseUrl.TrimEnd('/')}/models";
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (!string.IsNullOrEmpty(ApiKey) && ApiKey != "none")
+            {
+                request.Headers.Add("Authorization", $"Bearer {ApiKey}");
+            }
+
+            HttpClient activeClient = _injectedHttpClient ?? _httpClient;
+            using var response = await activeClient.SendAsync(request, ct);
+            if (!response.IsSuccessStatusCode)
+                return Array.Empty<string>();
+
+            string json = await response.Content.ReadAsStringAsync(ct);
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array)
+                return Array.Empty<string>();
+
+            var models = new List<string>();
+            foreach (var item in data.EnumerateArray())
+            {
+                if (item.TryGetProperty("id", out var idProp))
+                {
+                    string? id = idProp.GetString();
+                    if (!string.IsNullOrWhiteSpace(id) && !models.Contains(id, StringComparer.OrdinalIgnoreCase))
+                    {
+                        models.Add(id.Trim());
+                    }
+                }
+            }
+
+            models.Sort(StringComparer.OrdinalIgnoreCase);
+            return models;
+        }
+        catch
+        {
+            return Array.Empty<string>();
+        }
+    }
+
+    public async Task<(bool Success, long LatencyMs, string Message)> TestConnectionAsync(CancellationToken ct = default)
+    {
+        var sw = Stopwatch.StartNew();
+        try
+        {
+            string url = $"{BaseUrl.TrimEnd('/')}/models";
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (!string.IsNullOrEmpty(ApiKey) && ApiKey != "none")
+            {
+                request.Headers.Add("Authorization", $"Bearer {ApiKey}");
+            }
+
+            HttpClient activeClient = _injectedHttpClient ?? _httpClient;
+            using var response = await activeClient.SendAsync(request, ct);
+            sw.Stop();
+
+            if (!response.IsSuccessStatusCode)
+            {
+                return (false, sw.ElapsedMilliseconds, $"HTTP {(int)response.StatusCode}");
+            }
+
+            string json = await response.Content.ReadAsStringAsync(ct);
+            int modelCount = 0;
+            using (var doc = JsonDocument.Parse(json))
+            {
+                if (doc.RootElement.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+                {
+                    modelCount = data.GetArrayLength();
+                }
+            }
+
+            return (true, sw.ElapsedMilliseconds, $"Bağlantı başarılı ({modelCount} model, {sw.ElapsedMilliseconds} ms)");
+        }
+        catch (Exception ex)
+        {
+            sw.Stop();
+            return (false, sw.ElapsedMilliseconds, ex.Message);
+        }
     }
 
     public Task<TranslationResult> TranslateAsync(string text, string sourceLanguage, string targetLanguage, CancellationToken ct = default)
